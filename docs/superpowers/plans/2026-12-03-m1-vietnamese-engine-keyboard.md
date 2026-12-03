@@ -43,11 +43,11 @@ android/
       Types.kt              # Tone, Mark, Letter (internal), InputMethod, EngineConfig (public)
       VietChars.kt          # bảng chữ có dấu: render / decompose
       Nucleus.kt            # tìm cụm nguyên âm chính (xử lý qu, gi)
-      TonePlacement.kt      # chọn nguyên âm mang dấu thanh (kiểu cũ/mới)
-      SyllableValidator.kt  # kiểm tra tiền tố âm tiết hợp lệ
-      Composer.kt           # phím thô -> chữ (Telex/VNI/VIQR)
+      TonePlacement.kt      # chọn nguyên âm mang dấu thanh (kiểu cũ/mới) và dựng chữ có dấu
+      SyllableValidator.kt  # kiểm tra tiền tố âm tiết hợp lệ (kể cả cụm còn chờ dấu phụ)
+      Composer.kt           # phím thô -> chữ (Telex/VNI/VIQR), kèm chữ chốt từ (ươ cuối từ -> uơ)
       Encoder.kt            # chữ -> phím thô (dùng khi xoá lùi)
-      VietnameseEngine.kt   # API công khai, có trạng thái theo từ
+      VietnameseEngine.kt   # API công khai: accepts/type/backspace/finishWord/reset, có trạng thái theo từ
     src/test/kotlin/vn/projectb/vietnamese/*Test.kt
   core/data/                             # Android library
     src/main/kotlin/vn/projectb/data/
@@ -57,6 +57,9 @@ android/
     src/main/kotlin/vn/projectb/keyboard/
       layout/LayoutSpec.kt, layout/LayoutRepository.kt, layout/KeyboardGeometry.kt
       input/EditorPort.kt, input/InputController.kt, input/FieldPolicy.kt, input/ShiftState.kt
+      input/CursorTracker.kt   # theo dõi vị trí con trỏ (đoán trước, xác nhận qua onUpdateSelection)
+      input/Graphemes.kt       # độ dài cụm ký tự cuối (emoji, dấu tổ hợp) cho xoá lùi
+      input/KeyRepeat.kt       # nhịp lặp nhanh dần của phím xoá lùi
       view/KeyboardView.kt
       ime/ProjectBImeService.kt
     src/main/assets/layouts/{qwerty,qwerty_number_row,symbols,symbols_shift}.json
@@ -254,7 +257,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 kotlin {
@@ -626,6 +628,15 @@ package vn.projectb.vietnamese
 internal object TonePlacement {
     private val NEW_STYLE_PAIRS = setOf("oa", "oe", "uy")
 
+    /** Dựng [letters] thành chữ, đặt dấu [tone] vào đúng vị trí theo kiểu bỏ dấu. */
+    fun render(letters: List<Letter>, tone: Tone, newStyle: Boolean): String {
+        val nucleus = Nucleus.find(letters)
+        val position = if (tone != Tone.NONE && nucleus != null) position(letters, nucleus, newStyle) else -1
+        return buildString {
+            letters.forEachIndexed { i, letter -> append(VietChars.render(letter, if (i == position) tone else Tone.NONE)) }
+        }
+    }
+
     fun position(letters: List<Letter>, nucleus: IntRange, newStyle: Boolean): Int {
         val marked = nucleus.lastOrNull { letters[it].mark != Mark.NONE }
         if (marked != null) return marked
@@ -672,11 +683,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SyllableValidatorTest {
-    private fun valid(word: String): Boolean {
+    private fun check(word: String, validator: (List<Letter>, Tone) -> Boolean): Boolean {
         val decomposed = word.map { VietChars.decompose(it) }
         val tone = decomposed.map { it.second }.firstOrNull { it != Tone.NONE } ?: Tone.NONE
-        return SyllableValidator.isValidPrefix(decomposed.map { it.first }, tone)
+        return validator(decomposed.map { it.first }, tone)
     }
+
+    private fun valid(word: String) = check(word, SyllableValidator::isValidPrefix)
 
     @Test
     fun acceptsCompleteSyllablesAndPrefixes() {
@@ -684,13 +697,21 @@ class SyllableValidatorTest {
             "", "ng", "ngh", "qu", "tiê", "tiên", "tiếng", "người", "khuya", "giữ", "ă", "tă",
             "xoong", "quốc", "thuở", "anh", "gì", "được", "khuỷu", "tuấn",
             "quýt", "quỵt", "quỳn", "quỳnh",
+            // Chưa có dấu thanh thì cụm chưa đủ dấu phụ vẫn có thể đang gõ dở.
+            "đuo", "đuon", "tien", "yen", "nguoi", "khuyen", "ech",
+            "huơ", "khuơ", "quở", "tươ", "ngườ", "dượ",
         )
         words.forEach { assertTrue(valid(it), "word=$it") }
     }
 
     @Test
     fun rejectsNonVietnamese() {
-        val words = listOf("cl", "clá", "tian", "as", "tàc", "ơnh", "test", "w", "qa", "tanao", "ưo")
+        val words = listOf(
+            "cl", "clá", "tian", "as", "tàc", "ơnh", "test", "w", "qa", "tanao", "ưo",
+            // Đã có dấu thanh mà cụm vẫn thiếu dấu phụ thì không phải đang gõ dở.
+            "ýe", "ủe", "tíen",
+            "tuơ", "uơ", "nguơ", "nguờ", "duợ",
+        )
         words.forEach { assertFalse(valid(it), "word=$it") }
     }
 }
@@ -723,6 +744,9 @@ internal object SyllableValidator {
         "iêu", "oai", "oay", "oeo", "uây", "uôi", "uya", "uyu", "ươi", "ươu", "yêu",
     )
 
+    /** `uơ` mở chỉ có trong huơ, khuơ, thuở. Quở cũng đúng nhưng `u` của `qu` không thuộc cụm nên cụm chỉ là `ơ`. */
+    private val OPEN_UO_INITIALS = setOf("h", "kh", "th")
+
     /** Cụm nguyên âm có thể đi với phụ âm cuối. */
     private val CLOSED = setOf(
         "a", "ă", "â", "e", "ê", "i", "o", "ô", "ơ", "u", "ư", "y",
@@ -730,6 +754,8 @@ internal object SyllableValidator {
     )
 
     private val CLUSTER_PREFIXES = (OPEN + CLOSED).flatMap { c -> (1..c.length).map { c.take(it) } }.toSet()
+
+    private val UNMARKED = mapOf('ă' to 'a', 'â' to 'a', 'ê' to 'e', 'ô' to 'o', 'ơ' to 'o', 'ư' to 'u')
 
     /** Đúng nếu [letters] là một âm tiết tiếng Việt, hoặc phần đầu của một âm tiết đang gõ dở. */
     fun isValidPrefix(letters: List<Letter>, tone: Tone): Boolean {
@@ -740,10 +766,24 @@ internal object SyllableValidator {
         val cluster = chars.subList(nucleus.first, nucleus.last + 1).joinToString("")
         val final = chars.subList(nucleus.last + 1, chars.size).joinToString("")
         if (initial !in INITIALS) return false
-        if (final.isEmpty()) return cluster in CLUSTER_PREFIXES
-        if (final !in FINALS || cluster !in CLOSED) return false
-        if ((final == "ch" || final == "nh") && cluster.last() !in "aêiy") return false
+        if (cluster == "uơ" && initial !in OPEN_UO_INITIALS) return false
+        if (final.isEmpty()) return completions(cluster, tone, CLUSTER_PREFIXES).isNotEmpty()
+        if (final !in FINALS) return false
+        // Âm cuối ch, nh chỉ đi sau a, ê, i, y (sách, ếch, ích, huých).
+        val closed = completions(cluster, tone, CLOSED).filter { (final != "ch" && final != "nh") || it.last() in "aêiy" }
+        if (closed.isEmpty()) return false
         return final !in STOP_FINALS || tone in STOP_TONES
+    }
+
+    /**
+     * Những cụm trong [pool] mà [cluster] còn có thể thành. Cụm chưa có dấu phụ nào và chưa có dấu thanh có thể
+     * đang chờ dấu gõ sau (đuon → đương, tien → tiên), nên không coi là sai để khỏi khôi phục phím thô giữa chừng.
+     * Đã có dấu thanh mà cụm vẫn trơn thì gần như chắc là chữ tiếng Anh (yes → ýe), không chờ nữa.
+     */
+    private fun completions(cluster: String, tone: Tone, pool: Set<String>): List<String> {
+        val unmarked = cluster.none { it in UNMARKED }
+        if (!unmarked || tone != Tone.NONE) return listOfNotNull(cluster.takeIf { it in pool })
+        return pool.filter { full -> full.map { UNMARKED[it] ?: it }.joinToString("") == cluster }
     }
 }
 ```
@@ -761,14 +801,21 @@ cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git comm
 
 ---
 
-### Task 5: Bộ dựng từ Telex + `VietnameseEngine`
+### Task 5: Bộ dựng từ, `Encoder` và `VietnameseEngine`
 
 **Files:**
 - Create: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/Composer.kt`
+- Create: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/Encoder.kt`
 - Create: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/VietnameseEngine.kt`
 - Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/TelexTest.kt`
 
-Quy tắc khôi phục: nếu từ có biến đổi (dấu thanh hoặc dấu phụ, kể cả bị huỷ) mà kết quả không phải tiền tố âm tiết hợp lệ, và `restoreInvalid` bật, thì hiện đúng chuỗi phím thô. Vì vậy với khôi phục bật, `ass` hiện `ass`. Với khôi phục tắt, `ass` hiện `as`.
+Ba file main viết một lần ở dạng cuối cùng. `Composer` có sẵn cả ba kiểu gõ (Telex, VNI, VIQR; Task 6 chỉ thêm test cho VNI/VIQR). `Encoder` (chữ thành phím thô) là phần xoá lùi của `VietnameseEngine` cần; Task 7 test phần đó. Test của task này chỉ dùng Telex.
+
+Quy tắc khôi phục: nếu từ có biến đổi (dấu thanh hoặc dấu phụ, kể cả bị huỷ) mà kết quả không phải tiền tố âm tiết hợp lệ, và `restoreInvalid` bật, thì hiện đúng chuỗi phím thô (`class`, `windows`). Chữ sinh ra khi gõ lặp để huỷ dấu (`ass` thành `as`, `ww` thành `w`) là chủ ý nên không tính khi soát chính tả: `ass` luôn hiện `as`, dù khôi phục bật hay tắt.
+
+Hai chỗ cố ý khác với kiểu hiện chữ thông thường:
+- Cụm `ươ` đang gõ vẫn hiện `ươ` (người, được, tương còn gõ tiếp được). Chỉ lúc chốt từ (`finishWord`), `ươ` cuối từ sau `h`/`th`/`kh` mới đổi thành `uơ` (thuở, huơ). Sau chữ khác thì `ươ` cuối từ không phải âm tiết nên chốt khôi phục phím thô (`two`) nếu khôi phục bật.
+- Chưa có dấu thanh thì cụm nguyên âm thiếu dấu phụ chưa bị coi là sai (`đuong` còn chờ `w`), để không khôi phục phím thô giữa chừng.
 
 - [ ] **Step 1: Viết test**
 
@@ -802,7 +849,17 @@ class TelexTest {
     )
 
     @Test
-    fun openUoWithHornShowsAsUo() = assertTyping(mapOf("thuowr" to "thuở", "huow" to "huơ"))
+    fun wAfterUaHornsTheU() = assertTyping(
+        mapOf(
+            "muaw" to "mưa", "chuaw" to "chưa", "cuawr" to "cửa", "cuarw" to "cửa", "giuawx" to "giữa",
+            "dduaw" to "đưa", "vuawf" to "vừa", "quawng" to "quăng", "muwa" to "mưa", "hoawcj" to "hoặc",
+        ),
+    )
+
+    @Test
+    fun openUoShowsHornedWhileTyping() = assertTyping(
+        mapOf("nguwow" to "ngươ", "thuow" to "thươ", "tuwow" to "tươ", "thuowr" to "thưở", "huow" to "hươ"),
+    )
 
     @Test
     fun keepsLetterCase() = assertTyping(mapOf("Vieetj" to "Việt", "VIEETJ" to "VIỆT", "Ddi" to "Đi"))
@@ -815,14 +872,78 @@ class TelexTest {
 
     @Test
     fun restoresEnglishWords() = assertTyping(
-        listOf("class", "windows", "text", "facebook", "mother", "ass").associateWith { it },
+        listOf(
+            "class", "windows", "text", "facebook", "mother", "office", "coffee", "password", "google", "write",
+            "water", "staff", "between", "user", "yes",
+        ).associateWith { it },
     )
 
     @Test
-    fun undoWithoutRestore() = assertTyping(
-        mapOf("ass" to "as", "aaa" to "aa", "ww" to "w", "ddd" to "dd"),
-        EngineConfig(restoreInvalid = false),
-    )
+    fun undoGivesPlainLetters() {
+        val cases = mapOf(
+            "ww" to "w", "aaa" to "aa", "ddd" to "dd", "ass" to "as", "tieengss" to "tiêngs", "thuoww" to "thuow",
+        )
+        assertTyping(cases)
+        assertTyping(cases, EngineConfig(restoreInvalid = false))
+    }
+
+    @Test
+    fun noRestoreWhileMarksMayStillCome() {
+        val engine = VietnameseEngine()
+        val shown = "dduongwf".map { engine.type(it) }
+        assertEquals(listOf("d", "đ", "đu", "đuo", "đuon", "đuong", "đương", "đường"), shown)
+    }
+
+    private fun finish(keys: String, config: EngineConfig = EngineConfig()): String {
+        val engine = VietnameseEngine(config)
+        keys.forEach { engine.type(it) }
+        return engine.finishWord()
+    }
+
+    @Test
+    fun openUoOnlyAfterHThKhQuWhenFinished() {
+        val cases = mapOf(
+            "huow" to "huơ", "khuow" to "khuơ", "thuowr" to "thuở", "quowr" to "quở", "two" to "two", "wow" to "wow",
+            "huowf" to "huờ", "THUOWR" to "THUỞ", "Khuow" to "Khuơ", "nguwow" to "nguwow", "tuwowj" to "tuwowj",
+        )
+        cases.forEach { (keys, expected) -> assertEquals(expected, finish(keys), "keys=$keys") }
+        val noRestore = EngineConfig(restoreInvalid = false)
+        assertEquals("tươ", finish("two", noRestore))
+        assertEquals("thuở", finish("thuowr", noRestore))
+    }
+
+    @Test
+    fun thuoShowsHornedUntilCommitted() {
+        val engine = VietnameseEngine()
+        assertEquals(listOf("t", "th", "thu", "thuo", "thươ", "thưở"), "thuowr".map { engine.type(it) })
+        assertEquals("thuở", engine.finishWord())
+    }
+
+    @Test
+    fun finishWordReturnsComposingOtherwise() {
+        val cases = mapOf("nguwowif" to "người", "thuowng" to "thương", "class" to "class", "ass" to "as", "tuo" to "tuo")
+        cases.forEach { (keys, expected) -> assertEquals(expected, finish(keys), "keys=$keys") }
+    }
+
+    @Test
+    fun finishWordResetsEngine() {
+        val engine = VietnameseEngine()
+        "two".forEach { engine.type(it) }
+        engine.finishWord()
+        assertEquals("", engine.composing)
+        assertEquals("", engine.finishWord())
+        "ddi".forEach { engine.type(it) }
+        assertEquals("đi", engine.composing)
+    }
+
+    @Test
+    fun noRestoreWhileTypingWordsThatPassThroughOpenUo() {
+        val engine = VietnameseEngine()
+        val shown = "nguwowif".map { engine.type(it) }
+        assertEquals(listOf("n", "ng", "ngu", "ngư", "ngươ", "ngươ", "ngươi", "người"), shown)
+        val tuong = VietnameseEngine()
+        assertEquals(listOf("t", "tu", "tư", "tươ", "tươ", "tươn", "tương"), "tuwowng".map { tuong.type(it) })
+    }
 
     @Test
     fun newToneStyle() = assertTyping(
@@ -833,7 +954,10 @@ class TelexTest {
     @Test
     fun optionalTelexKeys() {
         assertTyping(mapOf("w" to "w", "tw" to "tw"), EngineConfig(telexWAsU = false))
-        assertTyping(mapOf("[" to "ơ", "t]" to "tư"), EngineConfig(telexBrackets = true))
+        assertTyping(
+            mapOf("[" to "ơ", "t]" to "tư", "T]" to "Tư", "TR]" to "TRƯ", "TR[" to "TRƠ", "Tr]" to "Trư"),
+            EngineConfig(telexBrackets = true),
+        )
     }
 
     @Test
@@ -853,12 +977,13 @@ class TelexTest {
 Run: `GW :core:vietnamese:test --tests "vn.projectb.vietnamese.TelexTest"`
 Expected: FAIL, `Unresolved reference: VietnameseEngine`.
 
-- [ ] **Step 3: `Composer.kt`** (chỉ Telex; Task 6 thêm VNI/VIQR)
+- [ ] **Step 3: `Composer.kt`**
 
 ```kotlin
 package vn.projectb.vietnamese
 
-internal data class ComposeResult(val text: String, val transformed: Boolean, val valid: Boolean)
+/** [finished] là chữ ghi ra khi chốt từ, null nếu chốt như vậy không phải âm tiết tiếng Việt. */
+internal data class ComposeResult(val text: String, val transformed: Boolean, val valid: Boolean, val finished: String?)
 
 /** Dựng một từ từ chuỗi phím thô. Luôn dựng lại từ đầu nên bỏ dấu ở vị trí nào cũng ra cùng kết quả. */
 internal class Composer private constructor(private val config: EngineConfig) {
@@ -867,6 +992,9 @@ internal class Composer private constructor(private val config: EngineConfig) {
     private var transformed = false
     private val disabledKeys = mutableSetOf<Char>()
     private var insertedUIndex = -1
+
+    /** Vị trí các chữ sinh ra khi gõ lặp để huỷ dấu (ass → as). */
+    private val undoLiterals = mutableSetOf<Int>()
 
     private fun feed(key: Char) {
         val k = key.lowercaseChar()
@@ -879,7 +1007,8 @@ internal class Composer private constructor(private val config: EngineConfig) {
 
     private fun transform(key: Char, k: Char): Boolean = when (config.method) {
         InputMethod.TELEX -> telex(key, k)
-        else -> false
+        InputMethod.VNI -> vni(key, k)
+        InputMethod.VIQR -> viqr(key, k)
     }
 
     private fun telex(key: Char, k: Char): Boolean {
@@ -890,267 +1019,12 @@ internal class Composer private constructor(private val config: EngineConfig) {
             'w' -> hornOrBreve(key, allowBreve = true) || insertU(key)
             // `dd` chỉ thành `đ` khi gõ liền ở đầu từ, để "did", "dad" không bị biến đổi.
             'd' -> letters.size == 1 && stroke(key)
-            '[' -> config.telexBrackets && insertVowel(Letter('o', Mark.HORN))
-            ']' -> config.telexBrackets && insertVowel(Letter('u', Mark.HORN))
+            '[' -> config.telexBrackets && insertHorned('o')
+            ']' -> config.telexBrackets && insertHorned('u')
             else -> false
         }
     }
 
-    private fun setTone(newTone: Tone, key: Char): Boolean {
-        if (Nucleus.find(letters) == null) return false
-        if (tone == newTone) return undo(key) { tone = Tone.NONE }
-        tone = newTone
-        return true
-    }
-
-    private fun clearTone(): Boolean {
-        if (tone == Tone.NONE) return false
-        tone = Tone.NONE
-        return true
-    }
-
-    private fun circumflex(key: Char, bases: String): Boolean {
-        val i = lastInNucleus { it.base in bases } ?: return false
-        if (letters[i].mark == Mark.CIRCUMFLEX) return undo(key) { setMark(i, Mark.NONE) }
-        setMark(i, Mark.CIRCUMFLEX)
-        return true
-    }
-
-    private fun hornOrBreve(key: Char, allowBreve: Boolean): Boolean {
-        val nucleus = Nucleus.find(letters) ?: return false
-        val uo = nucleus.firstOrNull { it < nucleus.last && letters[it].base == 'u' && letters[it + 1].base == 'o' }
-        if (uo != null) return toggle(key, listOf(uo, uo + 1), Mark.HORN)
-        if (allowBreve) lastInNucleus { it.base == 'a' }?.let { return toggle(key, listOf(it), Mark.BREVE) }
-        lastInNucleus { it.base == 'o' }?.let { return toggle(key, listOf(it), Mark.HORN) }
-        nucleus.firstOrNull { letters[it].base == 'u' }?.let { return toggle(key, listOf(it), Mark.HORN) }
-        return false
-    }
-
-    private fun stroke(key: Char): Boolean {
-        if (letters.firstOrNull()?.base != 'd') return false
-        if (letters[0].mark == Mark.STROKE) return undo(key) { setMark(0, Mark.NONE) }
-        setMark(0, Mark.STROKE)
-        return true
-    }
-
-    private fun toggle(key: Char, indices: List<Int>, mark: Mark): Boolean {
-        if (indices.any { letters[it].mark != mark }) {
-            indices.forEach { setMark(it, mark) }
-            return true
-        }
-        return undo(key) {
-            // `ư` sinh ra từ phím `w` đứng riêng thì huỷ bằng cách bỏ hẳn nó, để "ww" ra "w" chứ không ra "uw".
-            if (indices == listOf(insertedUIndex)) {
-                letters.removeAt(insertedUIndex)
-                insertedUIndex = -1
-            } else {
-                indices.forEach { setMark(it, Mark.NONE) }
-            }
-        }
-    }
-
-    private fun insertU(key: Char): Boolean {
-        if (!config.telexWAsU) return false
-        insertedUIndex = letters.size
-        letters += Letter('u', Mark.HORN, key.isUpperCase())
-        return true
-    }
-
-    private fun insertVowel(letter: Letter): Boolean {
-        letters += letter
-        return true
-    }
-
-    /** Gõ lặp phím dấu thì huỷ dấu, giữ phím đó làm chữ thường và không cho nó biến đổi nữa trong từ này. */
-    private fun undo(key: Char, revert: () -> Unit): Boolean {
-        revert()
-        appendLiteral(key)
-        disabledKeys += key.lowercaseChar()
-        return true
-    }
-
-    private fun appendLiteral(key: Char) {
-        letters += Letter(key.lowercaseChar(), Mark.NONE, key.isUpperCase())
-    }
-
-    private fun setMark(index: Int, mark: Mark) {
-        letters[index] = letters[index].copy(mark = mark)
-    }
-
-    private fun lastInNucleus(predicate: (Letter) -> Boolean): Int? =
-        Nucleus.find(letters)?.lastOrNull { predicate(letters[it]) }
-
-    private fun result(): ComposeResult {
-        normalizeHorns()
-        val nucleus = Nucleus.find(letters)
-        val tonePosition = if (tone != Tone.NONE && nucleus != null) {
-            TonePlacement.position(letters, nucleus, config.newToneStyle)
-        } else {
-            -1
-        }
-        val text = buildString {
-            letters.forEachIndexed { i, letter -> append(VietChars.render(letter, if (i == tonePosition) tone else Tone.NONE)) }
-        }
-        return ComposeResult(text, transformed, SyllableValidator.isValidPrefix(letters, tone))
-    }
-
-    /**
-     * `ưo` luôn thành `ươ`. Còn `ươ` đứng cuối từ thì hiện là `uơ` (thuở, huơ), vì `ươ` không có âm cuối
-     * không phải âm tiết tiếng Việt. Gõ thêm âm cuối thì từ được dựng lại và thành `ươ` (thương).
-     */
-    private fun normalizeHorns() {
-        for (i in 0 until letters.lastIndex) {
-            val next = letters[i + 1]
-            if (letters[i].isHorned('u') && next.base == 'o' && next.mark == Mark.NONE) setMark(i + 1, Mark.HORN)
-        }
-        val last = letters.lastIndex
-        if (last >= 1 && letters[last - 1].isHorned('u') && letters[last].isHorned('o')) setMark(last - 1, Mark.NONE)
-    }
-
-    private fun Letter.isHorned(b: Char) = base == b && mark == Mark.HORN
-
-    companion object {
-        fun compose(keys: List<Char>, config: EngineConfig): ComposeResult {
-            val composer = Composer(config)
-            keys.forEach(composer::feed)
-            return composer.result()
-        }
-
-        private val TELEX_TONES = mapOf(
-            's' to Tone.SAC, 'f' to Tone.HUYEN, 'r' to Tone.HOI, 'x' to Tone.NGA, 'j' to Tone.NANG,
-        )
-    }
-}
-```
-
-- [ ] **Step 4: `VietnameseEngine.kt`** (bản đầu; Task 7 thêm xoá lùi)
-
-```kotlin
-package vn.projectb.vietnamese
-
-/** Bộ gõ cho một từ đang soạn. Không an toàn đa luồng: chỉ gọi từ luồng chính của IME. */
-class VietnameseEngine(config: EngineConfig = EngineConfig()) {
-    var config: EngineConfig = config
-        set(value) {
-            field = value
-            recompute()
-        }
-
-    private val keys = mutableListOf<Char>()
-
-    var composing: String = ""
-        private set
-
-    fun type(c: Char): String {
-        keys += c
-        recompute()
-        return composing
-    }
-
-    fun reset() {
-        keys.clear()
-        composing = ""
-    }
-
-    private fun recompute() {
-        composing = display(keys)
-    }
-
-    private fun display(input: List<Char>): String {
-        val result = Composer.compose(input, config)
-        val restore = result.transformed && !result.valid && config.restoreInvalid
-        return if (restore) input.joinToString("") else result.text
-    }
-}
-```
-
-- [ ] **Step 5: Chạy test, xác nhận pass**
-
-Run: `GW :core:vietnamese:test --tests "vn.projectb.vietnamese.TelexTest"`
-Expected: PASS (10 test). Nếu có ca fail, sửa `Composer`. Không sửa giá trị mong đợi trong test, trừ khi chứng minh được test sai chính tả.
-
-- [ ] **Step 6: Commit**
-
-```bash
-cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git commit -m "feat(vietnamese): bộ dựng từ Telex và VietnameseEngine" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-```
-
----
-
-### Task 6: VNI và VIQR
-
-**Files:**
-- Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/Composer.kt`
-- Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/VniViqrTest.kt`
-
-- [ ] **Step 1: Viết test**
-
-```kotlin
-package vn.projectb.vietnamese
-
-import kotlin.test.Test
-import kotlin.test.assertEquals
-
-class VniViqrTest {
-    private fun type(keys: String, config: EngineConfig): String {
-        val engine = VietnameseEngine(config)
-        keys.forEach { engine.type(it) }
-        return engine.composing
-    }
-
-    private fun assertTyping(cases: Map<String, String>, config: EngineConfig) {
-        cases.forEach { (keys, expected) -> assertEquals(expected, type(keys, config), "keys=$keys") }
-    }
-
-    private val vni = EngineConfig(method = InputMethod.VNI)
-    private val viqr = EngineConfig(method = InputMethod.VIQR)
-
-    @Test
-    fun vniWords() = assertTyping(
-        mapOf(
-            "tie61ng" to "tiếng", "vie65t" to "việt", "nguo72i" to "người", "d9u7o7c5" to "được",
-            "hoa2" to "hòa", "toi6" to "tôi", "a8n" to "ăn", "d9i" to "đi", "thuo73" to "thuở", "cu7u1" to "cứu",
-        ),
-        vni,
-    )
-
-    @Test
-    fun vniUndo() {
-        assertTyping(mapOf("a11" to "a1", "a66" to "a6"), vni.copy(restoreInvalid = false))
-        assertTyping(mapOf("a11" to "a11"), vni)
-    }
-
-    @Test
-    fun viqrWords() = assertTyping(
-        mapOf(
-            "tie^'ng" to "tiếng", "vie^.t" to "việt", "ngu+o+`i" to "người", "ddu+o+.c" to "được",
-            "a(n" to "ăn", "ddi" to "đi", "a." to "ạ", "hoa`" to "hòa",
-        ),
-        viqr,
-    )
-}
-```
-
-- [ ] **Step 2: Chạy test, xác nhận fail**
-
-Run: `GW :core:vietnamese:test --tests "vn.projectb.vietnamese.VniViqrTest"`
-Expected: FAIL. Ví dụ `keys=tie61ng expected:<tiếng> but was:<tie61ng>`.
-
-- [ ] **Step 3: Sửa `Composer.kt`**
-
-Thay hàm `transform` bằng:
-
-```kotlin
-    private fun transform(key: Char, k: Char): Boolean = when (config.method) {
-        InputMethod.TELEX -> telex(key, k)
-        InputMethod.VNI -> vni(key, k)
-        InputMethod.VIQR -> viqr(key, k)
-    }
-```
-
-Thêm ngay sau hàm `telex(...)`:
-
-```kotlin
     private fun vni(key: Char, k: Char): Boolean {
         VNI_TONES[k]?.let { return setTone(it, key) }
         return when (k) {
@@ -1178,11 +1052,156 @@ Thêm ngay sau hàm `telex(...)`:
         val i = lastInNucleus { it.base == 'a' } ?: return false
         return toggle(key, listOf(i), Mark.BREVE)
     }
-```
 
-Trong `companion object`, thêm sau `TELEX_TONES`:
+    private fun setTone(newTone: Tone, key: Char): Boolean {
+        if (Nucleus.find(letters) == null) return false
+        if (tone == newTone) return undo(key) { tone = Tone.NONE }
+        tone = newTone
+        return true
+    }
 
-```kotlin
+    private fun clearTone(): Boolean {
+        if (tone == Tone.NONE) return false
+        tone = Tone.NONE
+        return true
+    }
+
+    private fun circumflex(key: Char, bases: String): Boolean {
+        val i = lastInNucleus { it.base in bases } ?: return false
+        if (letters[i].mark == Mark.CIRCUMFLEX) return undo(key) { setMark(i, Mark.NONE) }
+        setMark(i, Mark.CIRCUMFLEX)
+        return true
+    }
+
+    private fun hornOrBreve(key: Char, allowBreve: Boolean): Boolean {
+        val nucleus = Nucleus.find(letters) ?: return false
+        // `ua` + w là `ưa` (mưa, cửa), không phải `uă`: `uă` chỉ có sau `q`, mà `u` của `qu` không nằm trong cụm.
+        val u = nucleus.firstOrNull { it < nucleus.last && letters[it].base == 'u' && letters[it + 1].base in "oa" }
+        if (u != null) {
+            val horned = if (letters[u + 1].base == 'o') listOf(u, u + 1) else listOf(u)
+            return toggle(key, horned, Mark.HORN)
+        }
+        if (allowBreve) lastInNucleus { it.base == 'a' }?.let { return toggle(key, listOf(it), Mark.BREVE) }
+        lastInNucleus { it.base == 'o' }?.let { return toggle(key, listOf(it), Mark.HORN) }
+        nucleus.firstOrNull { letters[it].base == 'u' }?.let { return toggle(key, listOf(it), Mark.HORN) }
+        return false
+    }
+
+    private fun stroke(key: Char): Boolean {
+        if (letters.firstOrNull()?.base != 'd') return false
+        if (letters[0].mark == Mark.STROKE) return undo(key) { setMark(0, Mark.NONE) }
+        setMark(0, Mark.STROKE)
+        return true
+    }
+
+    private fun toggle(key: Char, indices: List<Int>, mark: Mark): Boolean {
+        if (indices.any { letters[it].mark != mark }) {
+            indices.forEach { setMark(it, mark) }
+            return true
+        }
+        return undo(key) {
+            // `ư` sinh ra từ phím `w` đứng riêng thì huỷ bằng cách bỏ hẳn nó, để "ww" ra "w" chứ không ra "uw".
+            if (indices == listOf(insertedUIndex)) {
+                removeLetter(insertedUIndex)
+                insertedUIndex = -1
+            } else {
+                indices.forEach { setMark(it, Mark.NONE) }
+            }
+        }
+    }
+
+    private fun insertU(key: Char): Boolean {
+        if (!config.telexWAsU) return false
+        insertedUIndex = letters.size
+        letters += Letter('u', Mark.HORN, key.isUpperCase())
+        return true
+    }
+
+    /**
+     * Phím ngoặc không có dạng hoa nên theo hoa thường của từ: cả từ đã viết hoa thì viết hoa (TR] → TRƯ),
+     * còn một chữ hoa đứng đầu chỉ là viết hoa chữ đầu (T] → Tư).
+     */
+    private fun insertHorned(base: Char): Boolean {
+        letters += Letter(base, Mark.HORN, upper = letters.size >= 2 && letters.all { it.upper })
+        return true
+    }
+
+    /** Gõ lặp phím dấu thì huỷ dấu, giữ phím đó làm chữ thường và không cho nó biến đổi nữa trong từ này. */
+    private fun undo(key: Char, revert: () -> Unit): Boolean {
+        revert()
+        undoLiterals += letters.size
+        appendLiteral(key)
+        disabledKeys += key.lowercaseChar()
+        return true
+    }
+
+    private fun appendLiteral(key: Char) {
+        letters += Letter(key.lowercaseChar(), Mark.NONE, key.isUpperCase())
+    }
+
+    private fun removeLetter(index: Int) {
+        letters.removeAt(index)
+        val shifted = undoLiterals.filter { it != index }.map { if (it > index) it - 1 else it }
+        undoLiterals.clear()
+        undoLiterals += shifted
+    }
+
+    private fun setMark(index: Int, mark: Mark) {
+        letters[index] = letters[index].copy(mark = mark)
+    }
+
+    private fun lastInNucleus(predicate: (Letter) -> Boolean): Int? =
+        Nucleus.find(letters)?.lastOrNull { predicate(letters[it]) }
+
+    private fun result(): ComposeResult {
+        hornOAfterHornedU()
+        val finished = finishedLetters()
+        return ComposeResult(
+            render(letters),
+            transformed,
+            isSpelled(letters),
+            render(finished).takeIf { isSpelled(finished) },
+        )
+    }
+
+    private fun render(word: List<Letter>) = TonePlacement.render(word, tone, config.newToneStyle)
+
+    // Chữ huỷ dấu là người dùng chủ ý gõ thẳng nên không tính khi soát chính tả: "ass" ra "as" như Unikey,
+    // còn "class", "staff" vẫn sai chính tả ở phần còn lại nên vẫn được khôi phục.
+    private fun isSpelled(word: List<Letter>) =
+        SyllableValidator.isValidPrefix(word.filterIndexed { i, _ -> i !in undoLiterals }, tone)
+
+    /** `ưo` không phải cụm nguyên âm tiếng Việt nên luôn thành `ươ` (tw + o → tươ). */
+    private fun hornOAfterHornedU() {
+        for (i in 0 until letters.lastIndex) {
+            val next = letters[i + 1]
+            if (letters[i].isHorned('u') && next.base == 'o' && next.mark == Mark.NONE) setMark(i + 1, Mark.HORN)
+        }
+    }
+
+    /**
+     * `ươ` không có âm cuối thì viết là `uơ` (thuở, huơ). Chỉ đổi lúc chốt từ: đang gõ thì `ươ` còn có thể
+     * thành người, được, tương, nên đổi sớm làm dấu móc của `u` mất rồi hiện lại.
+     */
+    private fun finishedLetters(): List<Letter> {
+        val last = letters.lastIndex
+        if (last < 1 || !letters[last - 1].isHorned('u') || !letters[last].isHorned('o')) return letters
+        return letters.toMutableList().apply { this[last - 1] = this[last - 1].copy(mark = Mark.NONE) }
+    }
+
+    private fun Letter.isHorned(b: Char) = base == b && mark == Mark.HORN
+
+    companion object {
+        fun compose(keys: List<Char>, config: EngineConfig): ComposeResult {
+            val composer = Composer(config)
+            keys.forEach(composer::feed)
+            return composer.result()
+        }
+
+        private val TELEX_TONES = mapOf(
+            's' to Tone.SAC, 'f' to Tone.HUYEN, 'r' to Tone.HOI, 'x' to Tone.NGA, 'j' to Tone.NANG,
+        )
+
         private val VNI_TONES = mapOf(
             '1' to Tone.SAC, '2' to Tone.HUYEN, '3' to Tone.HOI, '4' to Tone.NGA, '5' to Tone.NANG,
         )
@@ -1190,116 +1209,11 @@ Trong `companion object`, thêm sau `TELEX_TONES`:
         private val VIQR_TONES = mapOf(
             '\'' to Tone.SAC, '`' to Tone.HUYEN, '?' to Tone.HOI, '~' to Tone.NGA, '.' to Tone.NANG,
         )
-```
-
-- [ ] **Step 4: Chạy toàn bộ test của module, xác nhận pass**
-
-Run: `GW :core:vietnamese:test`
-Expected: PASS hết (Telex vẫn pass).
-
-- [ ] **Step 5: Commit**
-
-```bash
-cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git commit -m "feat(vietnamese): thêm kiểu gõ VNI và VIQR" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
-```
-
----
-
-### Task 7: Xoá lùi và phím được nhận vào từ
-
-**Files:**
-- Create: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/Encoder.kt`
-- Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/VietnameseEngine.kt` (thay toàn bộ)
-- Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/EngineEditingTest.kt`
-
-Ý tưởng: xoá lùi xoá **ký tự cuối đang hiển thị** (giống Laban Key: `tiếng` → `tiến`), không xoá phím thô cuối. Sau khi xoá, chữ còn lại được mã hoá ngược thành phím thô chuẩn (`Encoder`), để gõ tiếp vẫn biến đổi đúng. Nếu mã hoá ngược không dựng lại đúng chữ đó (ví dụ `as` sẽ bị dựng thành `á`), từ chuyển sang chế độ **đóng băng**: các phím sau chỉ được nối thẳng vào, không biến đổi nữa.
-
-- [ ] **Step 1: Viết test**
-
-```kotlin
-package vn.projectb.vietnamese
-
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
-
-class EngineEditingTest {
-    private fun engineWith(keys: String, config: EngineConfig = EngineConfig()) =
-        VietnameseEngine(config).also { engine -> keys.forEach { engine.type(it) } }
-
-    @Test
-    fun encodesCanonicalKeys() {
-        assertEquals("nguwowif".toList(), Encoder.encode("người", InputMethod.TELEX))
-        assertEquals("ngu7o7i2".toList(), Encoder.encode("người", InputMethod.VNI))
-        assertEquals("ddi".toList(), Encoder.encode("đi", InputMethod.VIQR))
-        assertEquals("Vieetj".toList(), Encoder.encode("Việt", InputMethod.TELEX))
-    }
-
-    @Test
-    fun backspaceRemovesLastVisibleCharacter() {
-        val engine = engineWith("tieengs")
-        assertEquals("tiến", engine.backspace())
-        assertEquals("tiếng", engine.type('g'))
-    }
-
-    @Test
-    fun backspaceOnRestoredWord() {
-        val engine = engineWith("class")
-        assertEquals("clas", engine.backspace())
-        assertEquals("class", engine.type('s'))
-    }
-
-    @Test
-    fun backspaceFreezesWhenWordCannotBeReencoded() {
-        val engine = engineWith("ass")
-        assertEquals("as", engine.backspace())
-        assertEquals("ass", engine.type('s'))
-    }
-
-    @Test
-    fun backspaceInsideUoKeepsVisibleText() {
-        val engine = engineWith("nguwowif")
-        assertEquals("ngườ", engine.backspace())
-        assertEquals("người", engine.type('i'))
-    }
-
-    @Test
-    fun backspaceToEmpty() {
-        val engine = engineWith("as")
-        assertEquals("", engine.backspace())
-        assertEquals("", engine.backspace())
-        engine.type('d')
-        assertEquals("đ", engine.type('d'))
-    }
-
-    @Test
-    fun acceptsLettersAndMethodMarks() {
-        val telex = VietnameseEngine()
-        assertTrue(telex.accepts('a'))
-        assertFalse(telex.accepts('1'))
-        assertFalse(telex.accepts('['))
-        assertTrue(VietnameseEngine(EngineConfig(telexBrackets = true)).accepts('['))
-
-        val vni = VietnameseEngine(EngineConfig(method = InputMethod.VNI))
-        assertFalse(vni.accepts('1'))
-        vni.type('a')
-        assertTrue(vni.accepts('1'))
-
-        val viqr = VietnameseEngine(EngineConfig(method = InputMethod.VIQR))
-        assertFalse(viqr.accepts('\''))
-        viqr.type('a')
-        assertTrue(viqr.accepts('\''))
     }
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
-
-Run: `GW :core:vietnamese:test --tests "vn.projectb.vietnamese.EngineEditingTest"`
-Expected: FAIL, `Unresolved reference: Encoder`.
-
-- [ ] **Step 3: `Encoder.kt`**
+- [ ] **Step 4: `Encoder.kt`**
 
 ```kotlin
 package vn.projectb.vietnamese
@@ -1350,7 +1264,7 @@ internal object Encoder {
 }
 ```
 
-- [ ] **Step 4: Thay toàn bộ `VietnameseEngine.kt`**
+- [ ] **Step 5: `VietnameseEngine.kt`**
 
 ```kotlin
 package vn.projectb.vietnamese
@@ -1367,6 +1281,9 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
 
     /** Từ đã bị xoá lùi tới trạng thái không mã hoá ngược được: phím sau chỉ nối thẳng, không biến đổi. */
     private var frozen = false
+
+    /** Từ đã bị xoá lùi: [keys] là phím mã hoá lại chứ không phải phím người dùng gõ, nên không khôi phục được. */
+    private var edited = false
 
     var composing: String = ""
         private set
@@ -1389,27 +1306,58 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         val target = composing.dropLast(1)
         keys.clear()
         frozen = false
-        if (target.isNotEmpty()) {
-            val encoded = Encoder.encode(target, config.method)
-            if (display(encoded) == target) {
-                keys += encoded
-            } else {
-                keys += target.toList()
-                frozen = true
-            }
+        edited = true
+        composing = target
+        if (target.isEmpty()) return composing
+        val encoded = Encoder.encode(target, config.method)
+        val text = display(encoded)
+        // Xoá chữ mang dấu thanh có thể làm dấu đổi chỗ (toán → toá → tóa): vẫn là cùng từ, dấu về đúng chỗ.
+        if (sameWord(text, target)) {
+            keys += encoded
+            composing = text
+        } else {
+            keys += target.toList()
+            frozen = true
         }
-        recompute()
         return composing
+    }
+
+    /**
+     * Chốt từ đang soạn: trả về chữ cần ghi vào ô nhập rồi [reset] để bắt đầu từ mới.
+     * Thường là [composing], trừ `ươ` cuối từ sau h/th/kh được viết lại là `uơ` (thươ → thuơ). Từ đã biến đổi
+     * mà chốt không thành âm tiết tiếng Việt (two hiện tươ) thì trả về phím thô nếu bật [EngineConfig.restoreInvalid];
+     * tắt thì giữ nguyên như đang hiện.
+     */
+    fun finishWord(): String {
+        val result = Composer.compose(keys, config)
+        val final = when {
+            frozen -> composing
+            result.finished != null -> result.finished
+            config.restoreInvalid && result.transformed && !edited -> keys.joinToString("")
+            else -> composing
+        }
+        reset()
+        return final
     }
 
     fun reset() {
         keys.clear()
         frozen = false
+        edited = false
         composing = ""
     }
 
     private fun recompute() {
         composing = if (frozen) keys.joinToString("") else display(keys)
+    }
+
+    /** Hai chữ là một từ nếu cùng chữ cái và dấu thanh, chỉ có thể khác chỗ đặt dấu thanh. */
+    private fun sameWord(a: String, b: String): Boolean {
+        fun skeleton(text: String): Pair<List<Letter>, List<Tone>> {
+            val parts = text.map(VietChars::decompose)
+            return parts.map { it.first } to parts.map { it.second }.filter { it != Tone.NONE }
+        }
+        return skeleton(a) == skeleton(b)
     }
 
     private fun display(input: List<Char>): String {
@@ -1420,15 +1368,247 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
 }
 ```
 
-- [ ] **Step 5: Chạy toàn bộ test của module, xác nhận pass**
+- [ ] **Step 6: Chạy test, xác nhận pass**
 
-Run: `GW :core:vietnamese:test`
-Expected: PASS hết.
+Run: `GW :core:vietnamese:test --tests "vn.projectb.vietnamese.TelexTest"`
+Expected: PASS (17 test). Nếu có ca fail, sửa `Composer`. Không sửa giá trị mong đợi trong test, trừ khi chứng minh được test sai chính tả.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
-cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git commit -m "feat(vietnamese): xoá lùi theo ký tự hiển thị và phím nhận vào từ" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git commit -m "feat(vietnamese): bộ dựng từ, Encoder và VietnameseEngine" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 6: Test VNI và VIQR
+
+**Files:**
+- Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/VniViqrTest.kt`
+
+`Composer.transform` đã chọn theo `EngineConfig.method` từ Task 5 (`vni`, `viqr` dùng chung `setTone`, `circumflex`, `hornOrBreve`, `breve`, `stroke`), nên task này chỉ thêm test khoá hành vi hai kiểu gõ còn lại, kể cả cách chốt `ươ` cuối từ.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.vietnamese
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class VniViqrTest {
+    private fun type(keys: String, config: EngineConfig): String {
+        val engine = VietnameseEngine(config)
+        keys.forEach { engine.type(it) }
+        return engine.composing
+    }
+
+    private fun assertTyping(cases: Map<String, String>, config: EngineConfig) {
+        cases.forEach { (keys, expected) -> assertEquals(expected, type(keys, config), "keys=$keys") }
+    }
+
+    private val vni = EngineConfig(method = InputMethod.VNI)
+    private val viqr = EngineConfig(method = InputMethod.VIQR)
+
+    @Test
+    fun vniWords() = assertTyping(
+        mapOf(
+            "tie61ng" to "tiếng", "vie65t" to "việt", "nguo72i" to "người", "d9u7o7c5" to "được",
+            "hoa2" to "hòa", "toi6" to "tôi", "a8n" to "ăn", "d9i" to "đi", "thuo73" to "thưở", "cu7u1" to "cứu",
+        ),
+        vni,
+    )
+
+    @Test
+    fun vniUndo() {
+        assertTyping(mapOf("a11" to "a1", "a66" to "a6"), vni.copy(restoreInvalid = false))
+        assertTyping(mapOf("a11" to "a1", "a66" to "a6"), vni)
+    }
+
+    private fun finish(keys: String, config: EngineConfig): String {
+        val engine = VietnameseEngine(config)
+        keys.forEach { engine.type(it) }
+        return engine.finishWord()
+    }
+
+    @Test
+    fun openUoCommitsAsUoOnlyAfterHThKh() {
+        val cases = mapOf(
+            "thuo73" to "thuở", "thuo37" to "thuở", "huo7" to "huơ", "quo73" to "quở", "tu7o7" to "tu7o7",
+            "ngu7o7" to "ngu7o7", "nguo72i" to "người",
+        )
+        cases.forEach { (keys, expected) -> assertEquals(expected, finish(keys, vni), "keys=$keys") }
+        val viqrCases = mapOf(
+            "thuo+?" to "thuở", "khu+o+" to "khuơ", "quo+?" to "quở", "tu+o+" to "tu+o+", "ngu+o+`i" to "người",
+        )
+        viqrCases.forEach { (keys, expected) -> assertEquals(expected, finish(keys, viqr), "keys=$keys") }
+    }
+
+    @Test
+    fun viqrWords() = assertTyping(
+        mapOf(
+            "tie^'ng" to "tiếng", "vie^.t" to "việt", "ngu+o+`i" to "người", "ddu+o+.c" to "được",
+            "a(n" to "ăn", "ddi" to "đi", "a." to "ạ", "hoa`" to "hòa",
+        ),
+        viqr,
+    )
+}
+```
+
+- [ ] **Step 2: Chạy toàn bộ test của module, xác nhận pass**
+
+Run: `GW :core:vietnamese:test`
+Expected: PASS hết (`VniViqrTest` 4 test, Telex vẫn pass). Ca fail nghĩa là `Composer` sai, không sửa giá trị mong đợi.
+
+- [ ] **Step 3: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git commit -m "test(vietnamese): kiểu gõ VNI và VIQR" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 7: Xoá lùi và phím được nhận vào từ
+
+**Files:**
+- Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/EngineEditingTest.kt`
+
+Ý tưởng (code `backspace`, `accepts`, `Encoder` đã có từ Task 5): xoá lùi xoá **ký tự cuối đang hiển thị** (giống Laban Key: `tiếng` thành `tiến`), không xoá phím thô cuối. Sau khi xoá, chữ còn lại được mã hoá ngược thành phím thô chuẩn (`Encoder`), để gõ tiếp vẫn biến đổi đúng. Dấu thanh được phép đổi chỗ (`toán` thành `toá` rồi `tóa`) vì vẫn là cùng một từ. Nếu mã hoá ngược không dựng lại đúng từ đó (ví dụ `aaan` xoá một chữ còn `aa`, mã hoá thành `â`), từ chuyển sang chế độ **đóng băng**: các phím sau chỉ được nối thẳng vào, không biến đổi nữa. Từ đã xoá lùi cũng không bị khôi phục phím thô khi chốt, vì phím trong bộ nhớ là phím mã hoá lại chứ không phải phím người dùng gõ.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.vietnamese
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class EngineEditingTest {
+    private fun engineWith(keys: String, config: EngineConfig = EngineConfig()) =
+        VietnameseEngine(config).also { engine -> keys.forEach { engine.type(it) } }
+
+    /** Gõ [sequence], trong đó `<` là phím xoá lùi. */
+    private fun edit(sequence: String, config: EngineConfig = EngineConfig()): String {
+        val engine = VietnameseEngine(config)
+        sequence.forEach { if (it == '<') engine.backspace() else engine.type(it) }
+        return engine.composing
+    }
+
+    private fun assertEditing(cases: Map<String, String>, config: EngineConfig = EngineConfig()) {
+        cases.forEach { (sequence, expected) -> assertEquals(expected, edit(sequence, config), "sequence=$sequence") }
+    }
+
+    @Test
+    fun backspaceIntoTrailingUoKeepsComposing() {
+        assertEditing(
+            mapOf(
+                "duwowng<<" to "dươ", "duwowng<<cj" to "dược", "nguwowif<<r" to "ngử",
+                "Tuwowngj<<" to "Tượ", "Tuwowngj<<ng" to "Tượng", "thuowng<<ngj" to "thượng",
+            ),
+        )
+        assertEditing(mapOf("duo7ng<<c5" to "dược"), EngineConfig(method = InputMethod.VNI))
+    }
+
+    @Test
+    fun backspaceMovesToneToConfiguredPosition() {
+        assertEditing(mapOf("toans<" to "tóa", "toans<f" to "tòa", "hoafn<" to "hòa", "hoafn<r" to "hỏa"))
+        assertEditing(mapOf("hoafn<" to "hoà", "hoafn<r" to "hoả"), EngineConfig(newToneStyle = true))
+    }
+
+    @Test
+    fun encodesCanonicalKeys() {
+        assertEquals("nguwowif".toList(), Encoder.encode("người", InputMethod.TELEX))
+        assertEquals("ngu7o7i2".toList(), Encoder.encode("người", InputMethod.VNI))
+        assertEquals("ddi".toList(), Encoder.encode("đi", InputMethod.VIQR))
+        assertEquals("Vieetj".toList(), Encoder.encode("Việt", InputMethod.TELEX))
+    }
+
+    @Test
+    fun backspaceRemovesLastVisibleCharacter() {
+        val engine = engineWith("tieengs")
+        assertEquals("tiến", engine.backspace())
+        assertEquals("tiếng", engine.type('g'))
+    }
+
+    @Test
+    fun backspaceOnRestoredWord() {
+        val engine = engineWith("class")
+        assertEquals("clas", engine.backspace())
+        assertEquals("class", engine.type('s'))
+    }
+
+    @Test
+    fun finishAfterBackspaceKeepsVisibleWord() {
+        // Phím sau khi xoá lùi là phím mã hoá lại, không phải phím người dùng gõ: chốt đúng chữ đang hiện.
+        val engine = VietnameseEngine()
+        "duwowng<<".forEach { if (it == '<') engine.backspace() else engine.type(it) }
+        assertEquals("dươ", engine.finishWord())
+    }
+
+    @Test
+    fun finishAfterBackspaceStillWritesOpenUoAsUo() {
+        val engine = VietnameseEngine()
+        "thuowng<<".forEach { if (it == '<') engine.backspace() else engine.type(it) }
+        assertEquals("thươ", engine.composing)
+        assertEquals("thuơ", engine.finishWord())
+    }
+
+    @Test
+    fun backspaceFreezesWhenWordCannotBeReencoded() {
+        val engine = engineWith("aaan")
+        assertEquals("aan", engine.composing)
+        assertEquals("aa", engine.backspace())
+        assertEquals("aaa", engine.type('a'))
+    }
+
+    @Test
+    fun backspaceInsideUoKeepsVisibleText() {
+        val engine = engineWith("nguwowif")
+        assertEquals("ngườ", engine.backspace())
+        assertEquals("người", engine.type('i'))
+    }
+
+    @Test
+    fun backspaceToEmpty() {
+        val engine = engineWith("as")
+        assertEquals("", engine.backspace())
+        assertEquals("", engine.backspace())
+        engine.type('d')
+        assertEquals("đ", engine.type('d'))
+    }
+
+    @Test
+    fun acceptsLettersAndMethodMarks() {
+        val telex = VietnameseEngine()
+        assertTrue(telex.accepts('a'))
+        assertFalse(telex.accepts('1'))
+        assertFalse(telex.accepts('['))
+        assertTrue(VietnameseEngine(EngineConfig(telexBrackets = true)).accepts('['))
+
+        val vni = VietnameseEngine(EngineConfig(method = InputMethod.VNI))
+        assertFalse(vni.accepts('1'))
+        vni.type('a')
+        assertTrue(vni.accepts('1'))
+
+        val viqr = VietnameseEngine(EngineConfig(method = InputMethod.VIQR))
+        assertFalse(viqr.accepts('\''))
+        viqr.type('a')
+        assertTrue(viqr.accepts('\''))
+    }
+}
+```
+
+- [ ] **Step 2: Chạy toàn bộ test của module, xác nhận pass**
+
+Run: `GW :core:vietnamese:test`
+Expected: PASS hết (`EngineEditingTest` 11 test, cả module 42 test).
+
+- [ ] **Step 3: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git commit -m "test(vietnamese): xoá lùi theo ký tự hiển thị và phím nhận vào từ" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---
@@ -2577,11 +2757,73 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "
 ### Task 13: Giao diện phím (`KeyboardView`)
 
 **Files:**
+- Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/KeyRepeat.kt`
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/KeyRepeatTest.kt`
 - Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt`
 
-View này không có unit test. Nó được kiểm bằng mắt ở Task 16 (logic chọn phím đã được test ở Task 10).
+`KeyboardView` không có unit test, được kiểm bằng mắt ở Task 16 (logic chọn phím đã được test ở Task 10). Riêng nhịp lặp của phím xoá lùi nằm trong hàm thuần `KeyRepeat.intervalMs` nên test được: bắt đầu chậm (100 ms), nhanh dần tới 30 ms sau khoảng 1 giây giữ.
 
-- [ ] **Step 1: `KeyboardView.kt`**
+- [ ] **Step 1: Viết test `KeyRepeatTest.kt`**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class KeyRepeatTest {
+    @Test
+    fun startsSlow() = assertEquals(100L, KeyRepeat.intervalMs(0))
+
+    @Test
+    fun endsFastAndStaysThere() {
+        assertEquals(30L, KeyRepeat.intervalMs(1_000))
+        assertEquals(30L, KeyRepeat.intervalMs(60_000))
+    }
+
+    @Test
+    fun neverSlowsDown() {
+        var previous = Long.MAX_VALUE
+        for (held in 0L..1_500L step 50) {
+            val interval = KeyRepeat.intervalMs(held)
+            assertTrue(interval <= previous)
+            previous = interval
+        }
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.KeyRepeatTest"`
+Expected: FAIL, `Unresolved reference: KeyRepeat`.
+
+- [ ] **Step 3: `KeyRepeat.kt`**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+/** Nhịp lặp phím giữ (xoá lùi) nhanh dần: chậm lúc đầu để xoá từng ký tự được, rồi tăng tốc khi giữ lâu. */
+object KeyRepeat {
+    private const val SLOW_MS = 100L
+    private const val FAST_MS = 30L
+    private const val RAMP_MS = 1_000L
+
+    /** [heldMs] là thời gian đã lặp (tính từ lần lặp đầu, không gồm độ trễ nhấn giữ). */
+    fun intervalMs(heldMs: Long): Long {
+        val t = heldMs.coerceIn(0L, RAMP_MS)
+        return SLOW_MS - (SLOW_MS - FAST_MS) * t / RAMP_MS
+    }
+}
+```
+
+- [ ] **Step 4: Chạy test, xác nhận pass**
+
+Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.KeyRepeatTest"`
+Expected: PASS (3 test).
+
+- [ ] **Step 5: `KeyboardView.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -2592,6 +2834,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -2599,6 +2842,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
 import kotlin.math.roundToInt
+import vn.projectb.keyboard.input.KeyRepeat
 import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.KeyCode
 import vn.projectb.keyboard.layout.KeySpec
@@ -2650,11 +2894,12 @@ class KeyboardView(context: Context) : View(context) {
     private val rect = RectF()
 
     private val longPress = Runnable { onLongPressTimeout() }
+    private var repeatStartedAt = 0L
     private val repeat = object : Runnable {
         override fun run() {
             val key = pressedKey ?: return
             listener?.onKey(key.spec)
-            postDelayed(this, REPEAT_INTERVAL_MS)
+            postDelayed(this, KeyRepeat.intervalMs(SystemClock.uptimeMillis() - repeatStartedAt))
         }
     }
 
@@ -2794,6 +3039,7 @@ class KeyboardView(context: Context) : View(context) {
         longPressConsumed = false
         if (key.spec.code == KeyCode.BACKSPACE) {
             listener?.onKey(key.spec)
+            repeatStartedAt = SystemClock.uptimeMillis() + LONG_PRESS_MS
             postDelayed(repeat, LONG_PRESS_MS)
         } else {
             postDelayed(longPress, LONG_PRESS_MS)
@@ -2827,7 +3073,6 @@ class KeyboardView(context: Context) : View(context) {
 
     private companion object {
         const val LONG_PRESS_MS = 400L
-        const val REPEAT_INTERVAL_MS = 50L
 
         val LIGHT = Palette(
             background = 0xFFE8EAED.toInt(),
@@ -2850,15 +3095,15 @@ class KeyboardView(context: Context) : View(context) {
 }
 ```
 
-- [ ] **Step 2: Biên dịch module**
+- [ ] **Step 6: Biên dịch module**
 
 Run: `GW :keyboard:compileDebugKotlin`
 Expected: `BUILD SUCCESSFUL`.
 
-- [ ] **Step 3: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
-cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): KeyboardView vẽ phím bằng Canvas" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): KeyboardView vẽ phím bằng Canvas, xoá lặp nhanh dần" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---
@@ -3609,8 +3854,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             cursor.onCommit(text)
         }
 
-        // Tự xoá thay vì gửi phím DEL để biết trước con trỏ về đâu: DEL có thể bỏ cả cụm emoji, hoặc không làm gì
-        // ở đầu ô nhập mà không có bản báo nào.
+        // Tự xoá thay vì gửi phím DEL để biết trước con trỏ về đâu: DEL có thể bỏ cả cụm emoji. Riêng khi trước
+        // con trỏ không còn gì thì vẫn gửi DEL, vì nhiều app dựa vào đó (ô OTP lùi về ô trước, chip bị xoá).
         override fun deleteBackward() {
             val ic = currentInputConnection ?: return
             // Ô TYPE_NULL (vd. terminal) chỉ hiểu phím thật.
@@ -3622,7 +3867,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             }
             val before = ic.getTextBeforeCursor(GRAPHEME_LOOKBACK, 0) ?: return deleteByKey()
             val length = Graphemes.lastLength(before)
-            if (length == 0) return
+            if (length == 0) return deleteByKey()
             ic.deleteSurroundingText(length, 0)
             cursor.onDeleteBackward(length)
         }
@@ -3731,6 +3976,7 @@ Expected: PASS (1 test).
 ```kotlin
 package vn.projectb.app
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -3760,10 +4006,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 import kotlinx.coroutines.launch
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
 import vn.projectb.vietnamese.InputMethod
+
+private const val TAG = "SetupScreen"
 
 @Composable
 fun SetupScreen(
@@ -3777,7 +4026,13 @@ fun SetupScreen(
     var testText by rememberSaveable { mutableStateOf("") }
 
     fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
-        scope.launch { repository.update(transform) }
+        scope.launch {
+            try {
+                repository.update(transform)
+            } catch (e: IOException) {
+                Log.w(TAG, "Không lưu được cài đặt", e)
+            }
+        }
     }
 
     Column(

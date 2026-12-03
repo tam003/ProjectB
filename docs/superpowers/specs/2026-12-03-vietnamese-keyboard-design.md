@@ -1,7 +1,7 @@
 # Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
 
 - Ngày: 2026-12-03
-- Trạng thái: đã duyệt thiết kế, chờ kế hoạch M1
+- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím) đã cài đặt trên nhánh `feat/m1-keyboard`
 - Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
 
 ## 1. Mục tiêu
@@ -55,7 +55,7 @@ Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn
 - **Hiển thị:** từ đang gõ là composing text. Có tuỳ chọn chế độ thay chữ trực tiếp cho các ô nhập xử lý composing kém.
 - **Đầu ra:** Unicode NFC.
 
-**Giao diện công khai (dự kiến):** `VietnameseEngine(config).process(keystroke): EngineResult` (gồm chữ đang soạn, chữ cần commit, đã khôi phục hay chưa), `backspace()`, `reset()`. `config` gồm kiểu gõ, kiểu đặt dấu, bật/tắt kiểm tra âm tiết và các tuỳ chọn Telex.
+**Giao diện công khai:** `VietnameseEngine(config)` giữ một từ đang soạn (`composing`). `accepts(c)` cho biết phím có thuộc từ không (nếu không, IME chốt từ rồi gõ thẳng phím), `type(c)` và `backspace()` trả về chữ đang soạn, `finishWord()` trả về chữ cần ghi vào ô nhập rồi bắt đầu từ mới, `reset()` bỏ từ. `EngineConfig` gồm kiểu gõ (`method`), kiểu đặt dấu (`newToneStyle`), bật/tắt khôi phục khi sai chính tả (`restoreInvalid`) và các tuỳ chọn Telex (`telexWAsU`, `telexBrackets`).
 
 ## 4. Gợi ý từ (`:core:suggest`)
 
@@ -200,7 +200,7 @@ Trả lỗi theo `ApiResponse` của tam003, thông báo bằng tiếng Việt. 
 
 - `:core:vietnamese`: viết test trước (TDD), bảng test lớn cho Telex/VNI/VIQR, cả hai kiểu đặt dấu, xoá lùi, bỏ dấu tự do, danh sách từ tiếng Anh phải được giữ nguyên.
 - `:core:suggest`: test thứ tự gợi ý, benchmark dưới 5ms.
-- `:core:data`: test Room. `:keyboard`: Robolectric cho logic, Roborazzi chụp ảnh giao diện theo theme.
+- `:core:data`: test Room. `:keyboard`: logic (con trỏ, xoá lùi, chính sách theo ô nhập) tách qua `EditorPort`/`CursorTracker` để test trên JVM thuần; không dùng Robolectric. `InputMethodService` kiểm trên emulator. Roborazzi chụp ảnh giao diện theo theme để sau.
 - Thủ công trên emulator: Zalo, Messenger, Chrome (composing, `commitContent`).
 - Server: `tsx --test` cho hàm thuần (kiểm tra `.kbtheme`, chuyển đổi dữ liệu nhà cung cấp GIF), test controller, Playwright cho trang quản trị.
 
