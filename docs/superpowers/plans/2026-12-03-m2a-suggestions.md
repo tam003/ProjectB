@@ -2736,6 +2736,7 @@ Trước khi commit, `git status --short` không được có file nào dưới 
 - Create: `android/core/data/src/main/kotlin/vn/projectb/data/ShortcutDao.kt`
 - Create: `android/core/data/src/main/kotlin/vn/projectb/data/RoomUserStore.kt`
 - Test: `android/core/data/src/test/kotlin/vn/projectb/data/RoomUserStoreTest.kt`
+- Schema xuất ra: `android/core/data/schemas/` (commit file JSON; `ksp { arg("room.schemaLocation", ...) }`)
 
 **Phụ thuộc:** Task 5. Song song được với Task 6, 9 (Task 13 cũng sửa `:core:data` nhưng khác file, làm song song được).
 
@@ -2800,6 +2801,11 @@ kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
+// Xuất schema Room để kiểm thử migration v1→v2 sau này; file JSON được commit.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     api(project(":core:vietnamese"))
     api(project(":core:suggest"))
@@ -2823,14 +2829,18 @@ package vn.projectb.data
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -2910,6 +2920,127 @@ class RoomUserStoreTest {
         assertEquals(0, second.bigramCount("a", "b"))
         assertFalse(second.isKnown("x"))
     }
+
+    // Bộ điều phối tay: việc chỉ chạy khi test gọi, để dựng đúng thứ tự "đọc Room / ghi / xoá / nạp xong".
+    private class ManualDispatcher : CoroutineDispatcher() {
+        val queue = ArrayDeque<Runnable>()
+        var dispatched = 0
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            queue.addLast(block)
+            dispatched++
+        }
+
+        fun runNext() = queue.removeFirst().run()
+
+        fun runAll() {
+            while (queue.isNotEmpty()) runNext()
+        }
+    }
+
+    private fun manualStore(manual: ManualDispatcher) =
+        RoomUserStore(db.learning(), CoroutineScope(Dispatchers.Unconfined), manual)
+
+    @Test
+    fun wordsRecordedDuringLoadSurviveTheSnapshot() = runTest {
+        db.learning().record(null, "cũ")
+        val manual = ManualDispatcher()
+        val store = manualStore(manual)
+        launch { store.load() }
+        runCurrent()
+        manual.runNext() // đọc xong snapshot (chỉ có "cũ")
+        store.record(null, "mới")
+        store.record(null, "mới")
+        runCurrent() // load nhận snapshot và nạp vào bộ nhớ
+        manual.runAll()
+        assertTrue(store.isLoaded)
+        assertEquals(1, store.unigramCount("cũ"))
+        assertEquals(2, store.unigramCount("mới"))
+        assertEquals(2, db.learning().unigrams().first { it.word == "mới" }.uses)
+    }
+
+    @Test
+    fun clearDuringLoadIsNotUndoneBySnapshot() = runTest {
+        db.learning().record("a", "b")
+        db.learning().putPersonal(PersonalWord("x", blocked = false))
+        val manual = ManualDispatcher()
+        val store = manualStore(manual)
+        launch { store.load() }
+        runCurrent()
+        manual.runNext() // snapshot còn dữ liệu cũ
+        store.clearLearned()
+        store.record(null, "sau")
+        runCurrent()
+        manual.runAll()
+        assertEquals(0, store.unigramCount("b"))
+        assertFalse(store.isKnown("x"))
+        assertEquals(1, store.unigramCount("sau"))
+        assertEquals(listOf("sau"), db.learning().unigrams().map { it.word })
+        assertEquals(emptyList(), db.learning().bigrams())
+        assertEquals(emptyList(), db.learning().personalWords())
+    }
+
+    @Test
+    fun concurrentLoadsReadRoomOnce() = runTest {
+        val manual = ManualDispatcher()
+        val store = manualStore(manual)
+        launch { store.load() }
+        launch { store.load() }
+        runCurrent()
+        manual.runAll()
+        runCurrent()
+        manual.runAll()
+        assertTrue(store.isLoaded)
+        assertEquals(1, manual.dispatched)
+    }
+
+    @Test
+    fun loadPrunesRareRowsButKeepsPersonalWords() = runTest {
+        val dao = db.learning()
+        repeat(3) { dao.record("a", "hay") }
+        repeat(2) { dao.record("a", "vừa") }
+        dao.record("a", "typo")
+        dao.record("b", "riêng")
+        dao.putPersonal(PersonalWord("riêng", blocked = false))
+        dao.putPersonal(PersonalWord("cấm", blocked = true))
+        val store = RoomUserStore(dao, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, maxUnigrams = 2, maxBigrams = 2)
+        assertTrue(store.load())
+        assertEquals(setOf("hay", "vừa", "riêng"), dao.unigrams().map { it.word }.toSet())
+        assertEquals(setOf("a" to "hay", "a" to "vừa", "b" to "riêng"), dao.bigrams().map { it.prev to it.word }.toSet())
+        assertEquals(0, store.unigramCount("typo"))
+        assertTrue(store.isKnown("riêng"))
+        assertTrue(store.isBlocked("cấm"))
+    }
+
+    @Test
+    fun loadReturnsFalseWhenRoomFailsAndCanRetry() = runTest {
+        val real = db.learning()
+        var broken = true
+        val dao = object : LearningDao() {
+            override fun unigrams() = if (broken) throw android.database.sqlite.SQLiteException("khoá") else real.unigrams()
+            override fun bigrams() = real.bigrams()
+            override fun personalWords() = real.personalWords()
+            override fun insertUnigram(row: LearnedUnigram) = real.insertUnigram(row)
+            override fun bumpUnigram(word: String) = real.bumpUnigram(word)
+            override fun insertBigram(row: LearnedBigram) = real.insertBigram(row)
+            override fun bumpBigram(prev: String, word: String) = real.bumpBigram(prev, word)
+            override fun putPersonal(row: PersonalWord) = real.putPersonal(row)
+            override fun deleteUnigram(word: String) = real.deleteUnigram(word)
+            override fun deleteBigramsWith(word: String) = real.deleteBigramsWith(word)
+            override fun deleteAllUnigrams() = real.deleteAllUnigrams()
+            override fun deleteAllBigrams() = real.deleteAllBigrams()
+            override fun deleteAllPersonal() = real.deleteAllPersonal()
+            override fun pruneUnigrams(keep: Int) = real.pruneUnigrams(keep)
+            override fun pruneBigrams(keep: Int) = real.pruneBigrams(keep)
+        }
+        real.record(null, "cũ")
+        val store = RoomUserStore(dao, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+        assertFalse(store.load())
+        assertFalse(store.isLoaded)
+        broken = false
+        assertTrue(store.load())
+        assertEquals(1, store.unigramCount("cũ"))
+    }
 }
 ```
 
@@ -2927,13 +3058,15 @@ package vn.projectb.data
 
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.RoomDatabase
 
 @Entity(tableName = "learned_unigram")
 data class LearnedUnigram(@PrimaryKey val word: String, val uses: Int)
 
-@Entity(tableName = "learned_bigram", primaryKeys = ["prev", "word"])
+// Chỉ mục theo word: DELETE ... OR word = :word và cắt dữ liệu không phải quét cả bảng (khoá chính bắt đầu bằng prev).
+@Entity(tableName = "learned_bigram", primaryKeys = ["prev", "word"], indices = [Index("word")])
 data class LearnedBigram(val prev: String, val word: String, val uses: Int)
 
 /** [blocked] = true: người dùng đã bỏ từ này, không gợi ý nữa. */
@@ -2946,7 +3079,7 @@ data class ShortcutEntity(@PrimaryKey val abbreviation: String, val expansion: S
 @Database(
     entities = [LearnedUnigram::class, LearnedBigram::class, PersonalWord::class, ShortcutEntity::class],
     version = 1,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class KeyboardDatabase : RoomDatabase() {
     abstract fun learning(): LearningDao
@@ -3008,6 +3141,28 @@ abstract class LearningDao {
     @Query("DELETE FROM personal_word")
     abstract fun deleteAllPersonal()
 
+    // Giữ N dòng đếm nhiều nhất (hoà thì dòng thêm sau, rowid lớn hơn, được giữ: không có cột thời gian). Từ cá nhân và
+    // các dòng chứa chúng không bao giờ bị cắt.
+    @Query(
+        "DELETE FROM learned_unigram WHERE word NOT IN " +
+            "(SELECT word FROM learned_unigram ORDER BY uses DESC, rowid DESC LIMIT :keep) " +
+            "AND word NOT IN (SELECT word FROM personal_word)",
+    )
+    abstract fun pruneUnigrams(keep: Int)
+
+    @Query(
+        "DELETE FROM learned_bigram WHERE rowid NOT IN " +
+            "(SELECT rowid FROM learned_bigram ORDER BY uses DESC, rowid DESC LIMIT :keep) " +
+            "AND prev NOT IN (SELECT word FROM personal_word) AND word NOT IN (SELECT word FROM personal_word)",
+    )
+    abstract fun pruneBigrams(keep: Int)
+
+    @Transaction
+    open fun prune(maxUnigrams: Int, maxBigrams: Int) {
+        pruneUnigrams(maxUnigrams)
+        pruneBigrams(maxBigrams)
+    }
+
     // minSdk 26 có SQLite 3.18, chưa có UPSERT (3.24): chèn bỏ qua nếu đã có rồi tăng đếm, gói trong một transaction.
     @Transaction
     open fun record(prev: String?, word: String) {
@@ -3064,9 +3219,12 @@ interface ShortcutDao {
 ```kotlin
 package vn.projectb.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import vn.projectb.suggest.InMemoryUserStore
 import vn.projectb.suggest.UserSnapshot
@@ -3075,54 +3233,92 @@ import vn.projectb.suggest.UserStore
 /**
  * [UserStore] đọc từ bộ nhớ (mỗi phím, trên luồng chính) và ghi xuống Room ở [dispatcher]. [dispatcher] phải chạy tuần
  * tự (vd. `Dispatchers.IO.limitedParallelism(1)`), để "xoá dữ liệu đã học" rồi "ghi từ mới" không bị đảo thứ tự.
+ * Mọi hàm của [UserStore] và [load] chỉ gọi từ một luồng (luồng chính).
  */
 class RoomUserStore(
     private val dao: LearningDao,
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher,
     private val cache: InMemoryUserStore = InMemoryUserStore(),
+    private val maxUnigrams: Int = MAX_UNIGRAMS,
+    private val maxBigrams: Int = MAX_BIGRAMS,
 ) : UserStore by cache {
     var isLoaded: Boolean = false
         private set
 
-    /** Nạp dữ liệu học vào bộ nhớ một lần. Gọi từ luồng chính. */
-    suspend fun load() {
-        if (isLoaded) return
-        val snapshot = withContext(dispatcher) {
-            val personal = dao.personalWords()
-            UserSnapshot(
-                unigrams = dao.unigrams().associate { it.word to it.uses },
-                bigrams = dao.bigrams().associate { (it.prev to it.word) to it.uses },
-                personal = personal.filterNot { it.blocked }.mapTo(HashSet()) { it.word },
-                blocked = personal.filter { it.blocked }.mapTo(HashSet()) { it.word },
-            )
+    private val loadLock = Mutex()
+
+    // Các thao tác xảy ra sau lúc xếp lệnh đọc Room: ảnh chụp không có chúng (cùng luồng tuần tự nên lệnh ghi của chúng
+    // nằm sau lệnh đọc). Nạp ảnh chụp xong thì phát lại theo thứ tự, nên không mất từ mới và lệnh xoá không bị hoàn tác.
+    private var replay: MutableList<(InMemoryUserStore) -> Unit>? = null
+
+    /**
+     * Nạp dữ liệu học vào bộ nhớ, tối đa một lần (gọi lại hoặc gọi đồng thời thì chờ lần đầu rồi trả về). Gọi từ luồng
+     * chính. Trước khi đọc, cắt bớt dữ liệu học vượt [maxUnigrams]/[maxBigrams] (giữ dòng đếm nhiều nhất).
+     *
+     * Không ném lỗi Room (CSDL chưa mở được lúc Direct Boot chưa mở khoá, lỗi I/O...): trả `false`, [isLoaded] vẫn
+     * `false` và gọi lại [load] sau (vd. khi người dùng mở khoá) được. Trong lúc chưa nạp, bộ nhớ chỉ có các từ gõ từ
+     * lúc đó nên gợi ý từ dữ liệu học còn trống. Trả `true` khi đã nạp xong.
+     */
+    suspend fun load(): Boolean = loadLock.withLock {
+        if (isLoaded) return true
+        val pending = ArrayList<(InMemoryUserStore) -> Unit>()
+        replay = pending
+        try {
+            val snapshot = withContext(dispatcher) {
+                dao.prune(maxUnigrams, maxBigrams)
+                val personal = dao.personalWords()
+                UserSnapshot(
+                    unigrams = dao.unigrams().associate { it.word to it.uses },
+                    bigrams = dao.bigrams().associate { (it.prev to it.word) to it.uses },
+                    personal = personal.filterNot { it.blocked }.mapTo(HashSet()) { it.word },
+                    blocked = personal.filter { it.blocked }.mapTo(HashSet()) { it.word },
+                )
+            }
+            cache.load(snapshot)
+            pending.forEach { it(cache) }
+            isLoaded = true
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        } finally {
+            replay = null
         }
-        cache.load(snapshot)
-        isLoaded = true
     }
 
     override fun record(prev: String?, word: String) {
         cache.record(prev, word)
+        replay?.add { it.record(prev, word) }
         write { dao.record(prev?.let(::norm), norm(word)) }
     }
 
     override fun addPersonal(word: String) {
         cache.addPersonal(word)
+        replay?.add { it.addPersonal(word) }
         write { dao.putPersonal(PersonalWord(norm(word), blocked = false)) }
     }
 
     override fun removeWord(word: String) {
         cache.removeWord(word)
+        replay?.add { it.removeWord(word) }
         write { dao.removeWord(norm(word)) }
     }
 
     override fun clearLearned() {
         cache.clearLearned()
+        replay?.add { it.clearLearned() }
         write { dao.clearLearned() }
     }
 
     private fun write(block: () -> Unit) {
         scope.launch(dispatcher) { block() }
+    }
+
+    companion object {
+        const val MAX_UNIGRAMS = 20_000
+        const val MAX_BIGRAMS = 50_000
     }
 
     // Cùng cách chuẩn hoá với bộ nhớ đệm, để dữ liệu nạp lại từ Room khớp đúng từ đã ghi.
@@ -3170,7 +3366,9 @@ import org.robolectric.annotation.Config
 import vn.projectb.suggest.ShortcutExpander
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -3203,6 +3401,95 @@ class ShortcutRepositoryTest {
         val shortcuts = repository.shortcuts.first()
         assertEquals("Hà Nội", shortcuts["hn"])
         assertFalse("ko" in shortcuts)
+    }
+
+    @Test
+    fun deleteNormalizesLikePut() = runTest {
+        val repository = ShortcutRepository(db.shortcuts())
+        repository.put("hn", "Hà Nội")
+        repository.delete(" HN ")
+        assertNull(repository.shortcuts.first()["hn"])
+    }
+
+    @Test
+    fun rejectsBlankOrSpacedAbbreviation() = runTest {
+        val repository = ShortcutRepository(db.shortcuts())
+        assertFailsWith<IllegalArgumentException> { repository.put("  ", "x") }
+        assertFailsWith<IllegalArgumentException> { repository.put("a b", "x") }
+        assertFailsWith<IllegalArgumentException> { repository.put("a\tb", "x") }
+        assertEquals(ShortcutExpander.DEFAULTS, repository.shortcuts.first())
+    }
+
+    @Test
+    fun normalizesKeyAndValueToNfc() = runTest {
+        val repository = ShortcutRepository(db.shortcuts())
+        val decomposed = "Hà Nội".let { java.text.Normalizer.normalize(it, java.text.Normalizer.Form.NFD) }
+        repository.put(java.text.Normalizer.normalize("việt", java.text.Normalizer.Form.NFD), decomposed)
+        assertEquals("Hà Nội", repository.shortcuts.first()["việt"])
+        repository.delete(java.text.Normalizer.normalize("VIỆT", java.text.Normalizer.Form.NFD))
+        assertNull(repository.shortcuts.first()["việt"])
+    }
+}
+```
+
+Thêm `android/core/data/src/test/kotlin/vn/projectb/data/SeedOnceTest.kt` (CSDL dạng file tạm, mở lại vẫn chỉ nạp mặc định một lần):
+
+```kotlin
+package vn.projectb.data
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import vn.projectb.suggest.ShortcutExpander
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SeedOnceTest {
+    private fun open(file: File) = Room.databaseBuilder(
+        ApplicationProvider.getApplicationContext<Context>(),
+        KeyboardDatabase::class.java,
+        file.path,
+    )
+        .addCallback(KeyboardDatabase.seedDefaults)
+        .allowMainThreadQueries()
+        .setQueryExecutor { it.run() }
+        .setTransactionExecutor { it.run() }
+        .build()
+
+    @Test
+    fun seedsOnlyOnceAcrossReopen() = runTest {
+        val file = File.createTempFile("keyboard_seed", ".db")
+        try {
+            val first = open(file)
+            val removed = ShortcutExpander.DEFAULTS.keys.first()
+            ShortcutRepository(first.shortcuts()).apply {
+                assertEquals(ShortcutExpander.DEFAULTS, shortcuts.first())
+                delete(removed)
+                put("zz", "tuỳ chỉnh")
+            }
+            first.close()
+
+            val second = open(file)
+            val shortcuts = ShortcutRepository(second.shortcuts()).shortcuts.first()
+            second.close()
+            assertFalse(removed in shortcuts, "mở lại không được nạp lại mặc định")
+            assertEquals(ShortcutExpander.DEFAULTS.size, shortcuts.size)
+            assertEquals("tuỳ chỉnh", shortcuts["zz"])
+        } finally {
+            file.delete()
+            File(file.path + "-wal").delete()
+            File(file.path + "-shm").delete()
+            File(file.path + "-journal").delete()
+        }
     }
 }
 ```
@@ -3241,6 +3528,7 @@ Thêm vào trong `abstract class KeyboardDatabase`, sau `abstract fun shortcuts(
 ```kotlin
 package vn.projectb.data
 
+import java.text.Normalizer
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -3249,13 +3537,23 @@ class ShortcutRepository(private val dao: ShortcutDao) {
     /** Chữ tắt (chữ thường) → cụm từ thay thế. */
     val shortcuts: Flow<Map<String, String>> = dao.observeAll().map { rows -> rows.associate { it.abbreviation to it.expansion } }
 
+    /** @throws IllegalArgumentException chữ tắt rỗng hoặc có khoảng trắng (không bao giờ khớp được khi gõ). */
     suspend fun put(abbreviation: String, expansion: String) {
-        dao.put(ShortcutEntity(abbreviation.trim().lowercase(Locale.ROOT), expansion.trim()))
+        dao.put(ShortcutEntity(key(abbreviation), nfc(expansion).trim()))
     }
 
     suspend fun delete(abbreviation: String) {
-        dao.delete(abbreviation)
+        dao.delete(key(abbreviation))
     }
+
+    private fun key(abbreviation: String): String {
+        val key = nfc(abbreviation).trim().lowercase(Locale.ROOT)
+        require(key.isNotEmpty() && key.none(Char::isWhitespace)) { "Chữ tắt không được rỗng hoặc chứa khoảng trắng" }
+        return key
+    }
+
+    // Chữ tách dấu (NFD) khi dán vào phải khớp đúng chữ gõ ra.
+    private fun nfc(text: String) = Normalizer.normalize(text, Normalizer.Form.NFC)
 }
 ```
 

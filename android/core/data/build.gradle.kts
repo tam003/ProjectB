@@ -21,6 +21,11 @@ kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
+// Xuất schema Room để kiểm thử migration v1→v2 sau này; file JSON được commit.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     api(project(":core:vietnamese"))
     api(project(":core:suggest"))

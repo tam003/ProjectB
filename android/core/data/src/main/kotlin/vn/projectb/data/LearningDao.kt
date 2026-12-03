@@ -48,6 +48,28 @@ abstract class LearningDao {
     @Query("DELETE FROM personal_word")
     abstract fun deleteAllPersonal()
 
+    // Giữ N dòng đếm nhiều nhất (hoà thì dòng thêm sau, rowid lớn hơn, được giữ: không có cột thời gian). Từ cá nhân và
+    // các dòng chứa chúng không bao giờ bị cắt.
+    @Query(
+        "DELETE FROM learned_unigram WHERE word NOT IN " +
+            "(SELECT word FROM learned_unigram ORDER BY uses DESC, rowid DESC LIMIT :keep) " +
+            "AND word NOT IN (SELECT word FROM personal_word)",
+    )
+    abstract fun pruneUnigrams(keep: Int)
+
+    @Query(
+        "DELETE FROM learned_bigram WHERE rowid NOT IN " +
+            "(SELECT rowid FROM learned_bigram ORDER BY uses DESC, rowid DESC LIMIT :keep) " +
+            "AND prev NOT IN (SELECT word FROM personal_word) AND word NOT IN (SELECT word FROM personal_word)",
+    )
+    abstract fun pruneBigrams(keep: Int)
+
+    @Transaction
+    open fun prune(maxUnigrams: Int, maxBigrams: Int) {
+        pruneUnigrams(maxUnigrams)
+        pruneBigrams(maxBigrams)
+    }
+
     // minSdk 26 có SQLite 3.18, chưa có UPSERT (3.24): chèn bỏ qua nếu đã có rồi tăng đếm, gói trong một transaction.
     @Transaction
     open fun record(prev: String?, word: String) {
