@@ -61,6 +61,9 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         if (dict.idOf(word) >= 0 || user.isKnown(word)) return null
         // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
         if (language == Language.VI && VietnameseText.isSyllable(word)) return null
+        // Chỉ thiếu dấu so với một từ có trong từ điển (hoc → học): thêm dấu chỉ là gợi ý. Cũng không sửa sang từ
+        // khác cách một lỗi gõ (hoc → hoa) vì người gõ gần như chắc muốn chính từ có dấu kia.
+        if (dict.hasTonelessKey(Toneless.key(word))) return null
         val ranked = corrections(word, previousWord?.lowercase(Locale.ROOT), dict)
         val best = ranked.firstOrNull() ?: return null
         val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0

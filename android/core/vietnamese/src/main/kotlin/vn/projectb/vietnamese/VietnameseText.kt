@@ -1,13 +1,17 @@
 package vn.projectb.vietnamese
 
+import java.text.Normalizer
+
 /** Tiện ích trên chữ đã viết (không phải phím đang gõ), cho module gợi ý và công cụ dựng từ điển. */
 object VietnameseText {
     /** Đúng nếu [word] là một âm tiết tiếng Việt trọn vẹn, viết đúng chính tả, tối đa một dấu thanh. */
     fun isSyllable(word: String): Boolean {
-        if (word.isEmpty() || word.length > MAX_SYLLABLE_LENGTH) return false
+        // Chữ dán vào hoặc từ kho văn bản có thể ở dạng tách dấu (NFD): ghép lại để mỗi chữ cái là một ký tự.
+        val text = Normalizer.normalize(word, Normalizer.Form.NFC)
+        if (text.isEmpty() || text.length > MAX_SYLLABLE_LENGTH) return false
         var tone = Tone.NONE
-        val letters = ArrayList<Letter>(word.length)
-        for (c in word) {
+        val letters = ArrayList<Letter>(text.length)
+        for (c in text) {
             val (letter, letterTone) = VietChars.decompose(c)
             if (letter.base !in 'a'..'z') return false
             if (letterTone != Tone.NONE) {

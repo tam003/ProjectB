@@ -52,6 +52,16 @@ class AutocorrectTest {
     }
 
     @Test
+    fun accentFreeFormOfKnownWordIsOnlySuggested() {
+        // "hoa" cách "hoc" một lỗi gõ và đủ phổ biến, nhưng người gõ "hoc" gần như chắc muốn "học".
+        val dict = dictOf(mapOf("học" to 30_000L, "hoa" to 5_000L, "một" to 60_000L, "mét" to 4_000L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertNull(s.autocorrect(null, "hoc", Language.VI))
+        assertNull(s.autocorrect(null, "mot", Language.VI))
+        assertTrue(s.suggest(null, "hoc", Language.VI).any { it.text == "học" })
+    }
+
+    @Test
     fun vietnameseModeDoesNotUseEnglish() {
         assertNull(suggester().autocorrect(null, "teh", Language.VI))
     }

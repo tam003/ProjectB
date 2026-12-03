@@ -110,7 +110,7 @@ Từ ghép tiếng Việt (`Việt Nam`, `học sinh`) không lưu thành mục 
 ### Task 1: Âm tiết trọn vẹn và mã hoá phím (`VietnameseText`)
 
 **Files:**
-- Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/SyllableValidator.kt` (thêm `isComplete`, `initialFits`)
+- Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/SyllableValidator.kt` (thêm `isComplete`, `initialFits`; tách dấu thanh cho âm tắc lúc gõ và khi đã viết xong)
 - Create: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/VietnameseText.kt`
 - Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/VietnameseTextTest.kt`
 
@@ -150,6 +150,15 @@ class VietnameseTextTest {
         assertTrue(VietnameseText.isSyllable("tốt"))
         assertTrue(VietnameseText.isSyllable("học"))
         assertFalse(VietnameseText.isSyllable("tồt"))
+        listOf("hoc", "mot", "cac", "nhat", "lap", "sach", "hot", "top", "chat").forEach {
+            assertFalse(VietnameseText.isSyllable(it), "word=$it")
+        }
+    }
+
+    @Test
+    fun normalizesDecomposedInput() {
+        assertTrue(VietnameseText.isSyllable("Việt"))
+        assertTrue(VietnameseText.isSyllable("học"))
     }
 
     @Test
@@ -169,7 +178,16 @@ Expected: FAIL, lỗi biên dịch `Unresolved reference 'VietnameseText'`.
 
 - [ ] **Step 3: Thêm `isComplete` vào `SyllableValidator.kt`**
 
-Thêm hai hàm sau vào trong `object SyllableValidator`, ngay sau hàm `isValidPrefix` (giữ nguyên mọi thứ khác):
+Âm cuối c, ch, p, t chỉ đi với sắc hoặc nặng, nên chữ đã viết xong như `hoc`, `mot`, `chat` không phải âm tiết. Lúc đang gõ thì vẫn phải nhận (dấu thường gõ sau cùng), nên tách hai tập. Thay dòng `STOP_TONES` bằng:
+
+```kotlin
+    private val STOP_TONES = setOf(Tone.SAC, Tone.NANG)
+
+    // Lúc đang gõ, âm tắc chưa dấu vẫn hợp lệ vì dấu sắc/nặng thường gõ sau cùng (hoc → học).
+    private val STOP_TONES_TYPING = STOP_TONES + Tone.NONE
+```
+
+Dòng cuối của `isValidPrefix` đổi thành `return final !in STOP_FINALS || tone in STOP_TONES_TYPING` (cách gõ của M1 giữ nguyên). Rồi thêm hai hàm sau vào trong `object SyllableValidator`, ngay sau hàm `isValidPrefix` (giữ nguyên mọi thứ khác):
 
 ```kotlin
     /**
@@ -187,6 +205,7 @@ Thêm hai hàm sau vào trong `object SyllableValidator`, ngay sau hàm `isValid
         if (final.isEmpty()) return cluster in OPEN && (cluster != "uơ" || initial in OPEN_UO_INITIALS)
         if (final !in FINALS || cluster !in CLOSED) return false
         if ((final == "ch" || final == "nh") && cluster.last() !in "aêiy") return false
+        // Âm cuối c, ch, p, t chỉ đi với sắc hoặc nặng: hoc, mot, chat không phải chữ đã viết xong.
         return final !in STOP_FINALS || tone in STOP_TONES
     }
 
@@ -206,14 +225,18 @@ Thêm hai hàm sau vào trong `object SyllableValidator`, ngay sau hàm `isValid
 ```kotlin
 package vn.projectb.vietnamese
 
+import java.text.Normalizer
+
 /** Tiện ích trên chữ đã viết (không phải phím đang gõ), cho module gợi ý và công cụ dựng từ điển. */
 object VietnameseText {
     /** Đúng nếu [word] là một âm tiết tiếng Việt trọn vẹn, viết đúng chính tả, tối đa một dấu thanh. */
     fun isSyllable(word: String): Boolean {
-        if (word.isEmpty() || word.length > MAX_SYLLABLE_LENGTH) return false
+        // Chữ dán vào hoặc từ kho văn bản có thể ở dạng tách dấu (NFD): ghép lại để mỗi chữ cái là một ký tự.
+        val text = Normalizer.normalize(word, Normalizer.Form.NFC)
+        if (text.isEmpty() || text.length > MAX_SYLLABLE_LENGTH) return false
         var tone = Tone.NONE
-        val letters = ArrayList<Letter>(word.length)
-        for (c in word) {
+        val letters = ArrayList<Letter>(text.length)
+        for (c in text) {
             val (letter, letterTone) = VietChars.decompose(c)
             if (letter.base !in 'a'..'z') return false
             if (letterTone != Tone.NONE) {
@@ -236,7 +259,7 @@ object VietnameseText {
 - [ ] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :core:vietnamese:test`
-Expected: PASS (4 test mới trong `VietnameseTextTest`, mọi test cũ vẫn PASS).
+Expected: PASS (5 test mới trong `VietnameseTextTest`, mọi test cũ vẫn PASS).
 
 - [ ] **Step 6: Commit**
 
@@ -703,7 +726,9 @@ int  m; (n + 1) × int vị trí bắt đầu             bigram của từ id n
 m × (int id từ sau, byte điểm 1..255)            trong mỗi từ, sắp theo id từ sau để tìm nhị phân
 ```
 
-Tần suất và điểm bigram là byte theo log: `1 + round(254 · ln(count) / ln(max))`.
+Tần suất và điểm bigram là byte theo log: `1 + round(254 · ln(count) / ln(max))`. `max` của bigram chỉ tính trên các cặp được ghi (cặp có từ ngoài từ điển bị bỏ trước).
+
+Khi nạp, mọi con số trong file được kiểm trước khi cấp mảng, sai thì ném `IOException` (IME chỉ bắt `IOException`): `n`, `k`, `m` không âm và không vượt số byte còn lại; `k == n`; `start[0] == 0`, `start` không giảm, `start[n] == m`; mọi id (khoá và bigram) nằm trong `[0, n)`. `load(InputStream)` đọc hết file vào bộ nhớ để biết độ dài.
 
 - [ ] **Step 1: Viết test**
 
@@ -711,24 +736,25 @@ Tần suất và điểm bigram là byte theo log: `1 + round(254 · ln(count) /
 package vn.projectb.suggest
 
 import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class DictionaryTest {
-    private fun sample(): Dictionary {
-        val unigrams = mapOf(
-            "không" to 1000L, "khống" to 20L, "khóc" to 50L, "là" to 900L, "có" to 800L, "người" to 700L, "ta" to 10L,
-        )
-        val bigrams = mapOf(
-            ("không" to "có") to 300L, ("không" to "là") to 30L, ("là" to "người") to 100L, ("x" to "có") to 5L,
-        )
+    private fun build(unigrams: Map<String, Long>, bigrams: Map<Pair<String, String>, Long>): Dictionary {
         val out = ByteArrayOutputStream()
         DictionaryWriter.write(unigrams, bigrams, out)
         return Dictionary.load(out.toByteArray())
     }
+
+    private fun sample(): Dictionary = build(
+        mapOf("không" to 1000L, "khống" to 20L, "khóc" to 50L, "là" to 900L, "có" to 800L, "người" to 700L, "ta" to 10L),
+        mapOf(("không" to "có") to 300L, ("không" to "là") to 30L, ("là" to "người") to 100L, ("x" to "có") to 5L),
+    )
 
     @Test
     fun roundTripsWordsAndFrequencies() {
@@ -780,6 +806,109 @@ class DictionaryTest {
         assertFailsWith<IOException> { Dictionary.load(byteArrayOf(1, 2, 3, 4, 0, 1)) }
         assertFailsWith<IOException> { Dictionary.load(ByteArray(0)) }
     }
+
+    @Test
+    fun exactTonelessKey() {
+        val dict = sample()
+        assertTrue(dict.hasTonelessKey("khong"))
+        assertTrue(dict.hasTonelessKey("nguoi"))
+        assertFalse(dict.hasTonelessKey("kho"))
+        assertFalse(dict.hasTonelessKey("zz"))
+    }
+
+    @Test
+    fun bigramScaleUsesKeptPairsOnly() {
+        // Cặp bị bỏ (từ "x" không có trong từ điển) không được kéo điểm của các cặp còn lại xuống.
+        val dict = build(mapOf("a" to 10L, "b" to 10L), mapOf(("a" to "b") to 50L, ("x" to "b") to 1_000_000L))
+        assertEquals(255, dict.bigramScore(dict.idOf("a"), dict.idOf("b")))
+    }
+
+    @Test
+    fun missingWordIdsAndNegativeLimitsAreHarmless() {
+        val dict = sample()
+        assertEquals(0, dict.bigramScore(-1, 0))
+        assertEquals(0, dict.bigramScore(dict.size, 0))
+        assertEquals(emptyList(), dict.nextWords(-1, 5))
+        assertEquals(emptyList(), dict.completions("kh", -1))
+        assertEquals(emptyList(), dict.tonelessMatches("kh", -1))
+        assertEquals(emptyList(), TopK(-1).ids())
+    }
+
+    /** File `.dict` hai từ "a", "b" với cặp a → b, mỗi phần thay được để giả file hỏng. */
+    private fun raw(
+        n: Int = 2,
+        words: List<String> = listOf("a", "b"),
+        k: Int = 2,
+        keyIds: List<Int> = listOf(0, 1),
+        m: Int = 1,
+        start: List<Int> = listOf(0, 1, 1),
+        next: List<Int> = listOf(1),
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        DataOutputStream(out).apply {
+            writeInt(DictionaryWriter.MAGIC)
+            writeShort(DictionaryWriter.VERSION)
+            writeFloat(1f)
+            writeInt(n)
+            words.forEach {
+                writeUTF(it)
+                writeByte(1)
+            }
+            writeInt(k)
+            keyIds.forEachIndexed { i, id ->
+                writeUTF(words.getOrElse(i) { "a" })
+                writeInt(id)
+            }
+            writeInt(m)
+            start.forEach(::writeInt)
+            next.forEach {
+                writeInt(it)
+                writeByte(1)
+            }
+            flush()
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun handBuiltFileLoads() {
+        val dict = Dictionary.load(raw())
+        assertEquals(listOf(1 to 1), dict.nextWords(0, 5))
+        assertEquals(listOf(0), dict.tonelessMatches("a", 5))
+    }
+
+    @Test
+    fun rejectsImpossibleCounts() {
+        assertFailsWith<IOException> { Dictionary.load(raw(n = -1)) }
+        assertFailsWith<IOException> { Dictionary.load(raw(n = Int.MAX_VALUE)) }
+        assertFailsWith<IOException> { Dictionary.load(raw(n = 50_000_000)) }
+        assertFailsWith<IOException> { Dictionary.load(raw(k = -1)) }
+        assertFailsWith<IOException> { Dictionary.load(raw(k = Int.MAX_VALUE)) }
+        assertFailsWith<IOException> { Dictionary.load(raw(m = -1)) }
+        assertFailsWith<IOException> { Dictionary.load(raw(m = Int.MAX_VALUE)) }
+        assertFailsWith<IOException> { Dictionary.load(raw(m = 50_000_000)) }
+    }
+
+    @Test
+    fun rejectsKeyCountDifferentFromWordCount() {
+        assertFailsWith<IOException> { Dictionary.load(raw(k = 1, keyIds = listOf(0))) }
+    }
+
+    @Test
+    fun rejectsBadBigramOffsets() {
+        assertFailsWith<IOException> { Dictionary.load(raw(start = listOf(1, 1, 1))) }
+        assertFailsWith<IOException> { Dictionary.load(raw(m = 2, start = listOf(0, 3, 2), next = listOf(1, 0))) }
+        assertFailsWith<IOException> { Dictionary.load(raw(start = listOf(0, 1, 0))) }
+        assertFailsWith<IOException> { Dictionary.load(raw(start = listOf(0, 0, 0))) }
+    }
+
+    @Test
+    fun rejectsIdsOutOfRange() {
+        assertFailsWith<IOException> { Dictionary.load(raw(keyIds = listOf(0, 2))) }
+        assertFailsWith<IOException> { Dictionary.load(raw(keyIds = listOf(-1, 1))) }
+        assertFailsWith<IOException> { Dictionary.load(raw(next = listOf(2))) }
+        assertFailsWith<IOException> { Dictionary.load(raw(next = listOf(-1))) }
+    }
 }
 ```
 
@@ -793,8 +922,10 @@ Expected: FAIL, lỗi biên dịch `Unresolved reference 'DictionaryWriter'`.
 ```kotlin
 package vn.projectb.suggest
 
-/** Giữ [k] phần tử điểm cao nhất, cùng điểm thì giữ thứ tự đưa vào. k chỉ vài chục nên chèn tuyến tính nhanh hơn heap. */
-internal class TopK(private val k: Int) {
+/** Giữ [limit] phần tử điểm cao nhất, cùng điểm thì giữ thứ tự đưa vào. k chỉ vài chục nên chèn tuyến tính nhanh hơn heap. */
+internal class TopK(limit: Int) {
+    // Giới hạn âm coi như 0 (không lấy gì) thay vì ném lỗi cấp mảng giữa lúc gõ.
+    private val k = limit.coerceAtLeast(0)
     private val topIds = IntArray(k)
     private val topScores = IntArray(k)
     private var size = 0
@@ -848,7 +979,8 @@ object DictionaryWriter {
             val next = ids[pair.second] ?: continue
             grouped[prev] += next to count
         }
-        val maxBigram = bigrams.values.maxOrNull() ?: 1L
+        // Thang điểm tính trên các cặp được giữ: cặp bị bỏ không được kéo điểm của cặp còn lại xuống.
+        val maxBigram = grouped.maxOfOrNull { list -> list.maxOfOrNull { it.second } ?: 1L } ?: 1L
 
         val data = DataOutputStream(out.buffered())
         data.writeInt(MAGIC)
@@ -897,6 +1029,7 @@ internal object LogScale {
 ```kotlin
 package vn.projectb.suggest
 
+import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -953,30 +1086,45 @@ class Dictionary private constructor(
         return top.ids()
     }
 
-    /** Điểm 1..255 của cặp ([prevId], [nextId]); 0 nếu không có. */
+    /** Đúng nếu có từ mà khoá không dấu đúng bằng [key] (hoc → học). */
+    fun hasTonelessKey(key: String): Boolean {
+        val i = lowerBound(keys, key)
+        return i < keys.size && keys[i] == key
+    }
+
+    /** Điểm 1..255 của cặp ([prevId], [nextId]); 0 nếu không có hoặc [prevId] không phải id trong từ điển. */
     fun bigramScore(prevId: Int, nextId: Int): Int {
+        if (prevId !in words.indices) return 0
         val i = bigramNext.binarySearch(nextId, bigramStart[prevId], bigramStart[prevId + 1])
         return if (i >= 0) bigramScores[i].toInt() and 0xFF else 0
     }
 
-    /** (id từ sau, điểm) của những từ hay đi sau [prevId] nhất. */
+    /** (id từ sau, điểm) của những từ hay đi sau [prevId] nhất; rỗng nếu [prevId] không phải id trong từ điển. */
     fun nextWords(prevId: Int, limit: Int): List<Pair<Int, Int>> {
+        if (prevId !in words.indices) return emptyList()
         val top = TopK(limit)
         for (i in bigramStart[prevId] until bigramStart[prevId + 1]) top.offer(bigramNext[i], bigramScores[i].toInt() and 0xFF)
         return top.entries()
     }
 
     companion object {
-        fun load(bytes: ByteArray): Dictionary = load(bytes.inputStream())
+        /** Không đóng [input]. Đọc hết vào bộ nhớ để biết độ dài file trước khi tin các con số trong đó. */
+        fun load(input: InputStream): Dictionary = load(input.readBytes())
 
-        /** Không đóng [input]. Ném [IOException] nếu không phải file `.dict` hoặc file bị cắt. */
-        fun load(input: InputStream): Dictionary {
-            val data = DataInputStream(input.buffered())
+        /**
+         * Ném [IOException] nếu không phải file `.dict`, file bị cắt, hoặc số liệu trong file sai. Mọi số đếm, vị trí
+         * và id đều được kiểm trước khi cấp mảng: IME chỉ bắt [IOException], file hỏng không được làm sập bàn phím
+         * (cấp mảng âm, hết bộ nhớ) hay để lại id sai gây lỗi lúc tra.
+         */
+        fun load(bytes: ByteArray): Dictionary {
+            val stream = ByteArrayInputStream(bytes)
+            val data = DataInputStream(stream)
             if (data.readInt() != DictionaryWriter.MAGIC) throw IOException("Không phải file từ điển ProjectB")
             val version = data.readShort().toInt()
             if (version != DictionaryWriter.VERSION) throw IOException("Không hỗ trợ từ điển phiên bản $version")
             val lnMax = data.readFloat().toDouble()
             val n = data.readInt()
+            checkCount("n", n, stream.available(), WORD_MIN_BYTES)
             val words = Array(n) { "" }
             val freqs = ByteArray(n)
             for (i in 0 until n) {
@@ -984,21 +1132,43 @@ class Dictionary private constructor(
                 freqs[i] = data.readByte()
             }
             val k = data.readInt()
+            if (k != n) throw IOException("Số khoá không dấu ($k) khác số từ ($n)")
+            checkCount("k", k, stream.available(), KEY_MIN_BYTES)
             val keys = Array(k) { "" }
             val keyIds = IntArray(k)
             for (i in 0 until k) {
                 keys[i] = data.readUTF()
-                keyIds[i] = data.readInt()
+                keyIds[i] = checkId(data.readInt(), n)
             }
             val m = data.readInt()
+            if (m < 0) throw IOException("Số bigram âm: $m")
+            // Còn (n + 1) vị trí bắt đầu, mỗi cái 4 byte, rồi m bigram.
+            val afterStarts = stream.available() - 4L * (n + 1L)
+            if (afterStarts < 0 || m > afterStarts / BIGRAM_BYTES) throw IOException("Số bigram $m vượt quá độ dài file")
             val start = IntArray(n + 1) { data.readInt() }
+            if (start[0] != 0 || start[n] != m) throw IOException("Vị trí bigram phải bắt đầu ở 0 và kết thúc ở $m")
+            for (i in 1..n) if (start[i] < start[i - 1]) throw IOException("Vị trí bigram giảm ở id $i")
             val next = IntArray(m)
             val scores = ByteArray(m)
             for (i in 0 until m) {
-                next[i] = data.readInt()
+                next[i] = checkId(data.readInt(), n)
                 scores[i] = data.readByte()
             }
             return Dictionary(words, freqs, keys, keyIds, start, next, scores, lnMax)
+        }
+
+        // Mỗi mục ít nhất: từ = 2 byte độ dài UTF + 1 byte tần suất; khoá = 2 byte độ dài + 4 byte id; bigram = 4 + 1.
+        private const val WORD_MIN_BYTES = 3
+        private const val KEY_MIN_BYTES = 6
+        private const val BIGRAM_BYTES = 5
+
+        private fun checkCount(name: String, count: Int, remaining: Int, minBytes: Int) {
+            if (count < 0 || count > remaining / minBytes) throw IOException("Số mục $name = $count không khớp độ dài file")
+        }
+
+        private fun checkId(id: Int, n: Int): Int {
+            if (id !in 0 until n) throw IOException("Id $id nằm ngoài [0, $n)")
+            return id
         }
 
         private fun lowerBound(sorted: Array<String>, key: String): Int {
@@ -1017,7 +1187,7 @@ class Dictionary private constructor(
 - [ ] **Step 6: Chạy test, xác nhận pass**
 
 Run: `GW :core:suggest:test`
-Expected: PASS (6 test mới trong `DictionaryTest`).
+Expected: PASS (14 test mới trong `DictionaryTest`).
 
 - [ ] **Step 7: Commit**
 
@@ -1057,6 +1227,26 @@ class InMemoryUserStoreTest {
         assertEquals(2, store.unigramCount("CHÀO"))
         assertEquals(2, store.bigramCount("xin", "chào"))
         assertEquals(listOf("chào"), store.nextWords("xin", 3))
+    }
+
+    @Test
+    fun pairIsPredictedOnlyAfterTwoUses() {
+        val store = InMemoryUserStore()
+        store.record("xin", "chàoo")
+        assertEquals(emptyList(), store.nextWords("xin", 3))
+        store.record("xin", "chàoo")
+        assertEquals(listOf("chàoo"), store.nextWords("xin", 3))
+    }
+
+    @Test
+    fun decomposedInputIsTheSameWord() {
+        val store = InMemoryUserStore()
+        store.record("việt", "Nam")
+        store.record("việt", "nam")
+        assertEquals(2, store.unigramCount("Nam"))
+        assertEquals(2, store.bigramCount("Việt", "nam"))
+        store.addPersonal("Phở")
+        assertTrue(store.isKnown("phở"))
     }
 
     @Test
@@ -1123,13 +1313,16 @@ Expected: FAIL, lỗi biên dịch `Unresolved reference 'InMemoryUserStore'`.
 ```kotlin
 package vn.projectb.suggest
 
-/** Dữ liệu học từ người dùng. Từ được đưa về chữ thường trước khi lưu và tra. Chỉ gọi từ luồng chính của IME. */
+import java.text.Normalizer
+import java.util.Locale
+
+/** Dữ liệu học từ người dùng. Từ được đưa về dạng [normalize] trước khi lưu và tra. Chỉ gọi từ luồng chính của IME. */
 interface UserStore {
     fun unigramCount(word: String): Int
 
     fun bigramCount(prev: String, word: String): Int
 
-    /** Từ người dùng hay gõ sau [prev], nhiều trước. */
+    /** Từ người dùng đã gõ sau [prev] ít nhất [LEARNED_MIN] lần, nhiều trước. */
     fun nextWords(prev: String, limit: Int): List<String>
 
     /** Từ cá nhân và từ đã gõ ít nhất [LEARNED_MIN] lần, bắt đầu bằng [prefix], nhiều trước. */
@@ -1153,6 +1346,9 @@ interface UserStore {
     companion object {
         // Gõ một lần có thể là lỗi gõ; từ lần thứ hai mới coi là từ của người dùng.
         const val LEARNED_MIN = 2
+
+        /** NFC rồi chữ thường: chữ dán vào ở dạng tách dấu (NFD) vẫn là cùng một từ với chữ gõ ra. */
+        fun normalize(word: String): String = Normalizer.normalize(word, Normalizer.Form.NFC).lowercase(Locale.ROOT)
     }
 }
 
@@ -1169,7 +1365,6 @@ data class UserSnapshot(
 ```kotlin
 package vn.projectb.suggest
 
-import java.util.Locale
 import java.util.TreeMap
 import java.util.TreeSet
 
@@ -1193,7 +1388,8 @@ class InMemoryUserStore : UserStore {
 
     override fun nextWords(prev: String, limit: Int): List<String> =
         bigrams[norm(prev)].orEmpty().entries
-            .filter { it.key !in blocked }
+            // Cặp gõ một lần có thể là lỗi gõ, như với từ đơn (LEARNED_MIN).
+            .filter { it.value >= UserStore.LEARNED_MIN && it.key !in blocked }
             .sortedByDescending { it.value }
             .take(limit)
             .map { it.key }
@@ -1244,14 +1440,14 @@ class InMemoryUserStore : UserStore {
         blocked.clear()
     }
 
-    private fun norm(word: String) = word.lowercase(Locale.ROOT)
+    private fun norm(word: String) = UserStore.normalize(word)
 }
 ```
 
 - [ ] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :core:suggest:test`
-Expected: PASS (5 test mới trong `InMemoryUserStoreTest`).
+Expected: PASS (7 test mới trong `InMemoryUserStoreTest`).
 
 - [ ] **Step 6: Commit**
 
@@ -1521,7 +1717,7 @@ cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit 
 
 **Phụ thuộc:** Task 1, 6. Song song được với Task 12.
 
-Luật (chỉ áp khi chốt bằng dấu cách/dấu câu, do Task 17 gọi): chữ gõ dài 3..20, không có trong từ điển lẫn từ của người dùng, không phải âm tiết tiếng Việt trọn vẹn (ở chế độ tiếng Việt); ứng viên cách một thao tác Damerau, không chỉ khác dấu (khác dấu là việc của gợi ý); trọng số ứng viên = số lần xuất hiện gần đúng × 2 nếu là thay bằng phím kề × (1 + bigram/128) nếu có từ trước; ứng viên tốt nhất phải ≥ 300 và ≥ 4 lần ứng viên kế. Chế độ tiếng Việt chỉ sửa theo từ điển tiếng Việt.
+Luật (chỉ áp khi chốt bằng dấu cách/dấu câu, do Task 17 gọi): chữ gõ dài 3..20, không có trong từ điển lẫn từ của người dùng, không phải âm tiết tiếng Việt trọn vẹn (ở chế độ tiếng Việt), không phải dạng thiếu dấu của một từ trong từ điển (`hoc` khi có `học`: không sửa gì cả, kể cả sang `hoa`); ứng viên cách một thao tác Damerau, không chỉ khác dấu (khác dấu là việc của gợi ý); trọng số ứng viên = số lần xuất hiện gần đúng × 2 nếu là thay bằng phím kề × (1 + bigram/128) nếu có từ trước; ứng viên tốt nhất phải ≥ 300 và ≥ 4 lần ứng viên kế. Chế độ tiếng Việt chỉ sửa theo từ điển tiếng Việt.
 
 - [ ] **Step 1: Viết test**
 
@@ -1618,6 +1814,16 @@ class AutocorrectTest {
     fun accentOnlyDifferenceIsNeverAutocorrected() {
         assertNull(suggester().autocorrect(null, "đuợc", Language.VI))
         assertNull(suggester().autocorrect(null, "khong", Language.VI))
+    }
+
+    @Test
+    fun accentFreeFormOfKnownWordIsOnlySuggested() {
+        // "hoa" cách "hoc" một lỗi gõ và đủ phổ biến, nhưng người gõ "hoc" gần như chắc muốn "học".
+        val dict = dictOf(mapOf("học" to 30_000L, "hoa" to 5_000L, "một" to 60_000L, "mét" to 4_000L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertNull(s.autocorrect(null, "hoc", Language.VI))
+        assertNull(s.autocorrect(null, "mot", Language.VI))
+        assertTrue(s.suggest(null, "hoc", Language.VI).any { it.text == "học" })
     }
 
     @Test
@@ -1742,6 +1948,9 @@ import vn.projectb.vietnamese.VietnameseText
         if (dict.idOf(word) >= 0 || user.isKnown(word)) return null
         // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
         if (language == Language.VI && VietnameseText.isSyllable(word)) return null
+        // Chỉ thiếu dấu so với một từ có trong từ điển (hoc → học): thêm dấu chỉ là gợi ý. Cũng không sửa sang từ
+        // khác cách một lỗi gõ (hoc → hoa) vì người gõ gần như chắc muốn chính từ có dấu kia.
+        if (dict.hasTonelessKey(Toneless.key(word))) return null
         val ranked = corrections(word, previousWord?.lowercase(Locale.ROOT), dict)
         val best = ranked.firstOrNull() ?: return null
         val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
@@ -1786,7 +1995,7 @@ import vn.projectb.vietnamese.VietnameseText
 - [ ] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :core:suggest:test`
-Expected: PASS (3 test trong `EditsTest`, 8 test trong `AutocorrectTest`, `SuggesterTest` vẫn PASS).
+Expected: PASS (3 test trong `EditsTest`, 9 test trong `AutocorrectTest`, `SuggesterTest` vẫn PASS).
 
 - [ ] **Step 6: Commit**
 
@@ -1808,7 +2017,7 @@ Bộ gõ hiện chữ tắt có `đ` theo cách khó đoán, nên phải so nhi�
 - Telex `ddc`: `dd` → `đ`, nhưng `đc` không phải âm tiết nên khi bật khôi phục phím thô, chữ hiện ra và chữ chốt đều là `ddc`. Tắt khôi phục thì là `đc`. VNI tương tự với `d9c`.
 - Telex `sddt` hay `sdt`: `dd` chỉ thành `đ` khi đứng đầu từ, nên không gõ ra được `sđt`; chữ chốt là `sddt` hoặc `sdt`.
 
-Vì vậy một từ chốt khớp chữ tắt nếu: chữ chốt trùng chữ tắt, hoặc phím thô trùng chữ tắt, hoặc phím thô trùng chữ tắt đã mã hoá theo kiểu gõ đang dùng (`đc` → `ddc`/`d9c`), hoặc chữ chốt chưa có dấu nào và trùng dạng không dấu của chữ tắt (`sdt` ↔ `sđt`). Không phân biệt hoa thường.
+Vì vậy một từ chốt khớp chữ tắt nếu: chữ chốt trùng chữ tắt, hoặc phím thô trùng chữ tắt, hoặc phím thô trùng chữ tắt đã mã hoá theo kiểu gõ đang dùng (`đc` → `ddc`/`d9c`), hoặc chữ chốt trùng chữ tắt khi coi `đ` như `d` (`sdt` ↔ `sđt`, `dc` ↔ `đc`). Chỉ bỏ qua khác biệt đ/d, các dấu khác phải khớp đúng: chữ tắt `cà` không bung chữ `ca`, chữ `kó` không bung chữ tắt `ko`. Không phân biệt hoa thường.
 
 - [ ] **Step 1: Viết test**
 
@@ -1853,6 +2062,14 @@ class ShortcutExpanderTest {
     }
 
     @Test
+    fun unaccentedWordOnlyMatchesShortcutsDifferingByStroke() {
+        val custom = ShortcutExpander(mapOf("cà" to "cà phê", "đt" to "điện thoại"))
+        assertEquals("cà phê", custom.expand("cà", "caf", InputMethod.TELEX))
+        assertNull(custom.expand("ca", "ca", InputMethod.TELEX))
+        assertEquals("điện thoại", custom.expand("dt", "dt", InputMethod.TELEX))
+    }
+
+    @Test
     fun userShortcutsReplaceDefaults() {
         val custom = ShortcutExpander(mapOf("hn" to "Hà Nội"))
         assertEquals("Hà Nội", custom.expand("hn", "hn", InputMethod.TELEX))
@@ -1881,11 +2098,11 @@ import vn.projectb.vietnamese.VietnameseText
 /**
  * Gõ tắt: bung từ vừa chốt thành cụm từ đầy đủ. Bộ gõ hiện chữ tắt có `đ` theo nhiều cách (ddc là phím thô vì đc
  * không phải âm tiết; sđt không gõ ra được vì dd chỉ thành đ ở đầu từ), nên so cả phím thô, chữ tắt mã hoá theo
- * kiểu gõ, và dạng không dấu. Chỉ gọi từ luồng chính.
+ * kiểu gõ, và dạng coi đ như d. Chỉ gọi từ luồng chính.
  */
 class ShortcutExpander(shortcuts: Map<String, String> = DEFAULTS) {
     private var exact: Map<String, String> = emptyMap()
-    private var toneless: Map<String, String> = emptyMap()
+    private var stroked: Map<String, String> = emptyMap()
     private val encoded = HashMap<InputMethod, Map<String, String>>()
 
     init {
@@ -1894,9 +2111,10 @@ class ShortcutExpander(shortcuts: Map<String, String> = DEFAULTS) {
 
     fun update(shortcuts: Map<String, String>) {
         exact = shortcuts.mapKeys { it.key.lowercase(Locale.ROOT) }
-        // Hai chữ tắt trùng dạng không dấu (dc, đc) thì chữ tắt vốn không dấu được ưu tiên.
-        toneless = buildMap {
-            exact.entries.sortedBy { Toneless.key(it.key) != it.key }.forEach { putIfAbsent(Toneless.key(it.key), it.value) }
+        // Chỉ bỏ qua khác biệt đ/d, không bỏ dấu khác: chữ tắt "cà" mà bung cả "ca" thì người dùng không gõ "ca" được.
+        // Hai chữ tắt chỉ khác đ/d (dc, đc) thì chữ tắt viết bằng d được ưu tiên.
+        stroked = buildMap {
+            exact.entries.sortedBy { 'đ' in it.key }.forEach { putIfAbsent(unstroke(it.key), it.value) }
         }
         encoded.clear()
     }
@@ -1909,11 +2127,12 @@ class ShortcutExpander(shortcuts: Map<String, String> = DEFAULTS) {
         val expansion = exact[shown]
             ?: exact[raw]
             ?: method?.let { encodedFor(it)[raw] }
-            // "kó" là người dùng chủ ý gõ dấu, không phải "ko": chỉ so dạng không dấu khi chữ chốt chưa có dấu nào.
-            ?: toneless[shown]?.takeIf { Toneless.key(shown) == shown }
+            ?: stroked[unstroke(shown)]
             ?: return null
         return CasePattern.apply(visible, expansion)
     }
+
+    private fun unstroke(word: String) = word.replace('đ', 'd')
 
     private fun encodedFor(method: InputMethod): Map<String, String> = encoded.getOrPut(method) {
         exact.mapKeys { VietnameseText.encodeKeys(it.key, method).lowercase(Locale.ROOT) }
@@ -1939,7 +2158,7 @@ class ShortcutExpander(shortcuts: Map<String, String> = DEFAULTS) {
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :core:suggest:test`
-Expected: PASS (5 test mới trong `ShortcutExpanderTest`).
+Expected: PASS (6 test mới trong `ShortcutExpanderTest`).
 
 - [ ] **Step 5: Commit**
 
@@ -2036,6 +2255,13 @@ class TokenizerTest {
     fun vietnameseDropsForeignWordsAndSplitsAroundThem() {
         val runs = Tokenizer(Language.VI).runs("Tôi dùng Facebook mỗi ngày")
         assertEquals(listOf(listOf("tôi", "dùng"), listOf("mỗi", "ngày")), runs)
+    }
+
+    @Test
+    fun vietnameseDropsUnaccentedStopSyllables() {
+        // hot, top, chat: chữ tiếng Anh hoặc tiếng Việt bỏ dấu, âm tắc không dấu thanh nên không vào vi.dict.
+        val runs = Tokenizer(Language.VI).runs("Tôi chat với bạn về tin hot top đầu")
+        assertEquals(listOf(listOf("tôi"), listOf("với", "bạn", "về", "tin"), listOf("đầu")), runs)
     }
 
     @Test
@@ -2286,7 +2512,7 @@ fun main(args: Array<String>) {
 - [ ] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :tools:dictbuilder:test`
-Expected: PASS (4 test `TokenizerTest`, 2 test `CorpusCounterTest`, 1 test `BuildDictionaryTest`).
+Expected: PASS (5 test `TokenizerTest`, 2 test `CorpusCounterTest`, 1 test `BuildDictionaryTest`).
 
 - [ ] **Step 8: Commit**
 
@@ -2618,6 +2844,18 @@ class RoomUserStoreTest {
     }
 
     @Test
+    fun storesDecomposedInputComposed() = runTest {
+        val first = store()
+        first.load()
+        first.record(null, "Việt")
+        first.record("Việt", "Nam")
+        first.addPersonal("phở")
+        assertEquals(setOf("việt", "nam"), db.learning().unigrams().map { it.word }.toSet())
+        assertEquals(listOf("việt" to "nam"), db.learning().bigrams().map { it.prev to it.word })
+        assertEquals(listOf("phở"), db.learning().personalWords().map { it.word })
+    }
+
+    @Test
     fun personalAndRemovedWordsPersist() = runTest {
         val first = store()
         first.load()
@@ -2799,7 +3037,6 @@ interface ShortcutDao {
 ```kotlin
 package vn.projectb.data
 
-import java.util.Locale
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -2861,14 +3098,15 @@ class RoomUserStore(
         scope.launch(dispatcher) { block() }
     }
 
-    private fun norm(word: String) = word.lowercase(Locale.ROOT)
+    // Cùng cách chuẩn hoá với bộ nhớ đệm, để dữ liệu nạp lại từ Room khớp đúng từ đã ghi.
+    private fun norm(word: String) = UserStore.normalize(word)
 }
 ```
 
 - [ ] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :core:data:testDebugUnitTest`
-Expected: PASS (3 test mới trong `RoomUserStoreTest`, 3 test cũ của `SettingsRepositoryTest`). Lần đầu Robolectric tải `android-all` cho SDK 34 nên chạy lâu. Nếu KSP báo lỗi đọc metadata Kotlin (`kotlinx.metadata` / "metadata version") thì đổi `room = "2.7.0"` trong version catalog rồi chạy lại, ghi lại việc đổi này trong báo cáo.
+Expected: PASS (4 test mới trong `RoomUserStoreTest`, 3 test cũ của `SettingsRepositoryTest`). Lần đầu Robolectric tải `android-all` cho SDK 34 nên chạy lâu. Nếu KSP báo lỗi đọc metadata Kotlin (`kotlinx.metadata` / "metadata version") thì đổi `room = "2.7.0"` trong version catalog rồi chạy lại, ghi lại việc đổi này trong báo cáo.
 
 - [ ] **Step 8: Commit**
 

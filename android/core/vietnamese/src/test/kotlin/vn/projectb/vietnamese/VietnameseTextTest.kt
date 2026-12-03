@@ -29,6 +29,15 @@ class VietnameseTextTest {
         assertTrue(VietnameseText.isSyllable("tốt"))
         assertTrue(VietnameseText.isSyllable("học"))
         assertFalse(VietnameseText.isSyllable("tồt"))
+        listOf("hoc", "mot", "cac", "nhat", "lap", "sach", "hot", "top", "chat").forEach {
+            assertFalse(VietnameseText.isSyllable(it), "word=$it")
+        }
+    }
+
+    @Test
+    fun normalizesDecomposedInput() {
+        assertTrue(VietnameseText.isSyllable("Việt"))
+        assertTrue(VietnameseText.isSyllable("học"))
     }
 
     @Test

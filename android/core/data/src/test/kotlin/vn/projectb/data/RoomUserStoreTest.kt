@@ -50,6 +50,18 @@ class RoomUserStoreTest {
     }
 
     @Test
+    fun storesDecomposedInputComposed() = runTest {
+        val first = store()
+        first.load()
+        first.record(null, "Việt")
+        first.record("Việt", "Nam")
+        first.addPersonal("phở")
+        assertEquals(setOf("việt", "nam"), db.learning().unigrams().map { it.word }.toSet())
+        assertEquals(listOf("việt" to "nam"), db.learning().bigrams().map { it.prev to it.word })
+        assertEquals(listOf("phở"), db.learning().personalWords().map { it.word })
+    }
+
+    @Test
     fun personalAndRemovedWordsPersist() = runTest {
         val first = store()
         first.load()

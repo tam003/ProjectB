@@ -7,7 +7,10 @@ internal object SyllableValidator {
     )
     private val FINALS = setOf("c", "ch", "m", "n", "ng", "nh", "p", "t")
     private val STOP_FINALS = setOf("c", "ch", "p", "t")
-    private val STOP_TONES = setOf(Tone.NONE, Tone.SAC, Tone.NANG)
+    private val STOP_TONES = setOf(Tone.SAC, Tone.NANG)
+
+    // Lúc đang gõ, âm tắc chưa dấu vẫn hợp lệ vì dấu sắc/nặng thường gõ sau cùng (hoc → học).
+    private val STOP_TONES_TYPING = STOP_TONES + Tone.NONE
 
     /** Cụm nguyên âm đứng cuối âm tiết được (không cần âm cuối). */
     private val OPEN = setOf(
@@ -45,7 +48,7 @@ internal object SyllableValidator {
         // Âm cuối ch, nh chỉ đi sau a, ê, i, y (sách, ếch, ích, huých).
         val closed = completions(cluster, tone, CLOSED).filter { (final != "ch" && final != "nh") || it.last() in "aêiy" }
         if (closed.isEmpty()) return false
-        return final !in STOP_FINALS || tone in STOP_TONES
+        return final !in STOP_FINALS || tone in STOP_TONES_TYPING
     }
 
     /**
@@ -63,6 +66,7 @@ internal object SyllableValidator {
         if (final.isEmpty()) return cluster in OPEN && (cluster != "uơ" || initial in OPEN_UO_INITIALS)
         if (final !in FINALS || cluster !in CLOSED) return false
         if ((final == "ch" || final == "nh") && cluster.last() !in "aêiy") return false
+        // Âm cuối c, ch, p, t chỉ đi với sắc hoặc nặng: hoc, mot, chat không phải chữ đã viết xong.
         return final !in STOP_FINALS || tone in STOP_TONES
     }
 

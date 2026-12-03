@@ -19,6 +19,26 @@ class InMemoryUserStoreTest {
     }
 
     @Test
+    fun pairIsPredictedOnlyAfterTwoUses() {
+        val store = InMemoryUserStore()
+        store.record("xin", "chàoo")
+        assertEquals(emptyList(), store.nextWords("xin", 3))
+        store.record("xin", "chàoo")
+        assertEquals(listOf("chàoo"), store.nextWords("xin", 3))
+    }
+
+    @Test
+    fun decomposedInputIsTheSameWord() {
+        val store = InMemoryUserStore()
+        store.record("việt", "Nam")
+        store.record("việt", "nam")
+        assertEquals(2, store.unigramCount("Nam"))
+        assertEquals(2, store.bigramCount("Việt", "nam"))
+        store.addPersonal("Phở")
+        assertTrue(store.isKnown("phở"))
+    }
+
+    @Test
     fun wordBecomesKnownAfterTwoUses() {
         val store = InMemoryUserStore()
         store.record(null, "zalo")

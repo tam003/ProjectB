@@ -1,12 +1,15 @@
 package vn.projectb.suggest
 
-/** Dữ liệu học từ người dùng. Từ được đưa về chữ thường trước khi lưu và tra. Chỉ gọi từ luồng chính của IME. */
+import java.text.Normalizer
+import java.util.Locale
+
+/** Dữ liệu học từ người dùng. Từ được đưa về dạng [normalize] trước khi lưu và tra. Chỉ gọi từ luồng chính của IME. */
 interface UserStore {
     fun unigramCount(word: String): Int
 
     fun bigramCount(prev: String, word: String): Int
 
-    /** Từ người dùng hay gõ sau [prev], nhiều trước. */
+    /** Từ người dùng đã gõ sau [prev] ít nhất [LEARNED_MIN] lần, nhiều trước. */
     fun nextWords(prev: String, limit: Int): List<String>
 
     /** Từ cá nhân và từ đã gõ ít nhất [LEARNED_MIN] lần, bắt đầu bằng [prefix], nhiều trước. */
@@ -30,6 +33,9 @@ interface UserStore {
     companion object {
         // Gõ một lần có thể là lỗi gõ; từ lần thứ hai mới coi là từ của người dùng.
         const val LEARNED_MIN = 2
+
+        /** NFC rồi chữ thường: chữ dán vào ở dạng tách dấu (NFD) vẫn là cùng một từ với chữ gõ ra. */
+        fun normalize(word: String): String = Normalizer.normalize(word, Normalizer.Form.NFC).lowercase(Locale.ROOT)
     }
 }
 

@@ -1,6 +1,5 @@
 package vn.projectb.data
 
-import java.util.Locale
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -62,5 +61,6 @@ class RoomUserStore(
         scope.launch(dispatcher) { block() }
     }
 
-    private fun norm(word: String) = word.lowercase(Locale.ROOT)
+    // Cùng cách chuẩn hoá với bộ nhớ đệm, để dữ liệu nạp lại từ Room khớp đúng từ đã ghi.
+    private fun norm(word: String) = UserStore.normalize(word)
 }

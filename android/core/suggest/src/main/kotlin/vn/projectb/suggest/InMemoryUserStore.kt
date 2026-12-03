@@ -1,6 +1,5 @@
 package vn.projectb.suggest
 
-import java.util.Locale
 import java.util.TreeMap
 import java.util.TreeSet
 
@@ -24,7 +23,8 @@ class InMemoryUserStore : UserStore {
 
     override fun nextWords(prev: String, limit: Int): List<String> =
         bigrams[norm(prev)].orEmpty().entries
-            .filter { it.key !in blocked }
+            // Cặp gõ một lần có thể là lỗi gõ, như với từ đơn (LEARNED_MIN).
+            .filter { it.value >= UserStore.LEARNED_MIN && it.key !in blocked }
             .sortedByDescending { it.value }
             .take(limit)
             .map { it.key }
@@ -75,5 +75,5 @@ class InMemoryUserStore : UserStore {
         blocked.clear()
     }
 
-    private fun norm(word: String) = word.lowercase(Locale.ROOT)
+    private fun norm(word: String) = UserStore.normalize(word)
 }

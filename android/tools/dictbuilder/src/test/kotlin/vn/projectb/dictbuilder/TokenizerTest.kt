@@ -21,6 +21,13 @@ class TokenizerTest {
     }
 
     @Test
+    fun vietnameseDropsUnaccentedStopSyllables() {
+        // hot, top, chat: chữ tiếng Anh hoặc tiếng Việt bỏ dấu, âm tắc không dấu thanh nên không vào vi.dict.
+        val runs = Tokenizer(Language.VI).runs("Tôi chat với bạn về tin hot top đầu")
+        assertEquals(listOf(listOf("tôi"), listOf("với", "bạn", "về", "tin"), listOf("đầu")), runs)
+    }
+
+    @Test
     fun normalizesDecomposedText() {
         assertEquals(listOf(listOf("việt")), Tokenizer(Language.VI).runs("Việt"))
     }

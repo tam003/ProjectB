@@ -26,7 +26,8 @@ object DictionaryWriter {
             val next = ids[pair.second] ?: continue
             grouped[prev] += next to count
         }
-        val maxBigram = bigrams.values.maxOrNull() ?: 1L
+        // Thang điểm tính trên các cặp được giữ: cặp bị bỏ không được kéo điểm của cặp còn lại xuống.
+        val maxBigram = grouped.maxOfOrNull { list -> list.maxOfOrNull { it.second } ?: 1L } ?: 1L
 
         val data = DataOutputStream(out.buffered())
         data.writeInt(MAGIC)

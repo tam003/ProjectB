@@ -38,6 +38,14 @@ class ShortcutExpanderTest {
     }
 
     @Test
+    fun unaccentedWordOnlyMatchesShortcutsDifferingByStroke() {
+        val custom = ShortcutExpander(mapOf("cà" to "cà phê", "đt" to "điện thoại"))
+        assertEquals("cà phê", custom.expand("cà", "caf", InputMethod.TELEX))
+        assertNull(custom.expand("ca", "ca", InputMethod.TELEX))
+        assertEquals("điện thoại", custom.expand("dt", "dt", InputMethod.TELEX))
+    }
+
+    @Test
     fun userShortcutsReplaceDefaults() {
         val custom = ShortcutExpander(mapOf("hn" to "Hà Nội"))
         assertEquals("Hà Nội", custom.expand("hn", "hn", InputMethod.TELEX))

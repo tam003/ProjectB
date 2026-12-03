@@ -1,7 +1,9 @@
 package vn.projectb.suggest
 
-/** Giữ [k] phần tử điểm cao nhất, cùng điểm thì giữ thứ tự đưa vào. k chỉ vài chục nên chèn tuyến tính nhanh hơn heap. */
-internal class TopK(private val k: Int) {
+/** Giữ [limit] phần tử điểm cao nhất, cùng điểm thì giữ thứ tự đưa vào. k chỉ vài chục nên chèn tuyến tính nhanh hơn heap. */
+internal class TopK(limit: Int) {
+    // Giới hạn âm coi như 0 (không lấy gì) thay vì ném lỗi cấp mảng giữa lúc gõ.
+    private val k = limit.coerceAtLeast(0)
     private val topIds = IntArray(k)
     private val topScores = IntArray(k)
     private var size = 0
