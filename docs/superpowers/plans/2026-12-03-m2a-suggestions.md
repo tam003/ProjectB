@@ -1,0 +1,5884 @@
+# M2a — Gợi ý từ, tự sửa, gõ tắt: Kế hoạch triển khai
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use subagent-driven-development (recommended) or executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Thanh gợi ý trên bàn phím (gợi ý khi gõ, khôi phục dấu `khong` → `không`, đoán từ tiếp theo), tự sửa thận trọng có hoàn tác bằng xoá lùi, gõ tắt, học từ người dùng, và mở lại từ đã chốt để sửa tiếp.
+
+**Architecture:** Module JVM thuần mới `:core:suggest` chứa định dạng từ điển nhị phân, `Suggester` (gợi ý, đoán từ, tự sửa), `ShortcutExpander` và interface `UserStore`. Công cụ JVM `:tools:dictbuilder` dựng `vi.dict`/`en.dict` từ câu của Leipzig Corpora Collection, file dựng xong được commit vào `assets`. `:core:data` thêm Room (từ đã học, từ cá nhân, gõ tắt); IME nạp dữ liệu học vào bộ nhớ rồi ghi xuống Room ở luồng IO. `InputController` vẫn tách khỏi Android: gọi `Suggester` mỗi lần từ đang soạn đổi, áp gõ tắt và tự sửa khi chốt bằng dấu cách/dấu câu, và mở lại từ trước con trỏ qua các thao tác mới của `EditorPort`.
+
+**Tech Stack:** Kotlin 2.1.10, AGP 8.7.3, Gradle 8.12 (chạy bằng JDK 21), compileSdk 35, minSdk 26, Room 2.6.1 + KSP 2.1.10-1.0.31, Robolectric 4.14.1 (chỉ cho test Room ở `:core:data`), androidx.test core 1.6.1, kotlinx.coroutines 1.10.1, Jetpack Compose (BOM 2025.01.01), JUnit 4 + kotlin-test.
+
+**Spec:** `docs/superpowers/specs/2026-12-03-vietnamese-keyboard-design.md` (mục 2.1, 4, 5.2 thanh trên cùng, 5.3, 9 Direct Boot, 10, 11-M2)
+
+---
+
+## Quy ước chung
+
+- Thư mục làm việc: `E:\Personal Project\ProjectB`. Project Gradle ở `android/`.
+- Lệnh chạy trong **Git Bash**. Gradle 8.12 không chạy trên Java 25 (mặc định của máy), nên mọi lệnh Gradle đều có tiền tố `JAVA_HOME`. Ví dụ dưới đây viết tắt là `GW`:
+
+  ```bash
+  cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jdk-21.0.10" ./gradlew <task>
+  ```
+
+- Android SDK ở `C:\Android\sdk` (biến `ANDROID_HOME` đã đặt sẵn).
+- Comment trong code viết **tiếng Việt** và chỉ để giải thích *tại sao*. Không comment diễn giải lại code.
+- Mỗi task kết thúc bằng một commit. Mọi commit message kết thúc bằng dòng `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+- Thư viện mới (Room, KSP, Robolectric) phải tải từ Google Maven/Maven Central ở lần build đầu. Robolectric tải thêm `android-all` cho SDK 34 ở lần chạy test đầu. Lỗi mạng thì dừng lại và báo người dùng, đừng đổi phiên bản.
+- Từ lưu trong từ điển và dữ liệu học luôn là chữ thường (`Locale.ROOT`), Unicode NFC. Gợi ý trả ra được viết lại theo kiểu hoa/thường của chữ người dùng đang gõ.
+
+### Những thứ CỐ Ý chưa làm ở M2a
+
+| Hạng mục | Mốc |
+|---|---|
+| Nhấn giữ ra ký tự phụ, vuốt xoá từ, vuốt di con trỏ, emoji, clipboard, thanh công cụ (lấp chỗ trống của thanh gợi ý khi không gõ) | M2b |
+| Màn hình từ điển cá nhân (thêm, xoá từ), nhấn giữ gợi ý để xoá khỏi gợi ý, app cài đặt đầy đủ | M3 (dữ liệu và `UserStore.addPersonal/removeWord` đã có từ M2a) |
+| Tự sửa từ tiếng Việt khi bộ gõ đã khôi phục phím thô (`khoog` hiện ra phím thô nên không sửa thành `không`) | Sau M2a, cần dữ liệu thực tế |
+
+### Thứ tự và làm song song
+
+Mỗi dòng là một đợt: các task trong cùng đợt không sửa chung file và không dùng code của nhau, nên giao cho các subagent khác nhau được. Làm song song thì mỗi subagent dùng worktree riêng (Gradle khoá thư mục build, hai lệnh `GW` chạy cùng một thư mục sẽ chờ nhau). Task ở đợt sau chỉ bắt đầu khi mọi task nó phụ thuộc đã commit.
+
+| Đợt | Task | Phụ thuộc |
+|---|---|---|
+| 1 | 1 (`VietnameseText`), 2 (`restore`), 3 (module `:core:suggest`), 13 (cài đặt), 14 (`FieldPolicy`), 15 (`EditorPort`/`CursorTracker`) | không |
+| 2 | 4 (định dạng từ điển), 5 (`UserStore`), 8 (gõ tắt), 19 (thanh gợi ý) | 4, 5, 19: Task 3. 8: Task 1, 3 |
+| 3 | 6 (`Suggester`), 9 (`dictbuilder`), 11 (Room học từ) | 6: 4, 5. 9: 1, 4. 11: 5 |
+| 4 | 7 (tự sửa), 12 (Room gõ tắt) | 7: 1, 6. 12: 8, 11 |
+| 5 | 10 (dựng từ điển, cần người dùng cho phép tải), 16 (`InputController` gợi ý), 21 (app) | 10: 6, 7, 9. 16: 6, 15. 21: 12, 13 |
+| 6 | 17 → 18 → 20 → 22 (tuần tự) | 17: 7, 8, 16. 18: 2, 17. 20: 12, 13, 14, 18, 19 (và 10 nếu muốn có gợi ý thật). 22: tất cả |
+
+### Điểm dễ hỏng cần soát kỹ
+
+Những tình huống spec không nói rõ nhưng người dùng sẽ gặp; mỗi dòng có test ở task sở hữu code:
+
+1. App sửa chữ trong ô nhập giữa lúc tự sửa/gõ tắt và lúc xoá lùi: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi, không thì xoá lùi bình thường (Task 17, `revertSkippedWhenTextChangedUnderneath`).
+2. Chạm vào giữa một từ rồi gõ chữ: không được mở lại nửa từ trước con trỏ, chữ gõ chèn vào bình thường (Task 18, `noReopenInsideWord`).
+3. Từ điển thiếu, hỏng, hoặc tính gợi ý ném lỗi: bàn phím vẫn gõ được, chỉ mất gợi ý (Task 4 `rejectsForeignFiles`, Task 16 `suggestionErrorsAreSwallowed`).
+4. Chữ hoa: `Ko`, `KO`, `Kh`, `KHONG` phải ra `Không`, `KHÔNG` (Task 3 `CasePatternTest`, Task 6 `keepsCaseOfTypedWord`, Task 8 `followsCapitalization`).
+5. Ô mật khẩu và ô có `IME_FLAG_NO_PERSONALIZED_LEARNING`: không gợi ý, không học (Task 14 `learningOffForPasswordsAndIncognito`, Task 16 `noLearningWhenFlagOff`, kiểm lại trên emulator ở Task 22).
+
+## Cấu trúc file
+
+```
+android/
+  settings.gradle.kts                    # thêm :core:suggest, :tools:dictbuilder
+  build.gradle.kts, gradle/libs.versions.toml   # thêm KSP, Room, Robolectric
+  core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/
+    VietnameseText.kt     # MỚI: isSyllable (lọc từ điển), encodeKeys (so phím thô của gõ tắt)
+    SyllableValidator.kt  # thêm isComplete (âm tiết trọn vẹn, đúng chính tả k/gh/ngh)
+    VietnameseEngine.kt   # thêm restore, rawKeys, looksForeign
+  core/suggest/                          # MỚI, Kotlin JVM thuần, package vn.projectb.suggest
+    src/main/kotlin/vn/projectb/suggest/
+      Types.kt            # Language, SuggestionKind, Suggestion
+      Toneless.kt         # khoá không dấu (khong ↔ không)
+      CasePattern.kt      # viết gợi ý theo hoa/thường của chữ đang gõ
+      DictionaryWriter.kt # định dạng .dict + LogScale
+      Dictionary.kt       # đọc .dict, tra tiền tố có dấu/không dấu, bigram
+      TopK.kt             # giữ k phần tử điểm cao nhất
+      UserStore.kt        # interface + UserSnapshot
+      InMemoryUserStore.kt
+      Suggester.kt        # gợi ý, đoán từ tiếp theo, tự sửa
+      Edits.kt            # ứng viên cách một lỗi gõ, phím kề nhau trên QWERTY
+      ShortcutExpander.kt # gõ tắt + danh sách mặc định
+    src/test/kotlin/vn/projectb/suggest/*Test.kt, TestDictionaries.kt
+  tools/dictbuilder/                     # MỚI, Kotlin JVM application, package vn.projectb.dictbuilder
+    src/main/kotlin/vn/projectb/dictbuilder/Tokenizer.kt, CorpusCounter.kt, Main.kt
+    src/test/kotlin/vn/projectb/dictbuilder/*Test.kt
+    corpus/                              # dữ liệu Leipzig tải về, bị .gitignore
+  core/data/src/main/kotlin/vn/projectb/data/
+    KeyboardSettings.kt, SettingsRepository.kt   # thêm 4 công tắc
+    KeyboardDatabase.kt   # MỚI: Room, bảng learned_unigram, learned_bigram, personal_word, shortcut
+    LearningDao.kt, ShortcutDao.kt, RoomUserStore.kt, ShortcutRepository.kt, UserData.kt   # MỚI
+  keyboard/
+    src/main/assets/dict/vi.dict, en.dict, NOTICE.txt   # MỚI
+    src/main/kotlin/vn/projectb/keyboard/
+      input/EditorPort.kt, CursorTracker.kt, FieldPolicy.kt, InputController.kt   # mở rộng
+      view/KeyboardPalette.kt, SuggestionSlots.kt, SuggestionStripView.kt         # MỚI
+      view/KeyboardView.kt                                                         # dùng KeyboardPalette
+      ime/ProjectBImeService.kt                                                    # thanh gợi ý, nạp từ điển, Room
+    src/test/kotlin/vn/projectb/keyboard/input/FakeEditor.kt, TestDictionaries.kt  # MỚI
+  app/src/main/kotlin/vn/projectb/app/
+    SetupScreen.kt, MainActivity.kt      # công tắc gợi ý, xoá dữ liệu đã học, mở màn gõ tắt
+    ShortcutScreen.kt, ShortcutInput.kt  # MỚI
+```
+
+Từ ghép tiếng Việt (`Việt Nam`, `học sinh`) không lưu thành mục riêng: từ điển VI chỉ chứa âm tiết, còn từ ghép được phủ bằng bigram âm tiết (gõ `Việt` rồi dấu cách thì `Nam` được đoán tiếp; gõ `học s` thì `sinh` được xếp trên nhờ bigram `học → sinh`).
+
+---
+
+### Task 1: Âm tiết trọn vẹn và mã hoá phím (`VietnameseText`)
+
+**Files:**
+- Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/SyllableValidator.kt` (thêm `isComplete`, `initialFits`)
+- Create: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/VietnameseText.kt`
+- Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/VietnameseTextTest.kt`
+
+**Phụ thuộc:** không. Song song được với Task 2 (khác file trong cùng module), 3, 13, 14, 15.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.vietnamese
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class VietnameseTextTest {
+    @Test
+    fun completeSyllables() {
+        val words = listOf(
+            "a", "ăn", "không", "được", "người", "nghiêng", "quốc", "gì", "giữ", "gìn", "khuỷu", "thuở", "huơ",
+            "xoong", "ếch", "sách", "tuấn", "Việt", "ĐƯỢC", "y", "yêu", "khuya", "kỳ", "ghế", "cũng", "ngày",
+        )
+        words.forEach { assertTrue(VietnameseText.isSyllable(it), "word=$it") }
+    }
+
+    @Test
+    fun rejectsPrefixesForeignWordsAndMisspellings() {
+        val words = listOf(
+            "", "ng", "ngh", "qu", "tiê", "tien", "nguoi", "ech", "đc", "sdt", "ko", "ge", "nghe1", "the", "windows",
+            "test", "tuơ", "ýe", "tác1", "việt nam", "ngườii", "fan", "wow", "zo", "ci",
+        )
+        words.forEach { assertFalse(VietnameseText.isSyllable(it), "word=$it") }
+    }
+
+    @Test
+    fun stopFinalsOnlyTakeSacOrNang() {
+        assertTrue(VietnameseText.isSyllable("tốt"))
+        assertTrue(VietnameseText.isSyllable("học"))
+        assertFalse(VietnameseText.isSyllable("tồt"))
+    }
+
+    @Test
+    fun encodesKeysPerMethod() {
+        assertEquals("ddc", VietnameseText.encodeKeys("đc", InputMethod.TELEX))
+        assertEquals("d9c", VietnameseText.encodeKeys("đc", InputMethod.VNI))
+        assertEquals("khoong", VietnameseText.encodeKeys("không", InputMethod.TELEX))
+        assertEquals("sddt", VietnameseText.encodeKeys("sđt", InputMethod.TELEX))
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :core:vietnamese:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'VietnameseText'`.
+
+- [ ] **Step 3: Thêm `isComplete` vào `SyllableValidator.kt`**
+
+Thêm hai hàm sau vào trong `object SyllableValidator`, ngay sau hàm `isValidPrefix` (giữ nguyên mọi thứ khác):
+
+```kotlin
+    /**
+     * Đúng nếu [letters] là một âm tiết trọn vẹn và viết đúng chính tả. Chặt hơn [isValidPrefix]: không nhận từ gõ dở
+     * (tien, ech) và xét cả luật k/gh/ngh. Chỉ dùng cho chữ đã viết xong (lọc từ điển), không dùng lúc đang gõ để
+     * cách khôi phục phím thô của M1 giữ nguyên.
+     */
+    fun isComplete(letters: List<Letter>, tone: Tone): Boolean {
+        val nucleus = Nucleus.find(letters) ?: return false
+        val chars = letters.map { VietChars.toneless(it) }
+        val initial = chars.subList(0, nucleus.first).joinToString("")
+        val cluster = chars.subList(nucleus.first, nucleus.last + 1).joinToString("")
+        val final = chars.subList(nucleus.last + 1, chars.size).joinToString("")
+        if (initial !in INITIALS || !initialFits(initial, cluster.first())) return false
+        if (final.isEmpty()) return cluster in OPEN && (cluster != "uơ" || initial in OPEN_UO_INITIALS)
+        if (final !in FINALS || cluster !in CLOSED) return false
+        if ((final == "ch" || final == "nh") && cluster.last() !in "aêiy") return false
+        return final !in STOP_FINALS || tone in STOP_TONES
+    }
+
+    // k, gh, ngh chỉ đứng trước i, e, ê (k cả y); c, g, ng thì không (g trước i là gi: gì, gìn).
+    private fun initialFits(initial: String, first: Char): Boolean = when (initial) {
+        "k" -> first in "ieêy"
+        "gh", "ngh" -> first in "ieê"
+        "c" -> first !in "ieêy"
+        "g" -> first !in "eê"
+        "ng" -> first !in "ieê"
+        else -> true
+    }
+```
+
+- [ ] **Step 4: `VietnameseText.kt`**
+
+```kotlin
+package vn.projectb.vietnamese
+
+/** Tiện ích trên chữ đã viết (không phải phím đang gõ), cho module gợi ý và công cụ dựng từ điển. */
+object VietnameseText {
+    /** Đúng nếu [word] là một âm tiết tiếng Việt trọn vẹn, viết đúng chính tả, tối đa một dấu thanh. */
+    fun isSyllable(word: String): Boolean {
+        if (word.isEmpty() || word.length > MAX_SYLLABLE_LENGTH) return false
+        var tone = Tone.NONE
+        val letters = ArrayList<Letter>(word.length)
+        for (c in word) {
+            val (letter, letterTone) = VietChars.decompose(c)
+            if (letter.base !in 'a'..'z') return false
+            if (letterTone != Tone.NONE) {
+                if (tone != Tone.NONE) return false
+                tone = letterTone
+            }
+            letters += letter
+        }
+        return SyllableValidator.isComplete(letters, tone)
+    }
+
+    /** Chuỗi phím chuẩn để gõ ra [word] bằng [method] (Telex: đ → dd, ô → oo, dấu thanh ở cuối). */
+    fun encodeKeys(word: String, method: InputMethod): String = Encoder.encode(word, method).joinToString("")
+
+    // nghiêng, nghiệp: âm tiết dài nhất có 7 chữ cái.
+    private const val MAX_SYLLABLE_LENGTH = 7
+}
+```
+
+- [ ] **Step 5: Chạy test, xác nhận pass**
+
+Run: `GW :core:vietnamese:test`
+Expected: PASS (4 test mới trong `VietnameseTextTest`, mọi test cũ vẫn PASS).
+
+- [ ] **Step 6: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git commit -m "feat(vietnamese): kiểm tra âm tiết trọn vẹn và mã hoá phím cho chữ đã viết" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 2: Mở lại từ đã viết trong bộ gõ (`restore`)
+
+**Files:**
+- Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/VietnameseEngine.kt` (thay toàn bộ)
+- Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/EngineRestoreTest.kt`
+
+**Phụ thuộc:** không. Song song được với Task 1, 3, 13, 14, 15.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.vietnamese
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class EngineRestoreTest {
+    @Test
+    fun restoreReentersComposingForVisibleWord() {
+        val engine = VietnameseEngine()
+        assertTrue(engine.restore("việt"))
+        assertEquals("việt", engine.composing)
+        assertEquals("vieetj", engine.rawKeys)
+        assertEquals("viết", engine.type('s'))
+    }
+
+    @Test
+    fun restoreKeepsCase() {
+        val engine = VietnameseEngine()
+        assertTrue(engine.restore("Việt"))
+        assertEquals("Việt", engine.composing)
+    }
+
+    @Test
+    fun restoreWithVni() {
+        val engine = VietnameseEngine(EngineConfig(method = InputMethod.VNI))
+        assertTrue(engine.restore("được"))
+        assertEquals("d9u7o7c5", engine.rawKeys)
+        assertEquals("đước", engine.type('1'))
+    }
+
+    @Test
+    fun restoreRefusesWordThatDoesNotRecompose() {
+        val engine = VietnameseEngine()
+        // Mã hoá lại "thuở" ra phím thuowr, gõ lại hiện thưở: không phải cùng chữ.
+        assertFalse(engine.restore("thuở"))
+        assertEquals("", engine.composing)
+        assertFalse(engine.restore("a1"))
+        assertFalse(engine.restore(""))
+    }
+
+    @Test
+    fun restoredWordIsNeverRawRestoredOnFinish() {
+        val engine = VietnameseEngine()
+        assertTrue(engine.restore("tươ"))
+        // Gõ thật thì "tươ" chốt thành phím thô; từ mở lại thì giữ nguyên chữ người dùng đã thấy.
+        assertEquals("tươ", engine.finishWord())
+    }
+
+    @Test
+    fun restoredForeignWordStaysAsIs() {
+        val engine = VietnameseEngine()
+        assertTrue(engine.restore("windows"))
+        assertEquals("windows", engine.composing)
+        assertEquals("windowss", engine.type('s'))
+    }
+
+    @Test
+    fun looksForeignTracksInvalidWords() {
+        val engine = VietnameseEngine()
+        "vieet".forEach { engine.type(it) }
+        assertFalse(engine.looksForeign)
+        engine.reset()
+        "teh".forEach { engine.type(it) }
+        assertTrue(engine.looksForeign)
+        engine.reset()
+        "win".forEach { engine.type(it) }
+        assertEquals("win", engine.composing)
+        assertTrue(engine.looksForeign)
+        engine.reset()
+        assertFalse(engine.looksForeign)
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :core:vietnamese:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'restore'`.
+
+- [ ] **Step 3: Thay toàn bộ `VietnameseEngine.kt`**
+
+```kotlin
+package vn.projectb.vietnamese
+
+/** Bộ gõ cho một từ đang soạn. Không an toàn đa luồng: chỉ gọi từ luồng chính của IME. */
+class VietnameseEngine(config: EngineConfig = EngineConfig()) {
+    var config: EngineConfig = config
+        set(value) {
+            field = value
+            recompute()
+        }
+
+    private val keys = mutableListOf<Char>()
+
+    /** Từ đã bị xoá lùi tới trạng thái không mã hoá ngược được: phím sau chỉ nối thẳng, không biến đổi. */
+    private var frozen = false
+
+    /** Từ đã bị xoá lùi hoặc mở lại: [keys] là phím mã hoá lại chứ không phải phím người dùng gõ, nên không khôi phục được. */
+    private var edited = false
+
+    /** Lần dựng gần nhất có ra (phần đầu của) một âm tiết tiếng Việt không. */
+    private var composedValid = true
+
+    var composing: String = ""
+        private set
+
+    /** Phím của từ đang soạn. Sau xoá lùi hoặc [restore] là phím mã hoá lại, không phải phím người dùng bấm. */
+    val rawKeys: String get() = keys.joinToString("")
+
+    /** Chữ đang hiện không phải (phần đầu của) âm tiết tiếng Việt: đã khôi phục phím thô (win) hoặc chưa từng hợp lệ (teh). */
+    val looksForeign: Boolean get() = composing.isNotEmpty() && (frozen || !composedValid)
+
+    /** Phím [c] có thuộc về từ đang soạn không. Nếu không, IME phải chốt từ rồi gõ thẳng [c]. */
+    fun accepts(c: Char): Boolean = when {
+        c.isLetter() -> true
+        config.method == InputMethod.TELEX -> config.telexBrackets && c in "[]"
+        config.method == InputMethod.VNI -> keys.isNotEmpty() && c in "0123456789"
+        else -> keys.isNotEmpty() && c in "'`?~.^+("
+    }
+
+    fun type(c: Char): String {
+        keys += c
+        recompute()
+        return composing
+    }
+
+    fun backspace(): String {
+        val target = composing.dropLast(1)
+        keys.clear()
+        frozen = false
+        edited = true
+        composing = target
+        if (target.isEmpty()) return composing
+        val encoded = Encoder.encode(target, config.method)
+        val (text, valid) = display(encoded)
+        // Xoá chữ mang dấu thanh có thể làm dấu đổi chỗ (toán → toá → tóa): vẫn là cùng từ, dấu về đúng chỗ.
+        if (sameWord(text, target)) {
+            keys += encoded
+            composing = text
+            composedValid = valid
+        } else {
+            keys += target.toList()
+            frozen = true
+        }
+        return composing
+    }
+
+    /**
+     * Soạn tiếp [word] đã có trong ô nhập (mở lại từ đã chốt). Trả về false và không đổi gì nếu [word] có ký tự không
+     * phải chữ cái, hoặc gõ lại phím mã hoá của nó không ra đúng [word] (thuở mã hoá thành thưở).
+     */
+    fun restore(word: String): Boolean {
+        if (word.isEmpty() || !word.all { it.isLetter() }) return false
+        val encoded = Encoder.encode(word, config.method)
+        if (display(encoded).first != word) return false
+        reset()
+        keys += encoded
+        // Như sau xoá lùi: phím là phím mã hoá lại nên chốt từ không được khôi phục về phím thô.
+        edited = true
+        recompute()
+        return true
+    }
+
+    /**
+     * Chốt từ đang soạn: trả về chữ cần ghi vào ô nhập rồi [reset] để bắt đầu từ mới.
+     * Thường là [composing], trừ `ươ` cuối từ sau h/th/kh được viết lại là `uơ` (thươ → thuơ). Từ đã biến đổi
+     * mà chốt không thành âm tiết tiếng Việt (two hiện tươ) thì trả về phím thô nếu bật [EngineConfig.restoreInvalid];
+     * tắt thì giữ nguyên như đang hiện.
+     */
+    fun finishWord(): String {
+        val result = Composer.compose(keys, config)
+        val final = when {
+            frozen -> composing
+            result.finished != null -> result.finished
+            config.restoreInvalid && result.transformed && !edited -> keys.joinToString("")
+            else -> composing
+        }
+        reset()
+        return final
+    }
+
+    fun reset() {
+        keys.clear()
+        frozen = false
+        edited = false
+        composedValid = true
+        composing = ""
+    }
+
+    private fun recompute() {
+        if (frozen) {
+            composing = keys.joinToString("")
+            return
+        }
+        val (text, valid) = display(keys)
+        composing = text
+        composedValid = valid
+    }
+
+    /** Hai chữ là một từ nếu cùng chữ cái và dấu thanh, chỉ có thể khác chỗ đặt dấu thanh. */
+    private fun sameWord(a: String, b: String): Boolean {
+        fun skeleton(text: String): Pair<List<Letter>, List<Tone>> {
+            val parts = text.map(VietChars::decompose)
+            return parts.map { it.first } to parts.map { it.second }.filter { it != Tone.NONE }
+        }
+        return skeleton(a) == skeleton(b)
+    }
+
+    /** Chữ hiện ra cho chuỗi phím [input], kèm cho biết chữ dựng được có là (phần đầu của) âm tiết hợp lệ không. */
+    private fun display(input: List<Char>): Pair<String, Boolean> {
+        val result = Composer.compose(input, config)
+        val restore = result.transformed && !result.valid && config.restoreInvalid
+        return (if (restore) input.joinToString("") else result.text) to result.valid
+    }
+}
+```
+
+- [ ] **Step 4: Chạy test, xác nhận pass**
+
+Run: `GW :core:vietnamese:test`
+Expected: PASS (7 test mới trong `EngineRestoreTest`, mọi test cũ vẫn PASS).
+
+- [ ] **Step 5: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/vietnamese && git commit -m "feat(vietnamese): mở lại từ đã viết để soạn tiếp, lộ phím thô và trạng thái không phải tiếng Việt" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 3: Module `:core:suggest`, kiểu dữ liệu, khoá không dấu, hoa/thường
+
+**Files:**
+- Modify: `android/settings.gradle.kts`
+- Create: `android/core/suggest/build.gradle.kts`
+- Modify: `android/keyboard/build.gradle.kts` (thêm phụ thuộc `:core:suggest`)
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Types.kt`
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Toneless.kt`
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/CasePattern.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/TonelessTest.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/CasePatternTest.kt`
+
+**Phụ thuộc:** không. Song song được với Task 1, 2, 13, 14, 15.
+
+- [ ] **Step 1: Đăng ký module**
+
+`android/settings.gradle.kts`, thay dòng `include(...)`:
+
+```kotlin
+include(":core:vietnamese", ":core:suggest", ":core:data", ":keyboard", ":app")
+```
+
+`android/core/suggest/build.gradle.kts`:
+
+```kotlin
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+dependencies {
+    // api: ShortcutExpander nhận InputMethod trong chữ ký công khai.
+    api(project(":core:vietnamese"))
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit)
+}
+```
+
+`android/keyboard/build.gradle.kts`, trong `dependencies { ... }` thêm ngay sau dòng `implementation(project(":core:data"))`:
+
+```kotlin
+    implementation(project(":core:suggest"))
+```
+
+- [ ] **Step 2: Viết test**
+
+`TonelessTest.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class TonelessTest {
+    @Test
+    fun stripsTonesMarksAndStroke() {
+        assertEquals("khong", Toneless.key("không"))
+        assertEquals("duoc", Toneless.key("được"))
+        assertEquals("duoc", Toneless.key("ĐƯỢC"))
+        assertEquals("nguyen", Toneless.key("Nguyễn"))
+        assertEquals("don't", Toneless.key("Don't"))
+    }
+
+    @Test
+    fun acceptsDecomposedInput() {
+        assertEquals("viet", Toneless.key("vie\u0302\u0323t"))
+    }
+}
+```
+
+`CasePatternTest.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class CasePatternTest {
+    @Test
+    fun followsSourceCapitalization() {
+        assertEquals("không", CasePattern.apply("ko", "không"))
+        assertEquals("Không", CasePattern.apply("Ko", "không"))
+        assertEquals("KHÔNG", CasePattern.apply("KO", "không"))
+        assertEquals("Như thế nào", CasePattern.apply("Ntn", "như thế nào"))
+        assertEquals("NHƯ THẾ NÀO", CasePattern.apply("NTN", "như thế nào"))
+        // Một chữ hoa đứng một mình là viết hoa chữ đầu, không phải viết hoa cả từ.
+        assertEquals("Được", CasePattern.apply("Đ", "được"))
+    }
+}
+```
+
+- [ ] **Step 3: Chạy test, xác nhận fail**
+
+Run: `GW :core:suggest:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'Toneless'`.
+
+- [ ] **Step 4: `Types.kt`, `Toneless.kt`, `CasePattern.kt`**
+
+`Types.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+enum class Language { VI, EN }
+
+enum class SuggestionKind {
+    /** Chính chữ đang gõ, để người dùng giữ nguyên được. */
+    TYPED,
+
+    /** Từ bắt đầu bằng chữ đang gõ, hoặc chữ đang gõ thêm dấu (khong → không). */
+    COMPLETION,
+
+    /** Từ cách chữ đang gõ một lỗi gõ. */
+    CORRECTION,
+
+    /** Từ đoán tiếp sau dấu cách. */
+    NEXT,
+}
+
+data class Suggestion(val text: String, val kind: SuggestionKind, val score: Double)
+```
+
+`Toneless.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+import java.text.Normalizer
+import java.util.Locale
+
+/** Khoá để khớp khi người dùng chưa gõ dấu: chữ thường, bỏ dấu thanh và dấu phụ, đ → d. */
+object Toneless {
+    fun key(word: String): String {
+        val decomposed = Normalizer.normalize(word.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        val out = StringBuilder(decomposed.length)
+        for (c in decomposed) {
+            when {
+                c in '\u0300'..'\u036f' -> Unit
+                c == 'đ' -> out.append('d')
+                else -> out.append(c)
+            }
+        }
+        return out.toString()
+    }
+}
+```
+
+`CasePattern.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+import java.util.Locale
+
+internal object CasePattern {
+    /** Viết [word] theo hoa/thường của [source]: từ 2 chữ cái trở lên mà viết hoa hết thì viết hoa hết, chữ đầu hoa thì viết hoa chữ đầu. */
+    fun apply(source: String, word: String): String {
+        val letters = source.filter { it.isLetter() }
+        return when {
+            letters.length >= 2 && letters.all { it.isUpperCase() } -> word.uppercase(Locale.ROOT)
+            source.firstOrNull()?.isUpperCase() == true -> word.replaceFirstChar { it.uppercaseChar() }
+            else -> word
+        }
+    }
+}
+```
+
+- [ ] **Step 5: Chạy test và biên dịch `:keyboard` với phụ thuộc mới**
+
+Run: `GW :core:suggest:test :keyboard:compileDebugKotlin`
+Expected: `BUILD SUCCESSFUL`, 3 test PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/settings.gradle.kts android/core/suggest android/keyboard/build.gradle.kts && git commit -m "build(suggest): thêm module gợi ý, khoá không dấu và giữ hoa thường" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 4: Định dạng từ điển nhị phân (`DictionaryWriter`, `Dictionary`)
+
+**Files:**
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/DictionaryWriter.kt`
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Dictionary.kt`
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/TopK.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/DictionaryTest.kt`
+
+**Phụ thuộc:** Task 3. Song song được với Task 5, 8, 19.
+
+Định dạng (big-endian, chuỗi ghi bằng `DataOutputStream.writeUTF`):
+
+```
+int  magic 0x50424443 ("PBDC")
+short version = 1
+float ln(số lần xuất hiện lớn nhất)              để dựng lại số lần gần đúng từ byte tần suất
+int  n; n × (UTF từ, byte tần suất 1..255)       từ sắp tăng dần theo String.compareTo, id = vị trí
+int  k; k × (UTF khoá không dấu, int id)         k = n, sắp theo khoá rồi tần suất giảm dần
+int  m; (n + 1) × int vị trí bắt đầu             bigram của từ id nằm ở [start[id], start[id + 1])
+m × (int id từ sau, byte điểm 1..255)            trong mỗi từ, sắp theo id từ sau để tìm nhị phân
+```
+
+Tần suất và điểm bigram là byte theo log: `1 + round(254 · ln(count) / ln(max))`.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.suggest
+
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class DictionaryTest {
+    private fun sample(): Dictionary {
+        val unigrams = mapOf(
+            "không" to 1000L, "khống" to 20L, "khóc" to 50L, "là" to 900L, "có" to 800L, "người" to 700L, "ta" to 10L,
+        )
+        val bigrams = mapOf(
+            ("không" to "có") to 300L, ("không" to "là") to 30L, ("là" to "người") to 100L, ("x" to "có") to 5L,
+        )
+        val out = ByteArrayOutputStream()
+        DictionaryWriter.write(unigrams, bigrams, out)
+        return Dictionary.load(out.toByteArray())
+    }
+
+    @Test
+    fun roundTripsWordsAndFrequencies() {
+        val dict = sample()
+        assertEquals(7, dict.size)
+        val id = dict.idOf("không")
+        assertEquals("không", dict.word(id))
+        assertEquals(255, dict.frequency(id))
+        assertTrue(dict.frequency(dict.idOf("ta")) < dict.frequency(dict.idOf("khóc")))
+        assertEquals(-1, dict.idOf("khongg"))
+        assertEquals(1000.0, dict.approxCount(id), 1.0)
+    }
+
+    @Test
+    fun exactPrefixOrderedByFrequency() {
+        val dict = sample()
+        assertEquals(listOf("không", "khóc", "khống"), dict.completions("kh", 5).map(dict::word))
+        assertEquals(listOf("không"), dict.completions("kh", 1).map(dict::word))
+        assertEquals(emptyList(), dict.completions("z", 5))
+    }
+
+    @Test
+    fun tonelessPrefixRestoresAccents() {
+        val dict = sample()
+        assertEquals(listOf("không", "khống"), dict.tonelessMatches("khong", 5).map(dict::word))
+        assertEquals(listOf("không", "khóc", "khống"), dict.tonelessMatches("kho", 5).map(dict::word))
+        assertEquals(listOf("người"), dict.tonelessMatches("nguoi", 5).map(dict::word))
+    }
+
+    @Test
+    fun bigramsDropUnknownWordsAndRankByScore() {
+        val dict = sample()
+        val khong = dict.idOf("không")
+        assertEquals(listOf("có", "là"), dict.nextWords(khong, 5).map { dict.word(it.first) })
+        assertTrue(dict.bigramScore(khong, dict.idOf("có")) > dict.bigramScore(khong, dict.idOf("là")))
+        assertEquals(0, dict.bigramScore(khong, dict.idOf("ta")))
+        assertEquals(emptyList(), dict.nextWords(dict.idOf("ta"), 5))
+    }
+
+    @Test
+    fun alphabetCoversAllLetters() {
+        val dict = sample()
+        assertTrue('ố' in dict.alphabet)
+        assertTrue('g' in dict.alphabet)
+    }
+
+    @Test
+    fun rejectsForeignFiles() {
+        assertFailsWith<IOException> { Dictionary.load(byteArrayOf(1, 2, 3, 4, 0, 1)) }
+        assertFailsWith<IOException> { Dictionary.load(ByteArray(0)) }
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :core:suggest:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'DictionaryWriter'`.
+
+- [ ] **Step 3: `TopK.kt`**
+
+```kotlin
+package vn.projectb.suggest
+
+/** Giữ [k] phần tử điểm cao nhất, cùng điểm thì giữ thứ tự đưa vào. k chỉ vài chục nên chèn tuyến tính nhanh hơn heap. */
+internal class TopK(private val k: Int) {
+    private val topIds = IntArray(k)
+    private val topScores = IntArray(k)
+    private var size = 0
+
+    fun offer(id: Int, score: Int) {
+        if (k == 0 || (size == k && score <= topScores[size - 1])) return
+        var i = if (size < k) size++ else k - 1
+        while (i > 0 && topScores[i - 1] < score) {
+            topIds[i] = topIds[i - 1]
+            topScores[i] = topScores[i - 1]
+            i--
+        }
+        topIds[i] = id
+        topScores[i] = score
+    }
+
+    fun ids(): List<Int> = List(size) { topIds[it] }
+
+    fun entries(): List<Pair<Int, Int>> = List(size) { topIds[it] to topScores[it] }
+}
+```
+
+- [ ] **Step 4: `DictionaryWriter.kt`**
+
+```kotlin
+package vn.projectb.suggest
+
+import java.io.DataOutputStream
+import java.io.OutputStream
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.roundToInt
+
+/** Ghi từ điển `.dict` (định dạng mô tả ở kế hoạch M2a, Task 4). Không đóng [out]. */
+object DictionaryWriter {
+    internal const val MAGIC = 0x50424443
+    internal const val VERSION = 1
+
+    /** Bigram có từ không nằm trong [unigrams] bị bỏ. */
+    fun write(unigrams: Map<String, Long>, bigrams: Map<Pair<String, String>, Long>, out: OutputStream) {
+        val words = unigrams.keys.sorted()
+        val ids = HashMap<String, Int>(words.size * 2)
+        words.forEachIndexed { i, w -> ids[w] = i }
+        val maxCount = unigrams.values.maxOrNull() ?: 1L
+        val freqs = IntArray(words.size) { LogScale.toByte(unigrams.getValue(words[it]), maxCount) }
+        val keys = Array(words.size) { Toneless.key(words[it]) }
+        val byKey = words.indices.sortedWith(compareBy<Int> { keys[it] }.thenByDescending { freqs[it] })
+        val grouped = Array(words.size) { mutableListOf<Pair<Int, Long>>() }
+        for ((pair, count) in bigrams) {
+            val prev = ids[pair.first] ?: continue
+            val next = ids[pair.second] ?: continue
+            grouped[prev] += next to count
+        }
+        val maxBigram = bigrams.values.maxOrNull() ?: 1L
+
+        val data = DataOutputStream(out.buffered())
+        data.writeInt(MAGIC)
+        data.writeShort(VERSION)
+        data.writeFloat(ln(maxCount.toDouble()).toFloat())
+        data.writeInt(words.size)
+        words.forEachIndexed { i, w ->
+            data.writeUTF(w)
+            data.writeByte(freqs[i])
+        }
+        data.writeInt(byKey.size)
+        for (id in byKey) {
+            data.writeUTF(keys[id])
+            data.writeInt(id)
+        }
+        data.writeInt(grouped.sumOf { it.size })
+        var offset = 0
+        for (list in grouped) {
+            data.writeInt(offset)
+            offset += list.size
+        }
+        data.writeInt(offset)
+        for (list in grouped) {
+            for ((next, count) in list.sortedBy { it.first }) {
+                data.writeInt(next)
+                data.writeByte(LogScale.toByte(count, maxBigram))
+            }
+        }
+        data.flush()
+    }
+}
+
+/** Đếm theo log nén vào 1..255: một byte vẫn giữ được thứ bậc của cả từ hiếm lẫn từ rất phổ biến. */
+internal object LogScale {
+    fun toByte(count: Long, max: Long): Int {
+        if (count <= 1 || max <= 1) return 1
+        return (1 + 254 * ln(count.toDouble()) / ln(max.toDouble())).roundToInt().coerceIn(1, 255)
+    }
+
+    fun toCount(byte: Int, lnMax: Double): Double = exp((byte - 1) / 254.0 * lnMax)
+}
+```
+
+- [ ] **Step 5: `Dictionary.kt`**
+
+```kotlin
+package vn.projectb.suggest
+
+import java.io.DataInputStream
+import java.io.IOException
+import java.io.InputStream
+
+/** Từ điển chỉ đọc, nạp hết vào mảng. Đọc từ nhiều luồng được vì không đổi sau khi nạp. */
+class Dictionary private constructor(
+    private val words: Array<String>,
+    private val freqs: ByteArray,
+    private val keys: Array<String>,
+    private val keyIds: IntArray,
+    private val bigramStart: IntArray,
+    private val bigramNext: IntArray,
+    private val bigramScores: ByteArray,
+    private val lnMaxCount: Double,
+) {
+    val size: Int get() = words.size
+
+    /** Mọi ký tự có trong từ điển: bảng chữ để sinh ứng viên sửa lỗi gõ (tiếng Việt cần cả chữ có dấu). */
+    val alphabet: CharArray by lazy { words.flatMapTo(sortedSetOf()) { it.asIterable() }.toCharArray() }
+
+    fun word(id: Int): String = words[id]
+
+    /** 1..255 theo log của số lần xuất hiện. */
+    fun frequency(id: Int): Int = freqs[id].toInt() and 0xFF
+
+    /** Số lần xuất hiện gần đúng trong kho văn bản, dựng lại từ byte tần suất. */
+    fun approxCount(id: Int): Double = LogScale.toCount(frequency(id), lnMaxCount)
+
+    fun idOf(word: String): Int {
+        val i = words.binarySearch(word)
+        return if (i >= 0) i else -1
+    }
+
+    /** Id các từ bắt đầu đúng bằng [prefix] (có dấu), tần suất giảm dần. */
+    fun completions(prefix: String, limit: Int): List<Int> {
+        val top = TopK(limit)
+        var i = lowerBound(words, prefix)
+        while (i < words.size && words[i].startsWith(prefix)) {
+            top.offer(i, frequency(i))
+            i++
+        }
+        return top.ids()
+    }
+
+    /** Id các từ có khoá không dấu bắt đầu bằng [prefix] (khong → không, khống), tần suất giảm dần. */
+    fun tonelessMatches(prefix: String, limit: Int): List<Int> {
+        val top = TopK(limit)
+        var i = lowerBound(keys, prefix)
+        while (i < keys.size && keys[i].startsWith(prefix)) {
+            val id = keyIds[i]
+            top.offer(id, frequency(id))
+            i++
+        }
+        return top.ids()
+    }
+
+    /** Điểm 1..255 của cặp ([prevId], [nextId]); 0 nếu không có. */
+    fun bigramScore(prevId: Int, nextId: Int): Int {
+        val i = bigramNext.binarySearch(nextId, bigramStart[prevId], bigramStart[prevId + 1])
+        return if (i >= 0) bigramScores[i].toInt() and 0xFF else 0
+    }
+
+    /** (id từ sau, điểm) của những từ hay đi sau [prevId] nhất. */
+    fun nextWords(prevId: Int, limit: Int): List<Pair<Int, Int>> {
+        val top = TopK(limit)
+        for (i in bigramStart[prevId] until bigramStart[prevId + 1]) top.offer(bigramNext[i], bigramScores[i].toInt() and 0xFF)
+        return top.entries()
+    }
+
+    companion object {
+        fun load(bytes: ByteArray): Dictionary = load(bytes.inputStream())
+
+        /** Không đóng [input]. Ném [IOException] nếu không phải file `.dict` hoặc file bị cắt. */
+        fun load(input: InputStream): Dictionary {
+            val data = DataInputStream(input.buffered())
+            if (data.readInt() != DictionaryWriter.MAGIC) throw IOException("Không phải file từ điển ProjectB")
+            val version = data.readShort().toInt()
+            if (version != DictionaryWriter.VERSION) throw IOException("Không hỗ trợ từ điển phiên bản $version")
+            val lnMax = data.readFloat().toDouble()
+            val n = data.readInt()
+            val words = Array(n) { "" }
+            val freqs = ByteArray(n)
+            for (i in 0 until n) {
+                words[i] = data.readUTF()
+                freqs[i] = data.readByte()
+            }
+            val k = data.readInt()
+            val keys = Array(k) { "" }
+            val keyIds = IntArray(k)
+            for (i in 0 until k) {
+                keys[i] = data.readUTF()
+                keyIds[i] = data.readInt()
+            }
+            val m = data.readInt()
+            val start = IntArray(n + 1) { data.readInt() }
+            val next = IntArray(m)
+            val scores = ByteArray(m)
+            for (i in 0 until m) {
+                next[i] = data.readInt()
+                scores[i] = data.readByte()
+            }
+            return Dictionary(words, freqs, keys, keyIds, start, next, scores, lnMax)
+        }
+
+        private fun lowerBound(sorted: Array<String>, key: String): Int {
+            var low = 0
+            var high = sorted.size
+            while (low < high) {
+                val mid = (low + high) ushr 1
+                if (sorted[mid] < key) low = mid + 1 else high = mid
+            }
+            return low
+        }
+    }
+}
+```
+
+- [ ] **Step 6: Chạy test, xác nhận pass**
+
+Run: `GW :core:suggest:test`
+Expected: PASS (6 test mới trong `DictionaryTest`).
+
+- [ ] **Step 7: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit -m "feat(suggest): định dạng từ điển nhị phân, tra tiền tố có dấu, không dấu và bigram" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 5: Dữ liệu học từ người dùng (`UserStore`)
+
+**Files:**
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/UserStore.kt`
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/InMemoryUserStore.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/InMemoryUserStoreTest.kt`
+
+**Phụ thuộc:** Task 3. Song song được với Task 4, 8, 19.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.suggest
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class InMemoryUserStoreTest {
+    @Test
+    fun recordCountsWordsAndPairsCaseInsensitively() {
+        val store = InMemoryUserStore()
+        store.record(null, "Xin")
+        store.record("xin", "chào")
+        store.record("Xin", "Chào")
+        assertEquals(1, store.unigramCount("xin"))
+        assertEquals(2, store.unigramCount("CHÀO"))
+        assertEquals(2, store.bigramCount("xin", "chào"))
+        assertEquals(listOf("chào"), store.nextWords("xin", 3))
+    }
+
+    @Test
+    fun wordBecomesKnownAfterTwoUses() {
+        val store = InMemoryUserStore()
+        store.record(null, "zalo")
+        assertFalse(store.isKnown("zalo"))
+        assertEquals(emptyList(), store.completions("za", 3))
+        store.record(null, "zalo")
+        assertTrue(store.isKnown("zalo"))
+        assertEquals(listOf("zalo"), store.completions("za", 3))
+    }
+
+    @Test
+    fun personalWordsAreKnownImmediately() {
+        val store = InMemoryUserStore()
+        store.addPersonal("ProjectB")
+        assertTrue(store.isKnown("projectb"))
+        assertEquals(listOf("projectb"), store.completions("proj", 3))
+    }
+
+    @Test
+    fun removedWordIsBlockedEverywhere() {
+        val store = InMemoryUserStore()
+        repeat(3) { store.record("ăn", "cơm") }
+        store.removeWord("cơm")
+        assertEquals(0, store.unigramCount("cơm"))
+        assertTrue(store.isBlocked("cơm"))
+        assertEquals(emptyList(), store.nextWords("ăn", 3))
+        store.addPersonal("cơm")
+        assertFalse(store.isBlocked("cơm"))
+    }
+
+    @Test
+    fun loadAndClear() {
+        val store = InMemoryUserStore()
+        store.load(
+            UserSnapshot(
+                unigrams = mapOf("phở" to 5),
+                bigrams = mapOf(("ăn" to "phở") to 4),
+                personal = setOf("Grab"),
+                blocked = setOf("xyz"),
+            ),
+        )
+        assertEquals(5, store.unigramCount("phở"))
+        assertEquals(4, store.bigramCount("ăn", "phở"))
+        assertTrue(store.isKnown("grab"))
+        assertTrue(store.isBlocked("xyz"))
+        store.clearLearned()
+        assertEquals(0, store.unigramCount("phở"))
+        assertFalse(store.isKnown("grab"))
+        assertFalse(store.isBlocked("xyz"))
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :core:suggest:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'InMemoryUserStore'`.
+
+- [ ] **Step 3: `UserStore.kt`**
+
+```kotlin
+package vn.projectb.suggest
+
+/** Dữ liệu học từ người dùng. Từ được đưa về chữ thường trước khi lưu và tra. Chỉ gọi từ luồng chính của IME. */
+interface UserStore {
+    fun unigramCount(word: String): Int
+
+    fun bigramCount(prev: String, word: String): Int
+
+    /** Từ người dùng hay gõ sau [prev], nhiều trước. */
+    fun nextWords(prev: String, limit: Int): List<String>
+
+    /** Từ cá nhân và từ đã gõ ít nhất [LEARNED_MIN] lần, bắt đầu bằng [prefix], nhiều trước. */
+    fun completions(prefix: String, limit: Int): List<String>
+
+    /** Từ cá nhân hoặc đã gõ ít nhất [LEARNED_MIN] lần: không bao giờ bị tự sửa. */
+    fun isKnown(word: String): Boolean
+
+    fun isBlocked(word: String): Boolean
+
+    fun record(prev: String?, word: String)
+
+    fun addPersonal(word: String)
+
+    /** Bỏ từ khỏi dữ liệu học và không gợi ý nó nữa. */
+    fun removeWord(word: String)
+
+    /** Xoá mọi thứ đã học: đếm từ, cặp từ, từ cá nhân, từ bị chặn. Gõ tắt không thuộc dữ liệu học. */
+    fun clearLearned()
+
+    companion object {
+        // Gõ một lần có thể là lỗi gõ; từ lần thứ hai mới coi là từ của người dùng.
+        const val LEARNED_MIN = 2
+    }
+}
+
+data class UserSnapshot(
+    val unigrams: Map<String, Int> = emptyMap(),
+    val bigrams: Map<Pair<String, String>, Int> = emptyMap(),
+    val personal: Set<String> = emptySet(),
+    val blocked: Set<String> = emptySet(),
+)
+```
+
+- [ ] **Step 4: `InMemoryUserStore.kt`**
+
+```kotlin
+package vn.projectb.suggest
+
+import java.util.Locale
+import java.util.TreeMap
+import java.util.TreeSet
+
+class InMemoryUserStore : UserStore {
+    private val unigrams = TreeMap<String, Int>()
+    private val bigrams = HashMap<String, HashMap<String, Int>>()
+    private val personal = TreeSet<String>()
+    private val blocked = HashSet<String>()
+
+    fun load(snapshot: UserSnapshot) {
+        clearLearned()
+        snapshot.unigrams.forEach { (word, count) -> unigrams[norm(word)] = count }
+        snapshot.bigrams.forEach { (pair, count) -> bigrams.getOrPut(norm(pair.first)) { HashMap() }[norm(pair.second)] = count }
+        snapshot.personal.mapTo(personal, ::norm)
+        snapshot.blocked.mapTo(blocked, ::norm)
+    }
+
+    override fun unigramCount(word: String): Int = unigrams[norm(word)] ?: 0
+
+    override fun bigramCount(prev: String, word: String): Int = bigrams[norm(prev)]?.get(norm(word)) ?: 0
+
+    override fun nextWords(prev: String, limit: Int): List<String> =
+        bigrams[norm(prev)].orEmpty().entries
+            .filter { it.key !in blocked }
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { it.key }
+
+    override fun completions(prefix: String, limit: Int): List<String> {
+        val start = norm(prefix)
+        if (start.isEmpty()) return emptyList()
+        val end = start + Char.MAX_VALUE
+        val learned = unigrams.subMap(start, end).filterValues { it >= UserStore.LEARNED_MIN }.keys
+        return (learned + personal.subSet(start, end))
+            .filter { it !in blocked }
+            .sortedByDescending { unigrams[it] ?: 0 }
+            .take(limit)
+    }
+
+    override fun isKnown(word: String): Boolean {
+        val w = norm(word)
+        return w in personal || (unigrams[w] ?: 0) >= UserStore.LEARNED_MIN
+    }
+
+    override fun isBlocked(word: String): Boolean = norm(word) in blocked
+
+    override fun record(prev: String?, word: String) {
+        val w = norm(word)
+        unigrams.merge(w, 1, Int::plus)
+        if (prev != null) bigrams.getOrPut(norm(prev)) { HashMap() }.merge(w, 1, Int::plus)
+    }
+
+    override fun addPersonal(word: String) {
+        val w = norm(word)
+        personal += w
+        blocked -= w
+    }
+
+    override fun removeWord(word: String) {
+        val w = norm(word)
+        personal -= w
+        unigrams.remove(w)
+        bigrams.remove(w)
+        bigrams.values.forEach { it.remove(w) }
+        blocked += w
+    }
+
+    override fun clearLearned() {
+        unigrams.clear()
+        bigrams.clear()
+        personal.clear()
+        blocked.clear()
+    }
+
+    private fun norm(word: String) = word.lowercase(Locale.ROOT)
+}
+```
+
+- [ ] **Step 5: Chạy test, xác nhận pass**
+
+Run: `GW :core:suggest:test`
+Expected: PASS (5 test mới trong `InMemoryUserStoreTest`).
+
+- [ ] **Step 6: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit -m "feat(suggest): interface dữ liệu học từ người dùng và bản trong bộ nhớ" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 6: Gợi ý và đoán từ tiếp theo (`Suggester`)
+
+**Files:**
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Suggester.kt`
+- Create: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/TestDictionaries.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/SuggesterTest.kt`
+
+**Phụ thuộc:** Task 4, 5. Song song được với Task 9, 11.
+
+Điểm của một ứng viên từ từ điển: `tần_suất/255 + 1.5 · bigram/255 + 0.3 · ln(1 + số lần người dùng gõ) + 0.6 · ln(1 + số lần người dùng gõ sau từ trước)`, cộng 0.2 nếu trùng đúng chữ đang gõ. Từ chỉ có trong dữ liệu người dùng: `0.4 + phần người dùng`. Đoán từ tiếp theo: `1.5 · bigram/255 + 0.25 · tần_suất/255 + phần người dùng`.
+
+- [ ] **Step 1: `TestDictionaries.kt` (dựng từ điển nhỏ cho test)**
+
+```kotlin
+package vn.projectb.suggest
+
+import java.io.ByteArrayOutputStream
+
+internal fun dictOf(unigrams: Map<String, Long>, bigrams: Map<Pair<String, String>, Long> = emptyMap()): Dictionary {
+    val out = ByteArrayOutputStream()
+    DictionaryWriter.write(unigrams, bigrams, out)
+    return Dictionary.load(out.toByteArray())
+}
+```
+
+- [ ] **Step 2: Viết test**
+
+```kotlin
+package vn.projectb.suggest
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class SuggesterTest {
+    private val vi = dictOf(
+        mapOf(
+            "không" to 5000L, "khống" to 40L, "khi" to 3000L, "khác" to 2000L, "có" to 4000L, "là" to 4500L,
+            "lúc" to 4800L, "người" to 3500L, "ta" to 800L, "chào" to 600L, "bạn" to 1500L, "xin" to 700L,
+        ),
+        mapOf(
+            ("không" to "có") to 900L, ("không" to "là") to 600L, ("xin" to "chào") to 500L,
+            ("chào" to "bạn") to 300L, ("người" to "ta") to 400L,
+        ),
+    )
+    private val en = dictOf(
+        mapOf("the" to 9000L, "they" to 3000L, "then" to 2500L, "window" to 400L, "windows" to 300L, "win" to 200L, "winter" to 150L),
+    )
+
+    private fun suggester(user: UserStore = InMemoryUserStore()) = Suggester(user).apply {
+        vietnamese = vi
+        english = en
+    }
+
+    @Test
+    fun accentFreeInputSuggestsAccentedWords() {
+        val result = suggester().suggest(null, "khong", Language.VI)
+        assertEquals(listOf("không", "khống", "khong"), result.map { it.text })
+        assertEquals(SuggestionKind.TYPED, result.last().kind)
+    }
+
+    @Test
+    fun completionsRankByFrequencyAndKeepTypedWord() {
+        assertEquals(listOf("không", "khi", "kh"), suggester().suggest(null, "kh", Language.VI).map { it.text })
+    }
+
+    @Test
+    fun bigramContextReordersCandidates() {
+        val s = suggester()
+        assertEquals("lúc", s.suggest(null, "l", Language.VI).first().text)
+        // Sau "không", "là" (bigram mạnh) vượt "lúc" dù "lúc" phổ biến hơn.
+        assertEquals("là", s.suggest("Không", "l", Language.VI).first().text)
+    }
+
+    @Test
+    fun nextWordPredictionAfterSpace() {
+        val result = suggester().suggest("không", "", Language.VI)
+        assertEquals(listOf("có", "là"), result.map { it.text })
+        assertTrue(result.all { it.kind == SuggestionKind.NEXT })
+        assertEquals(emptyList(), suggester().suggest(null, "", Language.VI))
+    }
+
+    @Test
+    fun userBigramsJoinPredictions() {
+        val user = InMemoryUserStore()
+        repeat(5) { user.record("không", "sao") }
+        assertEquals("sao", suggester(user).suggest("không", "", Language.VI).first().text)
+    }
+
+    @Test
+    fun learnedWordsBoostCompletions() {
+        val user = InMemoryUserStore()
+        repeat(20) { user.record(null, "khác") }
+        assertEquals("khác", suggester(user).suggest(null, "kh", Language.VI).first().text)
+    }
+
+    @Test
+    fun keepsCaseOfTypedWord() {
+        assertEquals("Không", suggester().suggest(null, "Kh", Language.VI).first().text)
+        assertEquals("KHÔNG", suggester().suggest(null, "KHONG", Language.VI).first().text)
+    }
+
+    @Test
+    fun englishOnlyInEnglishModeOrForForeignWords() {
+        val s = suggester()
+        assertTrue(s.suggest(null, "win", Language.VI).none { it.text == "window" })
+        val mixed = s.suggest(null, "win", Language.VI, includeEnglish = true).map { it.text }
+        assertEquals(listOf("win", "window", "windows"), mixed)
+        assertEquals(mixed, s.suggest(null, "win", Language.EN).map { it.text })
+        assertTrue(s.suggest(null, "kh", Language.EN).none { it.text == "không" })
+    }
+
+    @Test
+    fun blockedWordsAreNeverSuggested() {
+        val user = InMemoryUserStore()
+        user.removeWord("khi")
+        assertTrue(suggester(user).suggest(null, "kh", Language.VI).none { it.text == "khi" })
+    }
+
+    @Test
+    fun noDictionaryStillOffersTypedWord() {
+        assertEquals(listOf(Suggestion("abc", SuggestionKind.TYPED, 0.0)), Suggester().suggest(null, "abc", Language.VI))
+    }
+}
+```
+
+- [ ] **Step 3: Chạy test, xác nhận fail**
+
+Run: `GW :core:suggest:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'Suggester'`.
+
+- [ ] **Step 4: `Suggester.kt`**
+
+```kotlin
+package vn.projectb.suggest
+
+import java.util.Locale
+import kotlin.math.ln
+
+/** Gợi ý từ và đoán từ tiếp theo. Gọi từ luồng chính; riêng hai từ điển được gán từ luồng nền khi nạp xong. */
+class Suggester(var user: UserStore = InMemoryUserStore()) {
+    @Volatile
+    var vietnamese: Dictionary? = null
+
+    @Volatile
+    var english: Dictionary? = null
+
+    /**
+     * Tối đa [MAX_SUGGESTIONS] gợi ý, tốt nhất đứng đầu. [composing] rỗng thì đoán từ sau [previousWord].
+     * [includeEnglish]: đang gõ tiếng Việt mà chữ đang soạn không phải tiếng Việt thì gợi ý cả từ tiếng Anh.
+     */
+    fun suggest(previousWord: String?, composing: String, language: Language, includeEnglish: Boolean = false): List<Suggestion> {
+        val prev = previousWord?.lowercase(Locale.ROOT)
+        val dictionaries = dictionaries(language, includeEnglish)
+        if (composing.isEmpty()) return predictNext(prev, dictionaries)
+        val typed = composing.lowercase(Locale.ROOT)
+        val pool = Pool()
+        val accentFree = Toneless.key(typed) == typed
+        for (dict in dictionaries) {
+            val prevId = prev?.let(dict::idOf) ?: -1
+            for (id in dict.completions(typed, CANDIDATES)) {
+                pool.offer(dict.word(id), kindFor(dict.word(id), typed), score(dict, id, prevId, prev))
+            }
+            // Chưa gõ dấu nào thì khớp cả từ có dấu (khong → không, khống).
+            if (accentFree) {
+                for (id in dict.tonelessMatches(typed, CANDIDATES)) {
+                    pool.offer(dict.word(id), kindFor(dict.word(id), typed), score(dict, id, prevId, prev))
+                }
+            }
+        }
+        for (word in user.completions(typed, CANDIDATES)) pool.offer(word, kindFor(word, typed), USER_BASE + userBoost(prev, word))
+        val ranked = pool.ranked().take(MAX_SUGGESTIONS).map { it.copy(text = CasePattern.apply(composing, it.text)) }
+        // Luôn có chính chữ đang gõ để người dùng giữ nguyên được, nhất là khi chữ đó sắp bị tự sửa.
+        if (ranked.any { it.kind == SuggestionKind.TYPED }) return ranked
+        return ranked.take(MAX_SUGGESTIONS - 1) + Suggestion(composing, SuggestionKind.TYPED, 0.0)
+    }
+
+    private fun predictNext(prev: String?, dictionaries: List<Dictionary>): List<Suggestion> {
+        if (prev == null) return emptyList()
+        val pool = Pool()
+        for (dict in dictionaries) {
+            val prevId = dict.idOf(prev)
+            if (prevId < 0) continue
+            for ((id, bigram) in dict.nextWords(prevId, CANDIDATES)) {
+                val word = dict.word(id)
+                pool.offer(word, SuggestionKind.NEXT, W_BIGRAM * bigram / 255.0 + W_NEXT_FREQ * dict.frequency(id) / 255.0 + userBoost(prev, word))
+            }
+        }
+        for (word in user.nextWords(prev, CANDIDATES)) pool.offer(word, SuggestionKind.NEXT, USER_BASE + userBoost(prev, word))
+        return pool.ranked().take(MAX_SUGGESTIONS)
+    }
+
+    private fun dictionaries(language: Language, includeEnglish: Boolean): List<Dictionary> = when (language) {
+        Language.VI -> listOfNotNull(vietnamese, english.takeIf { includeEnglish })
+        Language.EN -> listOfNotNull(english)
+    }
+
+    private fun score(dict: Dictionary, id: Int, prevId: Int, prev: String?): Double {
+        val bigram = if (prevId >= 0) dict.bigramScore(prevId, id) else 0
+        return dict.frequency(id) / 255.0 + W_BIGRAM * bigram / 255.0 + userBoost(prev, dict.word(id))
+    }
+
+    private fun userBoost(prev: String?, word: String): Double {
+        val pair = prev?.let { user.bigramCount(it, word) } ?: 0
+        return W_USER * ln(1.0 + user.unigramCount(word)) + W_USER_BIGRAM * ln(1.0 + pair)
+    }
+
+    private fun kindFor(word: String, typed: String) =
+        if (word == typed) SuggestionKind.TYPED else SuggestionKind.COMPLETION
+
+    /** Mỗi từ một mục, giữ điểm cao nhất trong các nguồn (từ điển VI, EN, dữ liệu người dùng). */
+    private inner class Pool {
+        private val best = HashMap<String, Suggestion>()
+
+        fun offer(word: String, kind: SuggestionKind, score: Double) {
+            if (user.isBlocked(word)) return
+            val adjusted = if (kind == SuggestionKind.TYPED) score + EXACT_BONUS else score
+            val old = best[word]
+            if (old == null || old.score < adjusted) best[word] = Suggestion(word, kind, adjusted)
+        }
+
+        fun ranked(): List<Suggestion> = best.values.sortedWith(compareByDescending<Suggestion> { it.score }.thenBy { it.text })
+    }
+
+    private companion object {
+        const val MAX_SUGGESTIONS = 3
+        const val CANDIDATES = 8
+        const val W_BIGRAM = 1.5
+        const val W_NEXT_FREQ = 0.25
+        const val W_USER = 0.3
+        const val W_USER_BIGRAM = 0.6
+        const val USER_BASE = 0.4
+        const val EXACT_BONUS = 0.2
+    }
+}
+```
+
+- [ ] **Step 5: Chạy test, xác nhận pass**
+
+Run: `GW :core:suggest:test`
+Expected: PASS (10 test mới trong `SuggesterTest`).
+
+- [ ] **Step 6: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit -m "feat(suggest): gợi ý theo tần suất, ngữ cảnh bigram và từ đã học, đoán từ tiếp theo" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 7: Tự sửa thận trọng
+
+**Files:**
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Edits.kt`
+- Modify: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Suggester.kt` (thêm `autocorrect`, `corrections`, gợi ý loại `CORRECTION`)
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/EditsTest.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/AutocorrectTest.kt`
+
+**Phụ thuộc:** Task 1, 6. Song song được với Task 12.
+
+Luật (chỉ áp khi chốt bằng dấu cách/dấu câu, do Task 17 gọi): chữ gõ dài 3..20, không có trong từ điển lẫn từ của người dùng, không phải âm tiết tiếng Việt trọn vẹn (ở chế độ tiếng Việt); ứng viên cách một thao tác Damerau, không chỉ khác dấu (khác dấu là việc của gợi ý); trọng số ứng viên = số lần xuất hiện gần đúng × 2 nếu là thay bằng phím kề × (1 + bigram/128) nếu có từ trước; ứng viên tốt nhất phải ≥ 300 và ≥ 4 lần ứng viên kế. Chế độ tiếng Việt chỉ sửa theo từ điển tiếng Việt.
+
+- [ ] **Step 1: Viết test**
+
+`EditsTest.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class EditsTest {
+    private val alphabet = "abcdefghijklmnopqrstuvwxyz".toCharArray()
+
+    @Test
+    fun generatesAllDamerauNeighbours() {
+        val edits = Edits.distanceOne("teh", alphabet).map { it.text }.toSet()
+        assertTrue("the" in edits)
+        assertTrue("te" in edits)
+        assertTrue("tech" in edits)
+        assertTrue("ten" in edits)
+        assertFalse("teh" in edits)
+    }
+
+    @Test
+    fun marksAdjacentKeySubstitutions() {
+        val edits = Edits.distanceOne("helo", alphabet)
+        assertTrue(Edit("help", true) in edits)
+        assertTrue(Edit("held", false) in edits)
+    }
+
+    @Test
+    fun adjacencyIgnoresAccents() {
+        assertTrue(KeyboardAdjacency.isAdjacent('ơ', 'p'))
+        assertTrue(KeyboardAdjacency.isAdjacent('s', 'đ'))
+        assertFalse(KeyboardAdjacency.isAdjacent('o', 'ô'))
+        assertFalse(KeyboardAdjacency.isAdjacent('q', 'p'))
+    }
+}
+```
+
+`AutocorrectTest.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class AutocorrectTest {
+    private val en = dictOf(
+        mapOf(
+            "the" to 90_000L, "tea" to 2_000L, "ten" to 3_000L, "then" to 20_000L, "eh" to 500L,
+            "cat" to 3_000L, "car" to 2_800L, "zebra" to 100L,
+        ),
+    )
+    private val vi = dictOf(mapOf("không" to 50_000L, "khô" to 800L, "được" to 40_000L))
+
+    private fun suggester(user: UserStore = InMemoryUserStore()) = Suggester(user).apply {
+        english = en
+        vietnamese = vi
+    }
+
+    @Test
+    fun correctsClearTypo() {
+        assertEquals("the", suggester().autocorrect(null, "teh", Language.EN))
+        assertEquals("The", suggester().autocorrect(null, "Teh", Language.EN))
+        assertEquals("không", suggester().autocorrect(null, "khôg", Language.VI))
+    }
+
+    @Test
+    fun knownWordsAreNeverCorrected() {
+        assertNull(suggester().autocorrect(null, "then", Language.EN))
+        val user = InMemoryUserStore()
+        user.addPersonal("teh")
+        assertNull(suggester(user).autocorrect(null, "teh", Language.EN))
+    }
+
+    @Test
+    fun ambiguousTypoIsLeftAlone() {
+        // "cat" và "car" gần ngang nhau: không ứng viên nào gấp 4 lần ứng viên kia.
+        assertNull(suggester().autocorrect(null, "cax", Language.EN))
+    }
+
+    @Test
+    fun rareCandidateIsNotEnough() {
+        assertNull(suggester().autocorrect(null, "zebrz", Language.EN))
+    }
+
+    @Test
+    fun accentOnlyDifferenceIsNeverAutocorrected() {
+        assertNull(suggester().autocorrect(null, "đuợc", Language.VI))
+        assertNull(suggester().autocorrect(null, "khong", Language.VI))
+    }
+
+    @Test
+    fun vietnameseModeDoesNotUseEnglish() {
+        assertNull(suggester().autocorrect(null, "teh", Language.VI))
+    }
+
+    @Test
+    fun shortWordsAreLeftAlone() {
+        assertNull(suggester().autocorrect(null, "th", Language.EN))
+    }
+
+    @Test
+    fun correctionsAppearInStrip() {
+        val result = suggester().suggest(null, "teh", Language.EN)
+        assertEquals("the", result.first().text)
+        assertEquals(SuggestionKind.CORRECTION, result.first().kind)
+        assertTrue(result.any { it.kind == SuggestionKind.TYPED && it.text == "teh" })
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :core:suggest:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'Edits'` và `Unresolved reference 'autocorrect'`.
+
+- [ ] **Step 3: `Edits.kt`**
+
+```kotlin
+package vn.projectb.suggest
+
+import kotlin.math.abs
+
+internal data class Edit(val text: String, val adjacentSubstitution: Boolean)
+
+internal object Edits {
+    /** Mọi chuỗi cách [word] đúng một thao tác Damerau: xoá, đổi chỗ hai chữ liền nhau, thay, chèn. */
+    fun distanceOne(word: String, alphabet: CharArray): List<Edit> {
+        val out = ArrayList<Edit>(word.length * alphabet.size * 2 + word.length * 2)
+        for (i in word.indices) out += Edit(word.removeRange(i, i + 1), false)
+        for (i in 0 until word.length - 1) {
+            if (word[i] != word[i + 1]) out += Edit(swap(word, i), false)
+        }
+        for (i in word.indices) {
+            for (c in alphabet) {
+                if (c != word[i]) out += Edit(word.replaceRange(i, i + 1, c.toString()), KeyboardAdjacency.isAdjacent(word[i], c))
+            }
+        }
+        for (i in 0..word.length) {
+            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false)
+        }
+        return out
+    }
+
+    private fun swap(word: String, i: Int): String = buildString {
+        append(word, 0, i)
+        append(word[i + 1])
+        append(word[i])
+        append(word, i + 2, word.length)
+    }
+}
+
+/** Phím kề nhau trên QWERTY. Gõ trượt sang phím bên cạnh là lỗi gõ hay gặp nhất nên được ưu tiên khi sửa. */
+internal object KeyboardAdjacency {
+    private val ROWS = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+    private val OFFSETS = doubleArrayOf(0.0, 0.5, 1.5)
+
+    /** So chữ gốc đã bỏ dấu: `ơ` nằm trên phím `o`. Cùng một phím (o và ô) không tính là kề. */
+    fun isAdjacent(a: Char, b: Char): Boolean {
+        val pa = position(a) ?: return false
+        val pb = position(b) ?: return false
+        if (pa == pb) return false
+        val rows = abs(pa.first - pb.first)
+        val dx = abs(pa.second - pb.second)
+        return rows <= 1 && dx <= 1.0
+    }
+
+    private fun position(c: Char): Pair<Int, Double>? {
+        val base = Toneless.key(c.toString()).firstOrNull() ?: return null
+        ROWS.forEachIndexed { row, keys ->
+            val col = keys.indexOf(base)
+            if (col >= 0) return row to col + OFFSETS[row]
+        }
+        return null
+    }
+}
+```
+
+- [ ] **Step 4: Sửa `Suggester.kt`**
+
+4a. Thêm import ở đầu file (sau `import java.util.Locale`):
+
+```kotlin
+import vn.projectb.vietnamese.VietnameseText
+```
+
+4b. Trong `suggest`, ngay trước dòng `for (word in user.completions(typed, CANDIDATES)) ...`, thêm:
+
+```kotlin
+        if (typed.length >= MIN_CORRECT_LENGTH && dictionaries.none { it.idOf(typed) >= 0 }) {
+            for (dict in dictionaries) {
+                for (candidate in corrections(typed, prev, dict).take(CORRECTIONS_SHOWN)) {
+                    pool.offer(candidate.word, SuggestionKind.CORRECTION, CORRECTION_FACTOR * dict.frequency(dict.idOf(candidate.word)) / 255.0)
+                }
+            }
+        }
+```
+
+4c. Thêm vào trong lớp `Suggester`, ngay sau hàm `suggest`:
+
+```kotlin
+    /**
+     * Chữ thay cho [typed] khi chốt bằng dấu cách/dấu câu, hoặc null nếu không đủ chắc. Chế độ tiếng Việt chỉ sửa theo
+     * từ điển tiếng Việt: sửa theo tiếng Anh ở đây sẽ phá chữ viết tắt kiểu "hok", "mik" thành "how", "mix".
+     */
+    fun autocorrect(previousWord: String?, typed: String, language: Language): String? {
+        if (typed.length !in MIN_CORRECT_LENGTH..MAX_CORRECT_LENGTH) return null
+        if (!typed.all { it.isLetter() || it == '\'' }) return null
+        val word = typed.lowercase(Locale.ROOT)
+        val dict = (if (language == Language.VI) vietnamese else english) ?: return null
+        if (dict.idOf(word) >= 0 || user.isKnown(word)) return null
+        // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
+        if (language == Language.VI && VietnameseText.isSyllable(word)) return null
+        val ranked = corrections(word, previousWord?.lowercase(Locale.ROOT), dict)
+        val best = ranked.firstOrNull() ?: return null
+        val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
+        if (best.weight < MIN_CORRECTION_COUNT || best.weight < DOMINANCE * runnerUp) return null
+        return CasePattern.apply(typed, best.word)
+    }
+
+    private class Candidate(val word: String, val weight: Double)
+
+    /** Ứng viên cách [typed] một lỗi gõ trong [dict], trọng số giảm dần. */
+    private fun corrections(typed: String, prev: String?, dict: Dictionary): List<Candidate> {
+        val prevId = prev?.let(dict::idOf) ?: -1
+        val typedKey = Toneless.key(typed)
+        val best = HashMap<String, Double>()
+        for (edit in Edits.distanceOne(typed, dict.alphabet)) {
+            val id = dict.idOf(edit.text)
+            if (id < 0 || user.isBlocked(edit.text)) continue
+            // Chỉ khác dấu (khong → không) thì chỉ gợi ý, không bao giờ tự sửa.
+            if (Toneless.key(edit.text) == typedKey) continue
+            var weight = dict.approxCount(id)
+            if (edit.adjacentSubstitution) weight *= ADJACENT_BONUS
+            if (prevId >= 0) weight *= 1.0 + dict.bigramScore(prevId, id) / BIGRAM_DIVISOR
+            if (weight > (best[edit.text] ?: 0.0)) best[edit.text] = weight
+        }
+        return best.map { Candidate(it.key, it.value) }.sortedByDescending { it.weight }
+    }
+```
+
+4d. Thêm vào `private companion object` của `Suggester`:
+
+```kotlin
+        const val MIN_CORRECT_LENGTH = 3
+        const val MAX_CORRECT_LENGTH = 20
+        const val MIN_CORRECTION_COUNT = 300.0
+        const val DOMINANCE = 4.0
+        const val ADJACENT_BONUS = 2.0
+        const val BIGRAM_DIVISOR = 128.0
+        const val CORRECTIONS_SHOWN = 2
+        const val CORRECTION_FACTOR = 0.9
+```
+
+- [ ] **Step 5: Chạy test, xác nhận pass**
+
+Run: `GW :core:suggest:test`
+Expected: PASS (3 test trong `EditsTest`, 8 test trong `AutocorrectTest`, `SuggesterTest` vẫn PASS).
+
+- [ ] **Step 6: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit -m "feat(suggest): tự sửa thận trọng theo khoảng cách Damerau và phím kề nhau" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 8: Gõ tắt (`ShortcutExpander`)
+
+**Files:**
+- Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/ShortcutExpander.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/ShortcutExpanderTest.kt`
+
+**Phụ thuộc:** Task 1, 3. Song song được với Task 4, 5, 19.
+
+Bộ gõ hiện chữ tắt có `đ` theo cách khó đoán, nên phải so nhiều dạng:
+- Telex `ddc`: `dd` → `đ`, nhưng `đc` không phải âm tiết nên khi bật khôi phục phím thô, chữ hiện ra và chữ chốt đều là `ddc`. Tắt khôi phục thì là `đc`. VNI tương tự với `d9c`.
+- Telex `sddt` hay `sdt`: `dd` chỉ thành `đ` khi đứng đầu từ, nên không gõ ra được `sđt`; chữ chốt là `sddt` hoặc `sdt`.
+
+Vì vậy một từ chốt khớp chữ tắt nếu: chữ chốt trùng chữ tắt, hoặc phím thô trùng chữ tắt, hoặc phím thô trùng chữ tắt đã mã hoá theo kiểu gõ đang dùng (`đc` → `ddc`/`d9c`), hoặc chữ chốt chưa có dấu nào và trùng dạng không dấu của chữ tắt (`sdt` ↔ `sđt`). Không phân biệt hoa thường.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.suggest
+
+import vn.projectb.vietnamese.InputMethod
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class ShortcutExpanderTest {
+    private val expander = ShortcutExpander()
+
+    @Test
+    fun expandsDefaults() {
+        assertEquals("không", expander.expand("ko", "ko", InputMethod.TELEX))
+        assertEquals("như thế nào", expander.expand("ntn", "ntn", InputMethod.TELEX))
+        assertNull(expander.expand("không", "khoong", InputMethod.TELEX))
+    }
+
+    @Test
+    fun followsCapitalization() {
+        assertEquals("Không", expander.expand("Ko", "Ko", InputMethod.TELEX))
+        assertEquals("KHÔNG", expander.expand("KO", "KO", InputMethod.TELEX))
+        assertEquals("Số điện thoại", expander.expand("Sdt", "Sdt", InputMethod.TELEX))
+    }
+
+    @Test
+    fun matchesStrokeAbbreviationsHoweverTheyWereTyped() {
+        assertEquals("được", expander.expand("ddc", "ddc", InputMethod.TELEX))
+        assertEquals("được", expander.expand("đc", "ddc", InputMethod.TELEX))
+        assertEquals("được", expander.expand("d9c", "d9c", InputMethod.VNI))
+        assertEquals("số điện thoại", expander.expand("sdt", "sdt", InputMethod.TELEX))
+        assertEquals("số điện thoại", expander.expand("sddt", "sddt", InputMethod.TELEX))
+        assertEquals("số điện thoại", expander.expand("sđt", "sđt", null))
+    }
+
+    @Test
+    fun accentedWordDoesNotMatchTonelessForm() {
+        assertNull(expander.expand("kó", "kos", InputMethod.TELEX))
+    }
+
+    @Test
+    fun userShortcutsReplaceDefaults() {
+        val custom = ShortcutExpander(mapOf("hn" to "Hà Nội"))
+        assertEquals("Hà Nội", custom.expand("hn", "hn", InputMethod.TELEX))
+        assertNull(custom.expand("ko", "ko", InputMethod.TELEX))
+        custom.update(mapOf("ko" to "không"))
+        assertNull(custom.expand("hn", "hn", InputMethod.TELEX))
+        assertEquals("không", custom.expand("ko", "ko", InputMethod.TELEX))
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :core:suggest:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'ShortcutExpander'`.
+
+- [ ] **Step 3: `ShortcutExpander.kt`**
+
+```kotlin
+package vn.projectb.suggest
+
+import java.util.Locale
+import vn.projectb.vietnamese.InputMethod
+import vn.projectb.vietnamese.VietnameseText
+
+/**
+ * Gõ tắt: bung từ vừa chốt thành cụm từ đầy đủ. Bộ gõ hiện chữ tắt có `đ` theo nhiều cách (ddc là phím thô vì đc
+ * không phải âm tiết; sđt không gõ ra được vì dd chỉ thành đ ở đầu từ), nên so cả phím thô, chữ tắt mã hoá theo
+ * kiểu gõ, và dạng không dấu. Chỉ gọi từ luồng chính.
+ */
+class ShortcutExpander(shortcuts: Map<String, String> = DEFAULTS) {
+    private var exact: Map<String, String> = emptyMap()
+    private var toneless: Map<String, String> = emptyMap()
+    private val encoded = HashMap<InputMethod, Map<String, String>>()
+
+    init {
+        update(shortcuts)
+    }
+
+    fun update(shortcuts: Map<String, String>) {
+        exact = shortcuts.mapKeys { it.key.lowercase(Locale.ROOT) }
+        // Hai chữ tắt trùng dạng không dấu (dc, đc) thì chữ tắt vốn không dấu được ưu tiên.
+        toneless = buildMap {
+            exact.entries.sortedBy { Toneless.key(it.key) != it.key }.forEach { putIfAbsent(Toneless.key(it.key), it.value) }
+        }
+        encoded.clear()
+    }
+
+    /** Cụm từ thay cho từ vừa chốt [visible] (gõ bằng phím [rawKeys] theo [method]; null khi không gõ tiếng Việt), hoặc null. */
+    fun expand(visible: String, rawKeys: String, method: InputMethod?): String? {
+        if (visible.isEmpty()) return null
+        val shown = visible.lowercase(Locale.ROOT)
+        val raw = rawKeys.lowercase(Locale.ROOT)
+        val expansion = exact[shown]
+            ?: exact[raw]
+            ?: method?.let { encodedFor(it)[raw] }
+            // "kó" là người dùng chủ ý gõ dấu, không phải "ko": chỉ so dạng không dấu khi chữ chốt chưa có dấu nào.
+            ?: toneless[shown]?.takeIf { Toneless.key(shown) == shown }
+            ?: return null
+        return CasePattern.apply(visible, expansion)
+    }
+
+    private fun encodedFor(method: InputMethod): Map<String, String> = encoded.getOrPut(method) {
+        exact.mapKeys { VietnameseText.encodeKeys(it.key, method).lowercase(Locale.ROOT) }
+    }
+
+    companion object {
+        val DEFAULTS: Map<String, String> = linkedMapOf(
+            "ko" to "không",
+            "dc" to "được",
+            "đc" to "được",
+            "vs" to "với",
+            "ntn" to "như thế nào",
+            "bn" to "bao nhiêu",
+            "mn" to "mọi người",
+            "cx" to "cũng",
+            "trc" to "trước",
+            "sđt" to "số điện thoại",
+        )
+    }
+}
+```
+
+- [ ] **Step 4: Chạy test, xác nhận pass**
+
+Run: `GW :core:suggest:test`
+Expected: PASS (5 test mới trong `ShortcutExpanderTest`).
+
+- [ ] **Step 5: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit -m "feat(suggest): gõ tắt khớp cả phím thô và dạng không dấu, giữ hoa thường" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 9: Công cụ dựng từ điển (`:tools:dictbuilder`)
+
+**Files:**
+- Modify: `android/settings.gradle.kts`
+- Create: `android/tools/dictbuilder/build.gradle.kts`
+- Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/Tokenizer.kt`
+- Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/CorpusCounter.kt`
+- Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/Main.kt`
+- Test: `android/tools/dictbuilder/src/test/kotlin/vn/projectb/dictbuilder/TokenizerTest.kt`
+- Test: `android/tools/dictbuilder/src/test/kotlin/vn/projectb/dictbuilder/CorpusCounterTest.kt`
+- Test: `android/tools/dictbuilder/src/test/kotlin/vn/projectb/dictbuilder/BuildDictionaryTest.kt`
+
+**Phụ thuộc:** Task 1, 4. Song song được với Task 6, 11.
+
+Tự đếm unigram/bigram từ file `*-sentences.txt` của Leipzig (mỗi dòng `<số>\t<câu>`), không dùng file `co_n`. Tách từ: chuẩn hoá NFC, chữ thường, cắt ở mọi ký tự không phải chữ cái (tiếng Anh giữ dấu nháy nằm giữa hai chữ cái, `’` coi như `'`). Tiếng Việt chỉ giữ từ là âm tiết trọn vẹn (`VietnameseText.isSyllable`). Dấu câu, chữ số và từ bị loại đều cắt chuỗi, nên bigram không vắt qua dấu phẩy hay qua từ nước ngoài. Giới hạn:
+
+| | Số từ tối đa | Số lần tối thiểu của từ | Số bigram tối đa | Số lần tối thiểu của bigram |
+|---|---|---|---|---|
+| VI | 10 000 | 3 | 300 000 | 2 |
+| EN | 50 000 | 3 | 200 000 | 3 |
+
+- [ ] **Step 1: Đăng ký module**
+
+`android/settings.gradle.kts`, thay dòng `include(...)`:
+
+```kotlin
+include(":core:vietnamese", ":core:suggest", ":core:data", ":keyboard", ":app", ":tools:dictbuilder")
+```
+
+`android/tools/dictbuilder/build.gradle.kts`:
+
+```kotlin
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    application
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+application {
+    mainClass.set("vn.projectb.dictbuilder.MainKt")
+    // Bảng bigram của 300 nghìn câu tiếng Việt cần vài trăm MB.
+    applicationDefaultJvmArgs = listOf("-Xmx3g")
+}
+
+dependencies {
+    implementation(project(":core:suggest"))
+    implementation(project(":core:vietnamese"))
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit)
+}
+```
+
+- [ ] **Step 2: Viết test**
+
+`TokenizerTest.kt`:
+
+```kotlin
+package vn.projectb.dictbuilder
+
+import vn.projectb.suggest.Language
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class TokenizerTest {
+    @Test
+    fun vietnameseKeepsSyllablesAndBreaksOnPunctuationAndDigits() {
+        val runs = Tokenizer(Language.VI).runs("Hôm nay, tôi đi học ở Hà Nội lúc 7 giờ.")
+        assertEquals(
+            listOf(listOf("hôm", "nay"), listOf("tôi", "đi", "học", "ở", "hà", "nội", "lúc"), listOf("giờ")),
+            runs,
+        )
+    }
+
+    @Test
+    fun vietnameseDropsForeignWordsAndSplitsAroundThem() {
+        val runs = Tokenizer(Language.VI).runs("Tôi dùng Facebook mỗi ngày")
+        assertEquals(listOf(listOf("tôi", "dùng"), listOf("mỗi", "ngày")), runs)
+    }
+
+    @Test
+    fun normalizesDecomposedText() {
+        assertEquals(listOf(listOf("việt")), Tokenizer(Language.VI).runs("Việt"))
+    }
+
+    @Test
+    fun englishKeepsInnerApostrophes() {
+        val runs = Tokenizer(Language.EN).runs("Don’t stop: it's 2024's best.")
+        assertEquals(listOf(listOf("don't", "stop"), listOf("it's"), listOf("s", "best")), runs)
+    }
+}
+```
+
+`CorpusCounterTest.kt`:
+
+```kotlin
+package vn.projectb.dictbuilder
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class CorpusCounterTest {
+    @Test
+    fun countsAndPrunes() {
+        val counter = CorpusCounter()
+        repeat(5) { counter.add(listOf("xin", "chào", "bạn")) }
+        repeat(2) { counter.add(listOf("chào", "em")) }
+        counter.add(listOf("hiếm"))
+        val counts = counter.prune(Limits(maxWords = 3, minCount = 2, maxBigrams = 10, minBigramCount = 2))
+        assertEquals(mapOf("chào" to 7L, "xin" to 5L, "bạn" to 5L), counts.unigrams)
+        assertEquals(mapOf(("xin" to "chào") to 5L, ("chào" to "bạn") to 5L), counts.bigrams)
+    }
+
+    @Test
+    fun bigramLimitKeepsMostFrequent() {
+        val counter = CorpusCounter()
+        repeat(3) { counter.add(listOf("a", "b")) }
+        repeat(2) { counter.add(listOf("b", "a")) }
+        val counts = counter.prune(Limits(maxWords = 10, minCount = 1, maxBigrams = 1, minBigramCount = 1))
+        assertEquals(mapOf(("a" to "b") to 3L), counts.bigrams)
+    }
+}
+```
+
+`BuildDictionaryTest.kt`:
+
+```kotlin
+package vn.projectb.dictbuilder
+
+import java.io.File
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import vn.projectb.suggest.Dictionary
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class BuildDictionaryTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @Test
+    fun buildsLoadableDictionaryFromLeipzigSentences() {
+        val input = tmp.newFile("vie-sentences.txt")
+        input.writeText((1..3).joinToString("\n") { "$it\tXin chào bạn, chào em." }, Charsets.UTF_8)
+        val output = File(tmp.root, "out/vi.dict")
+        main(arrayOf("vi", input.path, output.path))
+        val dict = output.inputStream().use { Dictionary.load(it) }
+        assertEquals(listOf("bạn", "chào", "em", "xin"), (0 until dict.size).map(dict::word))
+        val chao = dict.idOf("chào")
+        assertEquals(listOf("bạn", "em"), dict.nextWords(chao, 5).map { dict.word(it.first) })
+    }
+}
+```
+
+- [ ] **Step 3: Chạy test, xác nhận fail**
+
+Run: `GW :tools:dictbuilder:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'Tokenizer'`.
+
+- [ ] **Step 4: `Tokenizer.kt`**
+
+```kotlin
+package vn.projectb.dictbuilder
+
+import java.text.Normalizer
+import java.util.Locale
+import vn.projectb.suggest.Language
+import vn.projectb.vietnamese.VietnameseText
+
+/**
+ * Tách một câu thành các chuỗi từ liền nhau. Dấu câu, chữ số và từ bị loại đều cắt chuỗi để không đếm bigram vắt
+ * qua dấu phẩy, con số, hay một từ nước ngoài đã bị bỏ.
+ */
+class Tokenizer(private val language: Language) {
+    fun runs(sentence: String): List<List<String>> {
+        val text = Normalizer.normalize(sentence, Normalizer.Form.NFC).lowercase(Locale.ROOT).replace('’', '\'')
+        val runs = mutableListOf<List<String>>()
+        var current = mutableListOf<String>()
+        fun breakRun() {
+            if (current.isNotEmpty()) {
+                runs += current
+                current = mutableListOf()
+            }
+        }
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                c.isLetter() -> {
+                    var j = i
+                    while (j < text.length && (text[j].isLetter() || isInnerApostrophe(text, j))) j++
+                    val token = text.substring(i, j)
+                    if (keep(token)) current += token else breakRun()
+                    i = j
+                }
+                c.isWhitespace() -> i++
+                else -> {
+                    breakRun()
+                    i++
+                }
+            }
+        }
+        breakRun()
+        return runs
+    }
+
+    private fun isInnerApostrophe(text: String, j: Int): Boolean =
+        language == Language.EN && text[j] == '\'' && j + 1 < text.length && text[j + 1].isLetter()
+
+    private fun keep(token: String): Boolean = when (language) {
+        Language.VI -> VietnameseText.isSyllable(token)
+        Language.EN -> token.length <= MAX_EN_LENGTH && token.all { it in 'a'..'z' || it == '\'' }
+    }
+
+    private companion object {
+        const val MAX_EN_LENGTH = 24
+    }
+}
+```
+
+- [ ] **Step 5: `CorpusCounter.kt`**
+
+```kotlin
+package vn.projectb.dictbuilder
+
+import vn.projectb.suggest.Language
+
+data class Limits(val maxWords: Int, val minCount: Long, val maxBigrams: Int, val minBigramCount: Int) {
+    companion object {
+        val VI = Limits(maxWords = 10_000, minCount = 3, maxBigrams = 300_000, minBigramCount = 2)
+        val EN = Limits(maxWords = 50_000, minCount = 3, maxBigrams = 200_000, minBigramCount = 3)
+
+        fun forLanguage(language: Language): Limits = if (language == Language.VI) VI else EN
+    }
+}
+
+data class Counts(val unigrams: Map<String, Long>, val bigrams: Map<Pair<String, String>, Long>)
+
+/** Đếm từ và cặp từ liền nhau. Cặp từ lưu theo khoá Long (id trước << 32 | id sau) cho đỡ tốn bộ nhớ. */
+class CorpusCounter {
+    private val ids = HashMap<String, Int>()
+    private val words = ArrayList<String>()
+    private var counts = LongArray(1024)
+    private val bigrams = HashMap<Long, Int>()
+
+    fun add(run: List<String>) {
+        var prev = -1
+        for (token in run) {
+            val id = idOf(token)
+            counts[id]++
+            if (prev >= 0) bigrams.merge((prev.toLong() shl 32) or id.toLong(), 1, Int::plus)
+            prev = id
+        }
+    }
+
+    /** Giữ [Limits.maxWords] từ nhiều nhất và bigram giữa các từ đó; cùng số lần thì xếp theo chữ để kết quả ổn định. */
+    fun prune(limits: Limits): Counts {
+        val kept = words.indices
+            .filter { counts[it] >= limits.minCount }
+            .sortedWith(compareByDescending<Int> { counts[it] }.thenBy { words[it] })
+            .take(limits.maxWords)
+        val keptSet = kept.toHashSet()
+        val unigrams = kept.associate { words[it] to counts[it] }
+        val pairs = bigrams.entries
+            .filter { it.value >= limits.minBigramCount && prevOf(it.key) in keptSet && nextOf(it.key) in keptSet }
+            .sortedWith(compareByDescending<Map.Entry<Long, Int>> { it.value }.thenBy { it.key })
+            .take(limits.maxBigrams)
+            .associate { (words[prevOf(it.key)] to words[nextOf(it.key)]) to it.value.toLong() }
+        return Counts(unigrams, pairs)
+    }
+
+    private fun idOf(token: String): Int = ids.getOrPut(token) {
+        words += token
+        if (words.size > counts.size) counts = counts.copyOf(counts.size * 2)
+        words.size - 1
+    }
+
+    private fun prevOf(key: Long): Int = (key ushr 32).toInt()
+
+    private fun nextOf(key: Long): Int = (key and 0xFFFFFFFFL).toInt()
+}
+```
+
+- [ ] **Step 6: `Main.kt`**
+
+```kotlin
+package vn.projectb.dictbuilder
+
+import java.io.File
+import kotlin.system.exitProcess
+import vn.projectb.suggest.DictionaryWriter
+import vn.projectb.suggest.Language
+
+fun main(args: Array<String>) {
+    if (args.size != 3) {
+        System.err.println("Cách dùng: dictbuilder <vi|en> <file -sentences.txt> <file .dict đầu ra>")
+        exitProcess(2)
+    }
+    val language = when (args[0]) {
+        "vi" -> Language.VI
+        "en" -> Language.EN
+        else -> {
+            System.err.println("Ngôn ngữ phải là vi hoặc en")
+            exitProcess(2)
+        }
+    }
+    val input = File(args[1])
+    val output = File(args[2])
+    val tokenizer = Tokenizer(language)
+    val counter = CorpusCounter()
+    var lines = 0
+    input.bufferedReader(Charsets.UTF_8).useLines { sequence ->
+        sequence.forEach { line ->
+            // Mỗi dòng của Leipzig là "<số thứ tự>\t<câu>".
+            tokenizer.runs(line.substringAfter('\t')).forEach(counter::add)
+            lines++
+        }
+    }
+    val counts = counter.prune(Limits.forLanguage(language))
+    output.absoluteFile.parentFile?.mkdirs()
+    output.outputStream().use { DictionaryWriter.write(counts.unigrams, counts.bigrams, it) }
+    println("Đã đọc $lines câu: ${counts.unigrams.size} từ, ${counts.bigrams.size} bigram, ${output.length()} byte -> ${output.path}")
+}
+```
+
+- [ ] **Step 7: Chạy test, xác nhận pass**
+
+Run: `GW :tools:dictbuilder:test`
+Expected: PASS (4 test `TokenizerTest`, 2 test `CorpusCounterTest`, 1 test `BuildDictionaryTest`).
+
+- [ ] **Step 8: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/settings.gradle.kts android/tools/dictbuilder && git commit -m "feat(dictbuilder): công cụ đếm unigram/bigram từ câu Leipzig và ghi từ điển" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 10: Dựng `vi.dict`, `en.dict` và benchmark trên từ điển thật
+
+**Files:**
+- Modify: `.gitignore`
+- Create: `android/keyboard/src/main/assets/dict/vi.dict`, `android/keyboard/src/main/assets/dict/en.dict` (file sinh ra)
+- Create: `android/keyboard/src/main/assets/dict/NOTICE.txt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/DictionaryBenchmarkTest.kt`
+
+**Phụ thuộc:** Task 6, 7, 9. Song song được với Task 16, 21. **Cần người dùng cho phép tải dữ liệu** (Step 2).
+
+Nguồn: Leipzig Corpora Collection (https://wortschatz.uni-leipzig.de/en/download, điều khoản ở https://wortschatz.uni-leipzig.de/en/usage), hai gói 300 nghìn câu tin tức:
+
+| Gói | URL | Dung lượng | File dùng |
+|---|---|---|---|
+| `vie_news_2022_300K` | `https://downloads.wortschatz-leipzig.de/corpora/vie_news_2022_300K.tar.gz` | 71 639 959 byte (~68 MB) | `vie_news_2022_300K/vie_news_2022_300K-sentences.txt` |
+| `eng_news_2023_300K` | `https://downloads.wortschatz-leipzig.de/corpora/eng_news_2023_300K.tar.gz` | 87 302 432 byte (~83 MB) | `eng_news_2023_300K/eng_news_2023_300K-sentences.txt` |
+
+- [ ] **Step 1: Bỏ thư mục dữ liệu thô khỏi git**
+
+Thêm vào cuối `.gitignore` ở gốc repo:
+
+```gitignore
+
+# Dữ liệu Leipzig tải về để dựng từ điển (lớn, dựng lại được)
+android/tools/dictbuilder/corpus/
+```
+
+- [ ] **Step 2: Hỏi người dùng trước khi tải**
+
+Dừng lại và hỏi người dùng, nguyên văn ý sau: "Để dựng từ điển cần tải 2 file từ Leipzig Corpora Collection (downloads.wortschatz-leipzig.de): `vie_news_2022_300K.tar.gz` (~68 MB) và `eng_news_2023_300K.tar.gz` (~83 MB), giấy phép CC BY. File giải nén vào `android/tools/dictbuilder/corpus/` (không commit). Đồng ý tải không?" Chỉ làm tiếp khi người dùng đồng ý. Người dùng từ chối thì dừng Task 10 và báo lại (app vẫn chạy được, chỉ không có gợi ý từ điển).
+
+- [ ] **Step 3: Kiểm tra giấy phép**
+
+Mở https://wortschatz.uni-leipzig.de/en/usage bằng trình duyệt (trang có chặn bot nên công cụ tải trang có thể không đọc được; khi đó nhờ người dùng xác nhận). Ghi lại tên giấy phép đúng như trang ghi (ví dụ "CC BY 4.0"). Nếu trang ghi giấy phép có điều khoản NC (phi thương mại) hoặc ND thì dừng và báo người dùng trước khi làm tiếp.
+
+- [ ] **Step 4: Tải và giải nén**
+
+```bash
+mkdir -p "/e/Personal Project/ProjectB/android/tools/dictbuilder/corpus" && cd "/e/Personal Project/ProjectB/android/tools/dictbuilder/corpus" && curl -fLO https://downloads.wortschatz-leipzig.de/corpora/vie_news_2022_300K.tar.gz && curl -fLO https://downloads.wortschatz-leipzig.de/corpora/eng_news_2023_300K.tar.gz && tar -xzf vie_news_2022_300K.tar.gz && tar -xzf eng_news_2023_300K.tar.gz && find . -name "*-sentences.txt"
+```
+
+Expected: in ra `./vie_news_2022_300K/vie_news_2022_300K-sentences.txt` và `./eng_news_2023_300K/eng_news_2023_300K-sentences.txt`. Nếu đường dẫn khác thì dùng đúng đường dẫn `find` in ra ở Step 5.
+
+- [ ] **Step 5: Dựng từ điển**
+
+```bash
+cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jdk-21.0.10" ./gradlew :tools:dictbuilder:run --args="vi corpus/vie_news_2022_300K/vie_news_2022_300K-sentences.txt ../../keyboard/src/main/assets/dict/vi.dict"
+```
+
+```bash
+cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jdk-21.0.10" ./gradlew :tools:dictbuilder:run --args="en corpus/eng_news_2023_300K/eng_news_2023_300K-sentences.txt ../../keyboard/src/main/assets/dict/en.dict"
+```
+
+(Đường dẫn trong `--args` tính từ `android/tools/dictbuilder`, thư mục làm việc của task `run`.)
+Expected: mỗi lệnh in `Đã đọc 300000 câu: N từ, M bigram, S byte -> ...` với VI khoảng N = 10000, M ≤ 300000; EN khoảng N = 50000, M ≤ 200000. Chữ tiếng Việt có thể hiện lỗi font trong terminal, không sao.
+
+- [ ] **Step 6: Kiểm tra dung lượng**
+
+```bash
+ls -l "/e/Personal Project/ProjectB/android/keyboard/src/main/assets/dict/"
+```
+
+Expected: `vi.dict` và `en.dict` mỗi file nhỏ hơn 4 194 304 byte (ước tính VI ~1,8 MB, EN ~2,5 MB). Lớn hơn thì giảm `maxBigrams` của ngôn ngữ đó trong `Limits` (Task 9) theo tỉ lệ, dựng lại, và ghi con số mới vào báo cáo.
+
+- [ ] **Step 7: `NOTICE.txt`**
+
+`android/keyboard/src/main/assets/dict/NOTICE.txt` (thay `<GIẤY PHÉP>` bằng tên giấy phép đã ghi ở Step 3):
+
+```text
+Từ điển gợi ý vi.dict và en.dict được dựng từ dữ liệu của Leipzig Corpora Collection:
+- vie_news_2022_300K (tiếng Việt, tin tức 2022)
+- eng_news_2023_300K (tiếng Anh, tin tức 2023)
+
+Nguồn: https://wortschatz.uni-leipzig.de/en/download
+Giấy phép: <GIẤY PHÉP>, điều khoản tại https://wortschatz.uni-leipzig.de/en/usage
+Trích dẫn: D. Goldhahn, T. Eckart, U. Quasthoff. Building Large Monolingual Dictionaries at the
+Leipzig Corpora Collection: From 100 to 200 Languages. Proceedings of LREC 2012.
+
+Dữ liệu đã được biến đổi: chỉ giữ số lần xuất hiện của từ và của cặp từ liền nhau (đã cắt bớt),
+không giữ câu gốc. Từ điển tiếng Việt chỉ gồm âm tiết viết đúng chính tả.
+```
+
+- [ ] **Step 8: Viết benchmark và test trên từ điển thật**
+
+`DictionaryBenchmarkTest.kt` (bỏ qua khi chưa có file từ điển, để máy chưa dựng từ điển vẫn chạy test được):
+
+```kotlin
+package vn.projectb.suggest
+
+import java.io.File
+import org.junit.Assume.assumeTrue
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class DictionaryBenchmarkTest {
+    // Thư mục làm việc của test là android/core/suggest.
+    private val viFile = File("../../keyboard/src/main/assets/dict/vi.dict")
+    private val enFile = File("../../keyboard/src/main/assets/dict/en.dict")
+
+    private fun load(file: File) = file.inputStream().use { Dictionary.load(it) }
+
+    @Test
+    fun assetsStayUnderSizeBudget() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        assertTrue(viFile.length() < MAX_ASSET_BYTES, "vi.dict ${viFile.length()} byte")
+        assertTrue(enFile.length() < MAX_ASSET_BYTES, "en.dict ${enFile.length()} byte")
+    }
+
+    @Test
+    fun realDictionariesGiveSensibleSuggestions() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        val suggester = Suggester().apply {
+            vietnamese = load(viFile)
+            english = load(enFile)
+        }
+        assertEquals("không", suggester.suggest(null, "khong", Language.VI).first().text)
+        assertEquals("nam", suggester.suggest("việt", "", Language.VI).first().text)
+        assertEquals("the", suggester.autocorrect(null, "teh", Language.EN))
+        assertEquals(null, suggester.autocorrect(null, "khong", Language.VI))
+    }
+
+    @Test
+    fun suggestionTakesUnderFiveMilliseconds() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        val suggester = Suggester().apply {
+            vietnamese = load(viFile)
+            english = load(enFile)
+        }
+        val inputs = listOf("k", "kh", "kho", "khong", "khôn", "ng", "nguoi", "đư", "được", "tôi", "viet", "khôg", "thanh", "win", "a")
+        fun once(input: String) {
+            suggester.suggest("tôi", input, Language.VI, includeEnglish = true)
+            suggester.autocorrect("tôi", input, Language.VI)
+        }
+        repeat(WARMUP_ROUNDS) { inputs.forEach(::once) }
+        val times = LongArray(ROUNDS * inputs.size)
+        var n = 0
+        repeat(ROUNDS) {
+            inputs.forEach { input ->
+                val start = System.nanoTime()
+                once(input)
+                times[n++] = System.nanoTime() - start
+            }
+        }
+        times.sort()
+        val meanMs = times.average() / 1e6
+        val p99Ms = times[times.size * 99 / 100] / 1e6
+        println("Gợi ý + tự sửa: trung bình %.3f ms, p99 %.3f ms".format(meanMs, p99Ms))
+        // Ngưỡng rộng: spec đòi dưới 5ms trên điện thoại tầm trung; máy tính chạy JVM nhanh hơn nhiều.
+        assertTrue(meanMs < 5.0, "trung bình $meanMs ms")
+        assertTrue(p99Ms < 20.0, "p99 $p99Ms ms")
+    }
+
+    private companion object {
+        const val MAX_ASSET_BYTES = 4L * 1024 * 1024
+        const val WARMUP_ROUNDS = 200
+        const val ROUNDS = 200
+    }
+}
+```
+
+- [ ] **Step 9: Chạy test**
+
+Run: `GW :core:suggest:test --tests "vn.projectb.suggest.DictionaryBenchmarkTest" -i`
+Expected: PASS (3 test, không bị bỏ qua), log có dòng `Gợi ý + tự sửa: trung bình ... ms, p99 ... ms` với trung bình dưới 5. Nếu `realDictionariesGiveSensibleSuggestions` fail vì dữ liệu thật khác dự đoán (ví dụ từ đứng đầu sau `việt` không phải `nam`), in 3 gợi ý thật ra, báo người dùng và chỉ sửa test khi kết quả thật vẫn hợp lý.
+
+- [ ] **Step 10: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add .gitignore android/keyboard/src/main/assets/dict android/core/suggest/src/test/kotlin/vn/projectb/suggest/DictionaryBenchmarkTest.kt && git status --short && git commit -m "feat(suggest): từ điển VI/EN dựng từ Leipzig Corpora, kèm ghi nguồn và benchmark" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+Trước khi commit, `git status --short` không được có file nào dưới `android/tools/dictbuilder/corpus/`.
+
+---
+
+### Task 11: Lưu dữ liệu học bằng Room (`:core:data`)
+
+**Files:**
+- Modify: `android/gradle/libs.versions.toml`
+- Modify: `android/build.gradle.kts`
+- Modify: `android/core/data/build.gradle.kts` (thay toàn bộ)
+- Create: `android/core/data/src/main/kotlin/vn/projectb/data/KeyboardDatabase.kt`
+- Create: `android/core/data/src/main/kotlin/vn/projectb/data/LearningDao.kt`
+- Create: `android/core/data/src/main/kotlin/vn/projectb/data/ShortcutDao.kt`
+- Create: `android/core/data/src/main/kotlin/vn/projectb/data/RoomUserStore.kt`
+- Test: `android/core/data/src/test/kotlin/vn/projectb/data/RoomUserStoreTest.kt`
+
+**Phụ thuộc:** Task 5. Song song được với Task 6, 9 (Task 13 cũng sửa `:core:data` nhưng khác file, làm song song được).
+
+Phiên bản: Room 2.6.1 với KSP 2.1.10-1.0.31 (bản KSP cho đúng Kotlin 2.1.10, mặc định chạy KSP1 mà Room 2.6.1 hỗ trợ). Robolectric 4.14.1 chỉ dùng cho test Room, chạy với `sdk = 34`.
+
+- [ ] **Step 1: Version catalog và plugin gốc**
+
+`android/gradle/libs.versions.toml`: thêm vào cuối `[versions]`:
+
+```toml
+room = "2.6.1"
+ksp = "2.1.10-1.0.31"
+robolectric = "4.14.1"
+androidxTestCore = "1.6.1"
+```
+
+thêm vào cuối `[libraries]`:
+
+```toml
+androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
+androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
+androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
+```
+
+thêm vào cuối `[plugins]`:
+
+```toml
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+```
+
+`android/build.gradle.kts`, thêm vào khối `plugins { ... }`:
+
+```kotlin
+    alias(libs.plugins.ksp) apply false
+```
+
+- [ ] **Step 2: `android/core/data/build.gradle.kts` (thay toàn bộ)**
+
+```kotlin
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.ksp)
+}
+
+android {
+    namespace = "vn.projectb.data"
+    compileSdk = 35
+    defaultConfig { minSdk = 26 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    testOptions { unitTests.isIncludeAndroidResources = true }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+dependencies {
+    api(project(":core:vietnamese"))
+    api(project(":core:suggest"))
+    api(libs.kotlinx.coroutines.core)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+}
+```
+
+- [ ] **Step 3: Viết test**
+
+```kotlin
+package vn.projectb.data
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RoomUserStoreTest {
+    private lateinit var db: KeyboardDatabase
+
+    @Before
+    fun open() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KeyboardDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+    }
+
+    @After
+    fun close() = db.close()
+
+    // Unconfined: lệnh ghi chạy ngay trong luồng test nên đọc lại thấy liền.
+    private fun store() = RoomUserStore(db.learning(), CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
+
+    @Test
+    fun recordPersistsAcrossReload() = runTest {
+        val first = store()
+        first.load()
+        first.record(null, "Xin")
+        first.record("xin", "chào")
+        first.record("xin", "chào")
+        val second = store()
+        second.load()
+        assertEquals(1, second.unigramCount("xin"))
+        assertEquals(2, second.unigramCount("chào"))
+        assertEquals(2, second.bigramCount("xin", "chào"))
+    }
+
+    @Test
+    fun personalAndRemovedWordsPersist() = runTest {
+        val first = store()
+        first.load()
+        first.addPersonal("Grab")
+        repeat(2) { first.record(null, "cơm") }
+        first.removeWord("cơm")
+        val second = store()
+        second.load()
+        assertTrue(second.isKnown("grab"))
+        assertTrue(second.isBlocked("cơm"))
+        assertEquals(0, second.unigramCount("cơm"))
+    }
+
+    @Test
+    fun clearLearnedWipesEverything() = runTest {
+        val first = store()
+        first.load()
+        first.record("a", "b")
+        first.addPersonal("x")
+        first.clearLearned()
+        assertEquals(0, first.unigramCount("b"))
+        val second = store()
+        second.load()
+        assertEquals(0, second.unigramCount("b"))
+        assertEquals(0, second.bigramCount("a", "b"))
+        assertFalse(second.isKnown("x"))
+    }
+}
+```
+
+- [ ] **Step 4: Chạy test, xác nhận fail**
+
+Run: `GW :core:data:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'KeyboardDatabase'`.
+
+- [ ] **Step 5: `KeyboardDatabase.kt`, `LearningDao.kt`, `ShortcutDao.kt`**
+
+`KeyboardDatabase.kt`:
+
+```kotlin
+package vn.projectb.data
+
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.RoomDatabase
+
+@Entity(tableName = "learned_unigram")
+data class LearnedUnigram(@PrimaryKey val word: String, val uses: Int)
+
+@Entity(tableName = "learned_bigram", primaryKeys = ["prev", "word"])
+data class LearnedBigram(val prev: String, val word: String, val uses: Int)
+
+/** [blocked] = true: người dùng đã bỏ từ này, không gợi ý nữa. */
+@Entity(tableName = "personal_word")
+data class PersonalWord(@PrimaryKey val word: String, val blocked: Boolean)
+
+@Entity(tableName = "shortcut")
+data class ShortcutEntity(@PrimaryKey val abbreviation: String, val expansion: String)
+
+@Database(
+    entities = [LearnedUnigram::class, LearnedBigram::class, PersonalWord::class, ShortcutEntity::class],
+    version = 1,
+    exportSchema = false,
+)
+abstract class KeyboardDatabase : RoomDatabase() {
+    abstract fun learning(): LearningDao
+
+    abstract fun shortcuts(): ShortcutDao
+}
+```
+
+`LearningDao.kt`:
+
+```kotlin
+package vn.projectb.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+
+/** Hàm chặn (không suspend): RoomUserStore gọi tuần tự trên một luồng IO để giữ đúng thứ tự ghi. */
+@Dao
+abstract class LearningDao {
+    @Query("SELECT * FROM learned_unigram")
+    abstract fun unigrams(): List<LearnedUnigram>
+
+    @Query("SELECT * FROM learned_bigram")
+    abstract fun bigrams(): List<LearnedBigram>
+
+    @Query("SELECT * FROM personal_word")
+    abstract fun personalWords(): List<PersonalWord>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract fun insertUnigram(row: LearnedUnigram)
+
+    @Query("UPDATE learned_unigram SET uses = uses + 1 WHERE word = :word")
+    abstract fun bumpUnigram(word: String)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract fun insertBigram(row: LearnedBigram)
+
+    @Query("UPDATE learned_bigram SET uses = uses + 1 WHERE prev = :prev AND word = :word")
+    abstract fun bumpBigram(prev: String, word: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract fun putPersonal(row: PersonalWord)
+
+    @Query("DELETE FROM learned_unigram WHERE word = :word")
+    abstract fun deleteUnigram(word: String)
+
+    @Query("DELETE FROM learned_bigram WHERE prev = :word OR word = :word")
+    abstract fun deleteBigramsWith(word: String)
+
+    @Query("DELETE FROM learned_unigram")
+    abstract fun deleteAllUnigrams()
+
+    @Query("DELETE FROM learned_bigram")
+    abstract fun deleteAllBigrams()
+
+    @Query("DELETE FROM personal_word")
+    abstract fun deleteAllPersonal()
+
+    // minSdk 26 có SQLite 3.18, chưa có UPSERT (3.24): chèn bỏ qua nếu đã có rồi tăng đếm, gói trong một transaction.
+    @Transaction
+    open fun record(prev: String?, word: String) {
+        insertUnigram(LearnedUnigram(word, 0))
+        bumpUnigram(word)
+        if (prev != null) {
+            insertBigram(LearnedBigram(prev, word, 0))
+            bumpBigram(prev, word)
+        }
+    }
+
+    @Transaction
+    open fun removeWord(word: String) {
+        deleteUnigram(word)
+        deleteBigramsWith(word)
+        putPersonal(PersonalWord(word, blocked = true))
+    }
+
+    @Transaction
+    open fun clearLearned() {
+        deleteAllUnigrams()
+        deleteAllBigrams()
+        deleteAllPersonal()
+    }
+}
+```
+
+`ShortcutDao.kt`:
+
+```kotlin
+package vn.projectb.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface ShortcutDao {
+    @Query("SELECT * FROM shortcut ORDER BY abbreviation")
+    fun observeAll(): Flow<List<ShortcutEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(shortcut: ShortcutEntity)
+
+    @Query("DELETE FROM shortcut WHERE abbreviation = :abbreviation")
+    suspend fun delete(abbreviation: String)
+}
+```
+
+- [ ] **Step 6: `RoomUserStore.kt`**
+
+```kotlin
+package vn.projectb.data
+
+import java.util.Locale
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import vn.projectb.suggest.InMemoryUserStore
+import vn.projectb.suggest.UserSnapshot
+import vn.projectb.suggest.UserStore
+
+/**
+ * [UserStore] đọc từ bộ nhớ (mỗi phím, trên luồng chính) và ghi xuống Room ở [dispatcher]. [dispatcher] phải chạy tuần
+ * tự (vd. `Dispatchers.IO.limitedParallelism(1)`), để "xoá dữ liệu đã học" rồi "ghi từ mới" không bị đảo thứ tự.
+ */
+class RoomUserStore(
+    private val dao: LearningDao,
+    private val scope: CoroutineScope,
+    private val dispatcher: CoroutineDispatcher,
+    private val cache: InMemoryUserStore = InMemoryUserStore(),
+) : UserStore by cache {
+    var isLoaded: Boolean = false
+        private set
+
+    /** Nạp dữ liệu học vào bộ nhớ một lần. Gọi từ luồng chính. */
+    suspend fun load() {
+        if (isLoaded) return
+        val snapshot = withContext(dispatcher) {
+            val personal = dao.personalWords()
+            UserSnapshot(
+                unigrams = dao.unigrams().associate { it.word to it.uses },
+                bigrams = dao.bigrams().associate { (it.prev to it.word) to it.uses },
+                personal = personal.filterNot { it.blocked }.mapTo(HashSet()) { it.word },
+                blocked = personal.filter { it.blocked }.mapTo(HashSet()) { it.word },
+            )
+        }
+        cache.load(snapshot)
+        isLoaded = true
+    }
+
+    override fun record(prev: String?, word: String) {
+        cache.record(prev, word)
+        write { dao.record(prev?.let(::norm), norm(word)) }
+    }
+
+    override fun addPersonal(word: String) {
+        cache.addPersonal(word)
+        write { dao.putPersonal(PersonalWord(norm(word), blocked = false)) }
+    }
+
+    override fun removeWord(word: String) {
+        cache.removeWord(word)
+        write { dao.removeWord(norm(word)) }
+    }
+
+    override fun clearLearned() {
+        cache.clearLearned()
+        write { dao.clearLearned() }
+    }
+
+    private fun write(block: () -> Unit) {
+        scope.launch(dispatcher) { block() }
+    }
+
+    private fun norm(word: String) = word.lowercase(Locale.ROOT)
+}
+```
+
+- [ ] **Step 7: Chạy test, xác nhận pass**
+
+Run: `GW :core:data:testDebugUnitTest`
+Expected: PASS (3 test mới trong `RoomUserStoreTest`, 3 test cũ của `SettingsRepositoryTest`). Lần đầu Robolectric tải `android-all` cho SDK 34 nên chạy lâu. Nếu KSP báo lỗi đọc metadata Kotlin (`kotlinx.metadata` / "metadata version") thì đổi `room = "2.7.0"` trong version catalog rồi chạy lại, ghi lại việc đổi này trong báo cáo.
+
+- [ ] **Step 8: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/gradle/libs.versions.toml android/build.gradle.kts android/core/data && git commit -m "feat(data): lưu từ đã học, từ cá nhân và gõ tắt bằng Room, nạp vào bộ nhớ và ghi nền" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 12: Gõ tắt lưu trong Room, danh sách mặc định, `UserData`
+
+**Files:**
+- Modify: `android/core/data/src/main/kotlin/vn/projectb/data/KeyboardDatabase.kt` (thêm `companion object`)
+- Create: `android/core/data/src/main/kotlin/vn/projectb/data/ShortcutRepository.kt`
+- Create: `android/core/data/src/main/kotlin/vn/projectb/data/UserData.kt`
+- Test: `android/core/data/src/test/kotlin/vn/projectb/data/ShortcutRepositoryTest.kt`
+
+**Phụ thuộc:** Task 8, 11. Song song được với Task 7.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.data
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import vn.projectb.suggest.ShortcutExpander
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ShortcutRepositoryTest {
+    private lateinit var db: KeyboardDatabase
+
+    @Before
+    fun open() {
+        db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), KeyboardDatabase::class.java)
+            .addCallback(KeyboardDatabase.seedDefaults)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+    }
+
+    @After
+    fun close() = db.close()
+
+    @Test
+    fun newDatabaseHasDefaultShortcuts() = runTest {
+        assertEquals(ShortcutExpander.DEFAULTS, ShortcutRepository(db.shortcuts()).shortcuts.first())
+    }
+
+    @Test
+    fun putNormalizesAndDeleteRemoves() = runTest {
+        val repository = ShortcutRepository(db.shortcuts())
+        repository.put(" HN ", " Hà Nội ")
+        repository.delete("ko")
+        val shortcuts = repository.shortcuts.first()
+        assertEquals("Hà Nội", shortcuts["hn"])
+        assertFalse("ko" in shortcuts)
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :core:data:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'seedDefaults'`.
+
+- [ ] **Step 3: Thêm `companion object` vào `KeyboardDatabase`**
+
+Thêm import vào `KeyboardDatabase.kt`:
+
+```kotlin
+import androidx.sqlite.db.SupportSQLiteDatabase
+import vn.projectb.suggest.ShortcutExpander
+```
+
+Thêm vào trong `abstract class KeyboardDatabase`, sau `abstract fun shortcuts(): ShortcutDao`:
+
+```kotlin
+    companion object {
+        /** Lần đầu tạo CSDL thì chép danh sách gõ tắt mặc định; từ đó người dùng sửa, xoá tuỳ ý. */
+        val seedDefaults = object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                ShortcutExpander.DEFAULTS.forEach { (abbreviation, expansion) ->
+                    db.execSQL("INSERT INTO shortcut(abbreviation, expansion) VALUES(?, ?)", arrayOf(abbreviation, expansion))
+                }
+            }
+        }
+    }
+```
+
+- [ ] **Step 4: `ShortcutRepository.kt`**
+
+```kotlin
+package vn.projectb.data
+
+import java.util.Locale
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+class ShortcutRepository(private val dao: ShortcutDao) {
+    /** Chữ tắt (chữ thường) → cụm từ thay thế. */
+    val shortcuts: Flow<Map<String, String>> = dao.observeAll().map { rows -> rows.associate { it.abbreviation to it.expansion } }
+
+    suspend fun put(abbreviation: String, expansion: String) {
+        dao.put(ShortcutEntity(abbreviation.trim().lowercase(Locale.ROOT), expansion.trim()))
+    }
+
+    suspend fun delete(abbreviation: String) {
+        dao.delete(abbreviation)
+    }
+}
+```
+
+- [ ] **Step 5: `UserData.kt`**
+
+```kotlin
+package vn.projectb.data
+
+import android.content.Context
+import android.util.Log
+import androidx.room.Room
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+
+/**
+ * Dữ liệu riêng của người dùng: từ đã học và gõ tắt. Một instance cho cả tiến trình (IME và app cài đặt chạy chung).
+ * CSDL nằm ở vùng credential-protected mặc định: chỉ gọi [get] khi `UserManager.isUserUnlocked`, lúc Direct Boot
+ * file chưa mở được.
+ */
+class UserData private constructor(val userStore: RoomUserStore, val shortcuts: ShortcutRepository) {
+    companion object {
+        private const val TAG = "UserData"
+
+        @Volatile
+        private var instance: UserData? = null
+
+        fun get(context: Context): UserData = instance ?: synchronized(this) {
+            instance ?: create(context.applicationContext).also { instance = it }
+        }
+
+        @OptIn(ExperimentalCoroutinesApi::class)
+        private fun create(context: Context): UserData {
+            val db = Room.databaseBuilder(context, KeyboardDatabase::class.java, "keyboard_user.db")
+                .addCallback(KeyboardDatabase.seedDefaults)
+                .build()
+            // Lỗi ghi (đầy bộ nhớ...) chỉ được ghi log: để lọt ra là sập bàn phím.
+            val scope = CoroutineScope(
+                SupervisorJob() + CoroutineExceptionHandler { _, e -> Log.e(TAG, "Không ghi được dữ liệu học", e) },
+            )
+            val writer = Dispatchers.IO.limitedParallelism(1)
+            return UserData(RoomUserStore(db.learning(), scope, writer), ShortcutRepository(db.shortcuts()))
+        }
+    }
+}
+```
+
+- [ ] **Step 6: Chạy test, xác nhận pass**
+
+Run: `GW :core:data:testDebugUnitTest`
+Expected: PASS (2 test mới trong `ShortcutRepositoryTest`, các test cũ vẫn PASS).
+
+- [ ] **Step 7: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/data && git commit -m "feat(data): gõ tắt trong Room có danh sách mặc định, UserData dùng chung cho IME và app" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 13: Công tắc gợi ý, tự sửa, học từ, gõ tắt trong cài đặt
+
+**Files:**
+- Modify: `android/core/data/src/main/kotlin/vn/projectb/data/KeyboardSettings.kt` (thay toàn bộ)
+- Modify: `android/core/data/src/main/kotlin/vn/projectb/data/SettingsRepository.kt` (thay phần từ `private object Keys` tới hết file)
+- Test: `android/core/data/src/test/kotlin/vn/projectb/data/SettingsRepositoryTest.kt` (thêm một test)
+
+**Phụ thuộc:** không. Song song được với Task 1, 2, 3, 14, 15 (và với Task 11 vì khác file).
+
+- [ ] **Step 1: Viết test**
+
+Thêm vào cuối lớp `SettingsRepositoryTest`:
+
+```kotlin
+    @Test
+    fun suggestionSwitchesDefaultOnAndPersist() = runTest {
+        val repository = SettingsRepository(store())
+        val defaults = repository.settings.first()
+        assertEquals(
+            listOf(true, true, true, true),
+            listOf(defaults.suggestionsEnabled, defaults.autocorrectEnabled, defaults.learningEnabled, defaults.shortcutsEnabled),
+        )
+        repository.update {
+            it.copy(suggestionsEnabled = false, autocorrectEnabled = false, learningEnabled = false, shortcutsEnabled = false)
+        }
+        assertEquals(
+            KeyboardSettings(suggestionsEnabled = false, autocorrectEnabled = false, learningEnabled = false, shortcutsEnabled = false),
+            repository.settings.first(),
+        )
+    }
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :core:data:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'suggestionsEnabled'`.
+
+- [ ] **Step 3: `KeyboardSettings.kt` (thay toàn bộ)**
+
+```kotlin
+package vn.projectb.data
+
+import vn.projectb.vietnamese.EngineConfig
+import vn.projectb.vietnamese.InputMethod
+
+data class KeyboardSettings(
+    val vietnameseEnabled: Boolean = true,
+    val inputMethod: InputMethod = InputMethod.TELEX,
+    val newToneStyle: Boolean = false,
+    val restoreInvalid: Boolean = true,
+    val telexWAsU: Boolean = true,
+    val telexBrackets: Boolean = false,
+    val suggestionsEnabled: Boolean = true,
+    val autocorrectEnabled: Boolean = true,
+    val learningEnabled: Boolean = true,
+    val shortcutsEnabled: Boolean = true,
+) {
+    fun toEngineConfig() = EngineConfig(
+        method = inputMethod,
+        newToneStyle = newToneStyle,
+        restoreInvalid = restoreInvalid,
+        telexWAsU = telexWAsU,
+        telexBrackets = telexBrackets,
+    )
+}
+```
+
+- [ ] **Step 4: `SettingsRepository.kt`, thay phần từ `private object Keys` tới hết file**
+
+```kotlin
+private object Keys {
+    val VIETNAMESE = booleanPreferencesKey("vietnamese_enabled")
+    val METHOD = stringPreferencesKey("input_method")
+    val NEW_TONE_STYLE = booleanPreferencesKey("new_tone_style")
+    val RESTORE_INVALID = booleanPreferencesKey("restore_invalid")
+    val TELEX_W_AS_U = booleanPreferencesKey("telex_w_as_u")
+    val TELEX_BRACKETS = booleanPreferencesKey("telex_brackets")
+    val SUGGESTIONS = booleanPreferencesKey("suggestions_enabled")
+    val AUTOCORRECT = booleanPreferencesKey("autocorrect_enabled")
+    val LEARNING = booleanPreferencesKey("learning_enabled")
+    val SHORTCUTS = booleanPreferencesKey("shortcuts_enabled")
+}
+
+private fun Preferences.toSettings(): KeyboardSettings {
+    val defaults = KeyboardSettings()
+    return KeyboardSettings(
+        vietnameseEnabled = this[Keys.VIETNAMESE] ?: defaults.vietnameseEnabled,
+        inputMethod = this[Keys.METHOD]?.let { name -> InputMethod.entries.firstOrNull { it.name == name } }
+            ?: defaults.inputMethod,
+        newToneStyle = this[Keys.NEW_TONE_STYLE] ?: defaults.newToneStyle,
+        restoreInvalid = this[Keys.RESTORE_INVALID] ?: defaults.restoreInvalid,
+        telexWAsU = this[Keys.TELEX_W_AS_U] ?: defaults.telexWAsU,
+        telexBrackets = this[Keys.TELEX_BRACKETS] ?: defaults.telexBrackets,
+        suggestionsEnabled = this[Keys.SUGGESTIONS] ?: defaults.suggestionsEnabled,
+        autocorrectEnabled = this[Keys.AUTOCORRECT] ?: defaults.autocorrectEnabled,
+        learningEnabled = this[Keys.LEARNING] ?: defaults.learningEnabled,
+        shortcutsEnabled = this[Keys.SHORTCUTS] ?: defaults.shortcutsEnabled,
+    )
+}
+
+private fun MutablePreferences.write(settings: KeyboardSettings) {
+    this[Keys.VIETNAMESE] = settings.vietnameseEnabled
+    this[Keys.METHOD] = settings.inputMethod.name
+    this[Keys.NEW_TONE_STYLE] = settings.newToneStyle
+    this[Keys.RESTORE_INVALID] = settings.restoreInvalid
+    this[Keys.TELEX_W_AS_U] = settings.telexWAsU
+    this[Keys.TELEX_BRACKETS] = settings.telexBrackets
+    this[Keys.SUGGESTIONS] = settings.suggestionsEnabled
+    this[Keys.AUTOCORRECT] = settings.autocorrectEnabled
+    this[Keys.LEARNING] = settings.learningEnabled
+    this[Keys.SHORTCUTS] = settings.shortcutsEnabled
+}
+```
+
+- [ ] **Step 5: Chạy test, xác nhận pass**
+
+Run: `GW :core:data:testDebugUnitTest`
+Expected: PASS (4 test trong `SettingsRepositoryTest`).
+
+- [ ] **Step 6: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/core/data/src/main/kotlin/vn/projectb/data/KeyboardSettings.kt android/core/data/src/main/kotlin/vn/projectb/data/SettingsRepository.kt android/core/data/src/test/kotlin/vn/projectb/data/SettingsRepositoryTest.kt && git commit -m "feat(data): cài đặt bật tắt gợi ý, tự sửa, học từ và gõ tắt" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 14: Chính sách gợi ý, tự sửa, học từ theo ô nhập (`FieldPolicy`)
+
+**Files:**
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/FieldPolicy.kt`
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/FieldPolicyTest.kt` (thêm hai test)
+
+**Phụ thuộc:** không. Song song được với Task 1, 2, 3, 13, 15 (Task 15 cũng ở `:keyboard` nhưng khác file).
+
+- [ ] **Step 1: Viết test**
+
+Thêm vào cuối lớp `FieldPolicyTest`:
+
+```kotlin
+    @Test
+    fun suggestionsAndAutocorrectFollowFieldFlags() {
+        assertTrue(FieldPolicy.allowsSuggestions(text))
+        assertTrue(FieldPolicy.allowsAutocorrect(text or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE))
+        assertFalse(FieldPolicy.allowsSuggestions(text or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS))
+        assertFalse(FieldPolicy.allowsAutocorrect(text or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS))
+        listOf(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_URI,
+        ).forEach { variation ->
+            assertFalse(FieldPolicy.allowsSuggestions(text or variation), "variation=$variation")
+            assertFalse(FieldPolicy.allowsAutocorrect(text or variation), "variation=$variation")
+        }
+        // Tên người chỉ gợi ý, không tự sửa.
+        assertTrue(FieldPolicy.allowsSuggestions(text or InputType.TYPE_TEXT_VARIATION_PERSON_NAME))
+        assertFalse(FieldPolicy.allowsAutocorrect(text or InputType.TYPE_TEXT_VARIATION_PERSON_NAME))
+        assertFalse(FieldPolicy.allowsSuggestions(InputType.TYPE_CLASS_NUMBER))
+    }
+
+    @Test
+    fun learningOffForPasswordsAndIncognito() {
+        assertTrue(FieldPolicy.allowsLearning(text, EditorInfo.IME_ACTION_SEND))
+        assertFalse(FieldPolicy.allowsLearning(text or InputType.TYPE_TEXT_VARIATION_PASSWORD, 0))
+        assertFalse(FieldPolicy.allowsLearning(text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, 0))
+        assertFalse(FieldPolicy.allowsLearning(text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, 0))
+        assertFalse(FieldPolicy.allowsLearning(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, 0))
+        assertFalse(FieldPolicy.allowsLearning(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
+    }
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'allowsSuggestions'`.
+
+- [ ] **Step 3: Thêm vào `object FieldPolicy`, ngay sau hàm `allowsVietnamese`**
+
+```kotlin
+    /** Ô mật khẩu, email, địa chỉ web không có chữ để gợi ý; ô tự xin `NO_SUGGESTIONS` thì tôn trọng. */
+    fun allowsSuggestions(inputType: Int): Boolean =
+        allowsVietnamese(inputType) && (inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0
+
+    // Tên người hay bị "sửa" thành từ thông dụng, nên ô tên chỉ gợi ý chứ không tự sửa.
+    fun allowsAutocorrect(inputType: Int): Boolean =
+        allowsSuggestions(inputType) &&
+            (inputType and InputType.TYPE_MASK_VARIATION) != InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+
+    /** Không học trong ô mật khẩu (kể cả mật khẩu số) và khi app xin chế độ ẩn danh. */
+    fun allowsLearning(inputType: Int, imeOptions: Int): Boolean =
+        (imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0 && allowsSuggestions(inputType)
+```
+
+- [ ] **Step 4: Chạy test, xác nhận pass**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: PASS (6 test trong `FieldPolicyTest`).
+
+- [ ] **Step 5: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/FieldPolicy.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/FieldPolicyTest.kt && git commit -m "feat(keyboard): chính sách gợi ý, tự sửa và học từ theo loại ô nhập" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 15: Đọc chữ quanh con trỏ, vùng soạn trên chữ đã có (`EditorPort`, `CursorTracker`)
+
+**Files:**
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/EditorPort.kt` (thay toàn bộ)
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/CursorTracker.kt` (thêm hai hàm)
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/ProjectBImeService.kt` (thêm 5 hàm vào `ImeEditor`)
+- Create: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/FakeEditor.kt`
+- Modify: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/InputControllerTest.kt` (bỏ `FakeEditor` riêng)
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/CursorTrackerTest.kt` (thêm ba test)
+
+**Phụ thuộc:** không. Song song được với Task 1, 2, 3, 13, 14.
+
+- [ ] **Step 1: Viết test cho `CursorTracker`**
+
+Thêm `import kotlin.test.assertEquals` và `import kotlin.test.assertNull` vào đầu `CursorTrackerTest.kt`, rồi thêm vào cuối lớp:
+
+```kotlin
+    @Test
+    fun positionIsKnownOnlyAfterReference() {
+        val tracker = tracker()
+        tracker.reset(-1, -1)
+        assertNull(tracker.position())
+        tracker.isExternalMove(4, 4, -1, -1)
+        assertEquals(4, tracker.position())
+        tracker.onCommit("ab")
+        assertEquals(6, tracker.position())
+        tracker.isExternalMove(1, 3, -1, -1)
+        assertNull(tracker.position())
+    }
+
+    @Test
+    fun reopeningWordIsNotExternal() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onCommit("xin ")
+        tracker.onDeleteBackward(1)
+        tracker.onSetComposingRegion(0, 3)
+        tracker.onSetComposing("xinh")
+        assertFalse(tracker.isExternalMove(4, 4, -1, -1))
+        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
+        assertFalse(tracker.isExternalMove(3, 3, 0, 3))
+        assertFalse(tracker.isExternalMove(4, 4, 0, 4))
+    }
+
+    @Test
+    fun replaceBeforeCursorIsNotExternalEvenWhenBatched() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onCommit("the ")
+        tracker.onDeleteBackward(4)
+        tracker.onCommit("teh")
+        // Ô nhập gộp batch edit nên chỉ báo vị trí cuối.
+        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
+        assertEquals(3, tracker.position())
+    }
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'position'`.
+
+- [ ] **Step 3: Thêm vào `CursorTracker`, ngay sau hàm `onFinishComposing`**
+
+```kotlin
+    /** Vị trí con trỏ theo thao tác gần nhất; null khi chưa biết (chưa có mốc) hoặc đang có vùng chọn. */
+    fun position(): Int? = current()?.takeIf { it.selStart == it.selEnd }?.selStart
+
+    /** Đã biến đoạn [start, end) có sẵn thành vùng soạn: con trỏ không đổi, ô nhập báo vùng soạn mới. */
+    fun onSetComposingRegion(start: Int, end: Int) {
+        val now = current() ?: return
+        push(now.copy(composeStart = start, composeEnd = end))
+    }
+```
+
+- [ ] **Step 4: `EditorPort.kt` (thay toàn bộ)**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+/** Phần của ô nhập mà bộ soạn từ cần. Tách khỏi `InputConnection` để test được trên JVM. */
+interface EditorPort {
+    fun setComposing(text: String)
+
+    fun finishComposing()
+
+    fun commit(text: String)
+
+    fun deleteBackward()
+
+    fun performEnter()
+
+    /** Tối đa [n] ký tự ngay trước con trỏ; rỗng nếu ô nhập không cho đọc. */
+    fun textBeforeCursor(n: Int): String
+
+    /** Tối đa [n] ký tự ngay sau con trỏ; rỗng nếu ô nhập không cho đọc. */
+    fun textAfterCursor(n: Int): String
+
+    /** Vị trí con trỏ nếu bàn phím biết chắc (không có vùng chọn); null nếu chưa biết. */
+    fun cursorPosition(): Int?
+
+    /** Biến đoạn [start, end) đã có trong ô nhập thành vùng soạn, không đổi chữ. */
+    fun setComposingRegion(start: Int, end: Int)
+
+    /** Thay [length] ký tự ngay trước con trỏ bằng [text] (hoàn tác tự sửa, gõ tắt). */
+    fun replaceBeforeCursor(length: Int, text: String)
+}
+```
+
+- [ ] **Step 5: Thêm 5 hàm vào `inner class ImeEditor` trong `ProjectBImeService.kt`, sau `performEnter`**
+
+```kotlin
+        override fun textBeforeCursor(n: Int): String =
+            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString().orEmpty()
+
+        override fun textAfterCursor(n: Int): String =
+            currentInputConnection?.getTextAfterCursor(n, 0)?.toString().orEmpty()
+
+        override fun cursorPosition(): Int? = cursor.position()
+
+        override fun setComposingRegion(start: Int, end: Int) {
+            val ic = currentInputConnection ?: return
+            ic.setComposingRegion(start, end)
+            cursor.onSetComposingRegion(start, end)
+        }
+
+        // Gộp thành một lần sửa để ô nhập chỉ báo vị trí cuối; tracker vẫn ghi cả bước giữa phòng khi ô nhập không gộp.
+        override fun replaceBeforeCursor(length: Int, text: String) {
+            val ic = currentInputConnection ?: return
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(length, 0)
+            cursor.onDeleteBackward(length)
+            if (text.isNotEmpty()) {
+                ic.commitText(text, 1)
+                cursor.onCommit(text)
+            }
+            ic.endBatchEdit()
+        }
+```
+
+- [ ] **Step 6: `FakeEditor.kt` (dùng chung cho các test của `InputController`)**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+/**
+ * Mô phỏng ô nhập có con trỏ và vùng soạn như `InputConnection` thật: `commit`/`setComposing` thay vùng soạn nếu có,
+ * không thì chèn ở con trỏ. [positionKnown] = false giống lúc CursorTracker chưa biết vị trí con trỏ.
+ */
+internal class FakeEditor(initial: String = "", var positionKnown: Boolean = false) : EditorPort {
+    private val buffer = StringBuilder(initial)
+    private var cursor = initial.length
+    private var composeStart = -1
+    private var composeEnd = -1
+
+    var enterCount = 0
+        private set
+
+    val text: String get() = buffer.toString()
+
+    val composing: String get() = if (composeStart < 0) "" else buffer.substring(composeStart, composeEnd)
+
+    /** Phần chữ nằm ngoài vùng soạn. */
+    val committed: String get() = if (composeStart < 0) text else buffer.removeRange(composeStart, composeEnd).toString()
+
+    /** Người dùng chạm vào chỗ khác trong ô nhập. */
+    fun moveCursor(position: Int) {
+        cursor = position
+        composeStart = -1
+        composeEnd = -1
+    }
+
+    override fun setComposing(text: String) {
+        val start = replaceComposing(text)
+        if (text.isEmpty()) {
+            composeStart = -1
+            composeEnd = -1
+        } else {
+            composeStart = start
+            composeEnd = start + text.length
+        }
+    }
+
+    override fun finishComposing() {
+        composeStart = -1
+        composeEnd = -1
+    }
+
+    override fun commit(text: String) {
+        replaceComposing(text)
+        composeStart = -1
+        composeEnd = -1
+    }
+
+    override fun deleteBackward() {
+        if (cursor == 0) return
+        buffer.deleteCharAt(cursor - 1)
+        cursor--
+    }
+
+    override fun performEnter() {
+        enterCount++
+    }
+
+    override fun textBeforeCursor(n: Int): String = buffer.substring(maxOf(0, cursor - n), cursor)
+
+    override fun textAfterCursor(n: Int): String = buffer.substring(cursor, minOf(buffer.length, cursor + n))
+
+    override fun cursorPosition(): Int? = if (positionKnown) cursor else null
+
+    override fun setComposingRegion(start: Int, end: Int) {
+        composeStart = start
+        composeEnd = end
+    }
+
+    override fun replaceBeforeCursor(length: Int, text: String) {
+        buffer.replace(cursor - length, cursor, text)
+        cursor = cursor - length + text.length
+    }
+
+    /** Thay vùng soạn (hoặc chèn ở con trỏ), đưa con trỏ về cuối chữ mới; trả về vị trí đầu chữ mới. */
+    private fun replaceComposing(text: String): Int {
+        val start = if (composeStart >= 0) composeStart else cursor
+        val end = if (composeStart >= 0) composeEnd else cursor
+        buffer.replace(start, end, text)
+        cursor = start + text.length
+        return start
+    }
+}
+```
+
+- [ ] **Step 7: Bỏ `FakeEditor` cũ trong `InputControllerTest.kt`**
+
+Xoá khối `/** Mô phỏng ô nhập: ... */ private class FakeEditor : EditorPort { ... }` (từ dòng comment đó tới dấu `}` đóng lớp, ngay trước `class InputControllerTest`). Các test giữ nguyên: `FakeEditor` mới có cùng `text`, `composing`, `committed` (giờ là `String`, `.toString()` vẫn dùng được) và `enterCount`.
+
+- [ ] **Step 8: Chạy test và build**
+
+Run: `GW :keyboard:testDebugUnitTest :keyboard:assembleDebug`
+Expected: `BUILD SUCCESSFUL`, 3 test mới của `CursorTrackerTest` PASS, mọi test cũ (gồm cả `InputControllerTest`) vẫn PASS.
+
+- [ ] **Step 9: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): EditorPort đọc chữ quanh con trỏ, đặt vùng soạn và thay chữ trước con trỏ" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 16: `InputController` gợi ý, đoán từ tiếp theo, học từ
+
+**Files:**
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/InputController.kt` (thay toàn bộ)
+- Create: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/TestDictionaries.kt`
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/InputControllerSuggestionTest.kt`
+
+**Phụ thuộc:** Task 6, 15. Song song được với Task 10, 21.
+
+Hành vi:
+- Chế độ tiếng Việt: từ đang soạn là chữ của bộ gõ như M1. Chế độ tiếng Anh (hoặc ô không cho gõ tiếng Việt) mà có bật ít nhất một trong gợi ý/tự sửa/gõ tắt/học từ: chữ cái (và dấu nháy giữa từ) được giữ làm vùng soạn nguyên văn để có gợi ý; không bật gì thì gõ thẳng như M1.
+- Dấu cách và `.,!?;:` chốt từ (và từ Task 17 mới áp gõ tắt, tự sửa). Chỉ chốt bằng dấu cách/dấu câu mới học từ, kèm từ trước nếu từ trước được chốt bằng dấu cách.
+- Gợi ý được tính lại sau mỗi lần từ đang soạn đổi, sau khi chốt (đoán từ tiếp theo), sau khi chọn gợi ý. Lỗi khi tính gợi ý chỉ làm mất gợi ý của lần đó.
+
+- [ ] **Step 1: `TestDictionaries.kt`**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import java.io.ByteArrayOutputStream
+import vn.projectb.suggest.Dictionary
+import vn.projectb.suggest.DictionaryWriter
+
+internal fun dict(unigrams: Map<String, Long>, bigrams: Map<Pair<String, String>, Long> = emptyMap()): Dictionary {
+    val out = ByteArrayOutputStream()
+    DictionaryWriter.write(unigrams, bigrams, out)
+    return Dictionary.load(out.toByteArray())
+}
+```
+
+- [ ] **Step 2: Viết test**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import vn.projectb.suggest.InMemoryUserStore
+import vn.projectb.suggest.Suggester
+import vn.projectb.suggest.Suggestion
+import vn.projectb.suggest.SuggestionKind
+import vn.projectb.suggest.UserStore
+import vn.projectb.vietnamese.VietnameseEngine
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class InputControllerSuggestionTest {
+    private val user = InMemoryUserStore()
+    private val suggester = Suggester(user).apply {
+        vietnamese = dict(
+            mapOf("không" to 5000L, "khống" to 40L, "có" to 4000L, "là" to 3000L, "chào" to 800L, "bạn" to 1500L, "xin" to 900L),
+            mapOf(("không" to "có") to 900L, ("không" to "là") to 300L, ("xin" to "chào") to 500L, ("chào" to "bạn") to 400L),
+        )
+        english = dict(mapOf("the" to 90_000L, "they" to 5_000L, "window" to 400L, "windows" to 300L, "hello" to 3_000L))
+    }
+    private val editor = FakeEditor()
+    private val shown = mutableListOf<List<Suggestion>>()
+    private val controller = InputController(VietnameseEngine(), editor, suggester).apply {
+        flags = SuggestionFlags(suggestions = true, learning = true)
+        suggestionListener = SuggestionListener { shown += it }
+    }
+
+    private fun typeAll(text: String) = text.forEach { controller.onCharacter(it.toString()) }
+
+    private val latest: List<String> get() = shown.last().map { it.text }
+
+    @Test
+    fun suggestsWhileComposing() {
+        typeAll("khong")
+        assertEquals(listOf("không", "khống", "khong"), latest)
+    }
+
+    @Test
+    fun spaceCommitsAndPredictsNextWord() {
+        typeAll("khoong ")
+        assertEquals("không ", editor.text)
+        assertEquals(listOf("có", "là"), latest)
+        assertTrue(shown.last().all { it.kind == SuggestionKind.NEXT })
+    }
+
+    @Test
+    fun pickingSuggestionReplacesWordAddsSpaceAndPredicts() {
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        assertEquals("không ", editor.text)
+        assertEquals("", editor.composing)
+        assertEquals(listOf("có", "là"), latest)
+        controller.onSuggestionPicked(shown.last().first())
+        assertEquals("không có ", editor.text)
+    }
+
+    @Test
+    fun learningRecordsCommittedWordsWithPreviousWord() {
+        typeAll("xin chaof ")
+        assertEquals(1, user.unigramCount("chào"))
+        assertEquals(1, user.bigramCount("xin", "chào"))
+    }
+
+    @Test
+    fun noLearningWhenFlagOff() {
+        controller.flags = SuggestionFlags(suggestions = true, learning = false)
+        typeAll("xin chaof ")
+        assertEquals(0, user.unigramCount("chào"))
+    }
+
+    @Test
+    fun englishModeComposesPlainWordsForSuggestions() {
+        controller.vietnameseEnabled = false
+        typeAll("win")
+        assertEquals("win", editor.composing)
+        assertEquals(listOf("window", "windows", "win"), latest)
+        controller.onBackspace()
+        assertEquals("wi", editor.composing)
+        typeAll("n ")
+        assertEquals("win ", editor.text)
+    }
+
+    @Test
+    fun foreignWordInVietnameseModeAlsoGetsEnglish() {
+        typeAll("win")
+        assertEquals("win", editor.composing)
+        assertTrue("window" in latest)
+    }
+
+    @Test
+    fun noSuggestionsWhenDisabled() {
+        controller.flags = SuggestionFlags()
+        typeAll("khong")
+        assertEquals(emptyList(), shown.last())
+    }
+
+    @Test
+    fun enterClearsPrediction() {
+        typeAll("khoong ")
+        controller.onEnter()
+        assertEquals(emptyList(), shown.last())
+    }
+
+    @Test
+    fun suggestionErrorsAreSwallowed() {
+        suggester.user = object : UserStore by InMemoryUserStore() {
+            override fun isBlocked(word: String): Boolean = throw IllegalStateException("hỏng")
+        }
+        val errors = mutableListOf<RuntimeException>()
+        controller.onSuggestionError = { errors += it }
+        typeAll("kh")
+        assertEquals("kh", editor.composing)
+        assertEquals(emptyList(), shown.last())
+        assertEquals(2, errors.size)
+    }
+}
+```
+
+- [ ] **Step 3: Chạy test, xác nhận fail**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'SuggestionFlags'`.
+
+- [ ] **Step 4: `InputController.kt` (thay toàn bộ)**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import vn.projectb.suggest.Language
+import vn.projectb.suggest.Suggester
+import vn.projectb.suggest.Suggestion
+import vn.projectb.vietnamese.EngineConfig
+import vn.projectb.vietnamese.VietnameseEngine
+
+/** Những gì được bật ở ô nhập hiện tại: đã gộp cài đặt, chính sách ô nhập và trạng thái khoá máy. */
+data class SuggestionFlags(
+    val suggestions: Boolean = false,
+    val autocorrect: Boolean = false,
+    val shortcuts: Boolean = false,
+    val learning: Boolean = false,
+) {
+    val any: Boolean get() = suggestions || autocorrect || shortcuts || learning
+}
+
+fun interface SuggestionListener {
+    fun onSuggestions(suggestions: List<Suggestion>)
+}
+
+class InputController(
+    private val engine: VietnameseEngine,
+    private val editor: EditorPort,
+    private val suggester: Suggester = Suggester(),
+) {
+    var vietnameseEnabled: Boolean = true
+        set(value) {
+            if (field == value) return
+            commitPending()
+            field = value
+            refreshSuggestions()
+        }
+
+    var fieldAllowsVietnamese: Boolean = true
+
+    var flags: SuggestionFlags = SuggestionFlags()
+        set(value) {
+            if (field == value) return
+            field = value
+            refreshSuggestions()
+        }
+
+    var suggestionListener: SuggestionListener? = null
+
+    /** Lỗi khi tính gợi ý chỉ làm mất gợi ý của lần đó, không được làm hỏng chữ đang gõ. */
+    var onSuggestionError: (RuntimeException) -> Unit = {}
+
+    val isVietnameseActive: Boolean get() = vietnameseEnabled && fieldAllowsVietnamese
+
+    val isComposing: Boolean get() = engine.composing.isNotEmpty() || plain.isNotEmpty()
+
+    // Từ đang soạn khi không gõ tiếng Việt: chữ giữ nguyên như phím bấm, soạn chỉ để có gợi ý và tự sửa.
+    private val plain = StringBuilder()
+
+    /** Từ vừa chốt bằng dấu cách: ngữ cảnh để gợi ý và đoán từ tiếp theo. Null khi không chắc từ trước là gì. */
+    private var previousWord: String? = null
+
+    private val composingText: String get() = if (plain.isNotEmpty()) plain.toString() else engine.composing
+
+    private val language: Language get() = if (isVietnameseActive) Language.VI else Language.EN
+
+    fun onCharacter(text: String) {
+        val c = text.singleOrNull()
+        when {
+            c != null && isVietnameseActive && engine.accepts(c) -> {
+                editor.setComposing(engine.type(c))
+                refreshSuggestions()
+            }
+            c != null && composesPlain(c) -> {
+                plain.append(c)
+                editor.setComposing(plain.toString())
+                refreshSuggestions()
+            }
+            c != null && (c == ' ' || c in SEPARATORS) -> commitWord(text)
+            else -> {
+                commitPending()
+                editor.commit(text)
+                previousWord = null
+                refreshSuggestions()
+            }
+        }
+    }
+
+    fun onBackspace() {
+        if (!isComposing) {
+            editor.deleteBackward()
+            previousWord = null
+            refreshSuggestions()
+            return
+        }
+        val rest = if (plain.isNotEmpty()) {
+            plain.setLength(plain.length - 1)
+            plain.toString()
+        } else {
+            engine.backspace()
+        }
+        editor.setComposing(rest)
+        if (rest.isEmpty()) editor.finishComposing()
+        refreshSuggestions()
+    }
+
+    fun onEnter() {
+        commitPending()
+        editor.performEnter()
+        previousWord = null
+        refreshSuggestions()
+    }
+
+    /** Chọn gợi ý: thay từ đang soạn (nếu có) bằng gợi ý, thêm dấu cách rồi đoán từ tiếp theo. */
+    fun onSuggestionPicked(suggestion: Suggestion) {
+        val prev = previousWord
+        if (isComposing) {
+            editor.setComposing(suggestion.text)
+            editor.finishComposing()
+            engine.reset()
+            plain.clear()
+        } else {
+            editor.commit(suggestion.text)
+        }
+        editor.commit(" ")
+        learn(prev, suggestion.text)
+        previousWord = suggestion.text
+        refreshSuggestions()
+    }
+
+    /** Chốt từ đang soạn. Chữ chốt có thể khác chữ đang hiện (two hiện tươ, chốt thành two). */
+    fun commitPending() {
+        if (!isComposing) return
+        val shown = composingText
+        val final = takeFinalWord()
+        // Thay qua vùng soạn chứ không commit thẳng để CursorTracker ghi nhận đúng thao tác ô nhập sẽ báo lại.
+        if (final != shown) editor.setComposing(final)
+        editor.finishComposing()
+    }
+
+    /**
+     * Chốt từ đang soạn nguyên chữ đang hiện, không sửa ô nhập. Dùng khi người dùng/app đã dời con trỏ:
+     * lúc đó setComposing sẽ kéo con trỏ về từ cũ, hoặc chèn lại chữ vào ô nhập app vừa xoá.
+     */
+    fun commitAsShown() {
+        if (isComposing) {
+            editor.finishComposing()
+            engine.reset()
+            plain.clear()
+        }
+        previousWord = null
+        refreshSuggestions()
+    }
+
+    /** Sang ô nhập mới: bỏ trạng thái của từ cũ mà không đụng tới ô nhập. */
+    fun resetForNewField() {
+        engine.reset()
+        plain.clear()
+        previousWord = null
+        refreshSuggestions()
+    }
+
+    fun updateConfig(config: EngineConfig) {
+        if (engine.config == config) return
+        // Chốt từ cũ nguyên trạng: dựng lại từ đang soạn bằng kiểu gõ khác sẽ ra chữ sai (phím Telex thành VNI).
+        commitPending()
+        engine.config = config
+    }
+
+    /** Tính lại gợi ý cho trạng thái hiện tại và báo cho thanh gợi ý (cả khi từ điển vừa nạp xong). */
+    fun refreshSuggestions() {
+        val listener = suggestionListener ?: return
+        val suggestions = if (!flags.suggestions) {
+            emptyList()
+        } else {
+            guarded(emptyList()) {
+                val includeEnglish = isVietnameseActive && engine.looksForeign
+                suggester.suggest(previousWord, if (isComposing) composingText else "", language, includeEnglish)
+            }
+        }
+        listener.onSuggestions(suggestions)
+    }
+
+    /** Chốt từ bằng dấu cách hoặc dấu câu: chỗ duy nhất học từ. */
+    private fun commitWord(separator: String) {
+        val prev = previousWord
+        if (!isComposing) {
+            editor.commit(separator)
+            previousWord = null
+            refreshSuggestions()
+            return
+        }
+        val shown = composingText
+        val word = takeFinalWord()
+        if (word != shown) editor.setComposing(word)
+        editor.finishComposing()
+        editor.commit(separator)
+        learn(prev, word)
+        previousWord = if (separator == " ") word else null
+        refreshSuggestions()
+    }
+
+    /** Lấy chữ chốt của từ đang soạn và bỏ trạng thái soạn, chưa ghi gì vào ô nhập. */
+    private fun takeFinalWord(): String =
+        if (plain.isNotEmpty()) plain.toString().also { plain.clear() } else engine.finishWord()
+
+    private fun composesPlain(c: Char): Boolean =
+        !isVietnameseActive && flags.any && (c.isLetter() || (c == '\'' && plain.isNotEmpty()))
+
+    private fun learn(prev: String?, word: String) {
+        if (!flags.learning || word.isEmpty() || !word.all { it.isLetter() || it == '\'' }) return
+        guarded(Unit) { suggester.user.record(prev, word) }
+    }
+
+    private fun <T> guarded(fallback: T, block: () -> T): T = try {
+        block()
+    } catch (e: RuntimeException) {
+        onSuggestionError(e)
+        fallback
+    }
+
+    private companion object {
+        const val SEPARATORS = ".,!?;:"
+    }
+}
+```
+
+- [ ] **Step 5: Chạy test, xác nhận pass**
+
+Run: `GW :keyboard:testDebugUnitTest :keyboard:assembleDebug`
+Expected: `BUILD SUCCESSFUL`, 10 test mới của `InputControllerSuggestionTest` PASS, `InputControllerTest` (M1) vẫn PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): InputController tính gợi ý, đoán từ tiếp theo và học từ khi chốt" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 17: Gõ tắt và tự sửa khi chốt từ, xoá lùi để hoàn tác
+
+**Files:**
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/InputController.kt` (thay toàn bộ)
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/InputControllerReplaceTest.kt`
+
+**Phụ thuộc:** Task 7, 8, 16.
+
+Hành vi:
+- Chốt từ bằng dấu cách hoặc dấu câu thì xét theo thứ tự: gõ tắt trước (nếu bật), không khớp thì tới tự sửa (nếu bật). Gõ tắt so cả phím thô để bắt được `ddc`, `sdt` (Task 8).
+- Xoá lùi **ngay sau** lần thay đó thì trả lại chữ gốc và bỏ luôn dấu cách/dấu câu vừa gõ: `ko␣` → `không␣` → ⌫ → `ko`. Bất kỳ phím nào khác, chọn gợi ý, con trỏ bị dời, hay sang ô nhập khác đều làm mất quyền hoàn tác.
+- Chỉ hoàn tác khi chữ ngay trước con trỏ đúng là chữ đã ghi, vì app có thể đã sửa ô nhập từ lúc đó.
+- Hoàn tác một lần tự sửa thì từ gốc được thêm vào từ cá nhân (nếu đang cho học), để lần sau không bị sửa nữa. Hoàn tác gõ tắt thì không.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import vn.projectb.suggest.InMemoryUserStore
+import vn.projectb.suggest.ShortcutExpander
+import vn.projectb.suggest.Suggester
+import vn.projectb.vietnamese.EngineConfig
+import vn.projectb.vietnamese.VietnameseEngine
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class InputControllerReplaceTest {
+    private val user = InMemoryUserStore()
+    private val suggester = Suggester(user).apply {
+        vietnamese = dict(mapOf("không" to 5000L, "có" to 4000L, "được" to 2000L))
+        english = dict(mapOf("the" to 90_000L, "they" to 5_000L, "hello" to 3_000L))
+    }
+    private val editor = FakeEditor()
+    private val controller = InputController(VietnameseEngine(), editor, suggester, ShortcutExpander()).apply {
+        flags = SuggestionFlags(autocorrect = true, shortcuts = true, learning = true)
+    }
+
+    private fun typeAll(text: String) = text.forEach { controller.onCharacter(it.toString()) }
+
+    @Test
+    fun shortcutExpandsOnSpace() {
+        typeAll("ko ")
+        assertEquals("không ", editor.text)
+    }
+
+    @Test
+    fun backspaceRightAfterShortcutRestoresAbbreviation() {
+        typeAll("ko ")
+        controller.onBackspace()
+        assertEquals("ko", editor.text)
+        assertEquals("", editor.composing)
+        assertFalse(user.isKnown("ko"))
+        // Chỉ hoàn tác một lần: xoá lùi tiếp là xoá bình thường.
+        controller.onBackspace()
+        assertEquals("k", editor.text)
+    }
+
+    @Test
+    fun punctuationAlsoExpandsAndReverts() {
+        typeAll("ko,")
+        assertEquals("không,", editor.text)
+        controller.onBackspace()
+        assertEquals("ko", editor.text)
+    }
+
+    @Test
+    fun shortcutKeepsCase() {
+        typeAll("Ko ")
+        assertEquals("Không ", editor.text)
+    }
+
+    @Test
+    fun strokeAbbreviationTypedInTelex() {
+        typeAll("ddc ")
+        assertEquals("được ", editor.text)
+    }
+
+    @Test
+    fun shortcutWorksInEnglishMode() {
+        controller.vietnameseEnabled = false
+        typeAll("ntn ")
+        assertEquals("như thế nào ", editor.text)
+    }
+
+    @Test
+    fun noShortcutWhenFlagOff() {
+        controller.flags = SuggestionFlags(autocorrect = true)
+        typeAll("ko ")
+        assertEquals("ko ", editor.text)
+    }
+
+    @Test
+    fun englishTypoIsAutocorrected() {
+        controller.vietnameseEnabled = false
+        typeAll("teh ")
+        assertEquals("the ", editor.text)
+    }
+
+    @Test
+    fun backspaceRevertsAutocorrectAndRemembersWord() {
+        controller.vietnameseEnabled = false
+        typeAll("teh ")
+        controller.onBackspace()
+        assertEquals("teh", editor.text)
+        assertTrue(user.isKnown("teh"))
+        typeAll(" teh ")
+        assertEquals("teh teh ", editor.text)
+    }
+
+    @Test
+    fun noAutocorrectWhenFlagOff() {
+        controller.vietnameseEnabled = false
+        controller.flags = SuggestionFlags(shortcuts = true)
+        typeAll("teh ")
+        assertEquals("teh ", editor.text)
+    }
+
+    @Test
+    fun revertSkippedWhenTextChangedUnderneath() {
+        typeAll("ko ")
+        // App tự chèn chữ vào ô nhập (vd. gắn tên người được nhắc tới).
+        editor.commit("x")
+        controller.onBackspace()
+        assertEquals("không ", editor.text)
+    }
+
+    @Test
+    fun vietnameseTypoIsCorrectedWhenWordIsNotRawRestored() {
+        controller.updateConfig(EngineConfig(restoreInvalid = false))
+        typeAll("khoog ")
+        assertEquals("không ", editor.text)
+        controller.onBackspace()
+        assertEquals("khôg", editor.text)
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Too many arguments for public constructor InputController(...)`.
+
+- [ ] **Step 3: `InputController.kt` (thay toàn bộ)**
+
+So với Task 16: thêm tham số `shortcuts`, lớp `Revert`, biến `pendingRevert` (xoá ở đầu `onCharacter`, `onEnter`, `onSuggestionPicked`, `commitAsShown`, `resetForNewField`), `commitWord` mới và `revertReplacement`.
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import vn.projectb.suggest.Language
+import vn.projectb.suggest.ShortcutExpander
+import vn.projectb.suggest.Suggester
+import vn.projectb.suggest.Suggestion
+import vn.projectb.vietnamese.EngineConfig
+import vn.projectb.vietnamese.VietnameseEngine
+
+/** Những gì được bật ở ô nhập hiện tại: đã gộp cài đặt, chính sách ô nhập và trạng thái khoá máy. */
+data class SuggestionFlags(
+    val suggestions: Boolean = false,
+    val autocorrect: Boolean = false,
+    val shortcuts: Boolean = false,
+    val learning: Boolean = false,
+) {
+    val any: Boolean get() = suggestions || autocorrect || shortcuts || learning
+}
+
+fun interface SuggestionListener {
+    fun onSuggestions(suggestions: List<Suggestion>)
+}
+
+class InputController(
+    private val engine: VietnameseEngine,
+    private val editor: EditorPort,
+    private val suggester: Suggester = Suggester(),
+    private val shortcuts: ShortcutExpander = ShortcutExpander(emptyMap()),
+) {
+    /** Lần thay chữ khi chốt (gõ tắt, tự sửa) còn hoàn tác được bằng một lần xoá lùi. */
+    private data class Revert(
+        val original: String,
+        val replacement: String,
+        val separator: String,
+        val learnOriginal: Boolean,
+    )
+
+    var vietnameseEnabled: Boolean = true
+        set(value) {
+            if (field == value) return
+            commitPending()
+            field = value
+            refreshSuggestions()
+        }
+
+    var fieldAllowsVietnamese: Boolean = true
+
+    var flags: SuggestionFlags = SuggestionFlags()
+        set(value) {
+            if (field == value) return
+            field = value
+            refreshSuggestions()
+        }
+
+    var suggestionListener: SuggestionListener? = null
+
+    /** Lỗi khi tính gợi ý chỉ làm mất gợi ý của lần đó, không được làm hỏng chữ đang gõ. */
+    var onSuggestionError: (RuntimeException) -> Unit = {}
+
+    val isVietnameseActive: Boolean get() = vietnameseEnabled && fieldAllowsVietnamese
+
+    val isComposing: Boolean get() = engine.composing.isNotEmpty() || plain.isNotEmpty()
+
+    // Từ đang soạn khi không gõ tiếng Việt: chữ giữ nguyên như phím bấm, soạn chỉ để có gợi ý và tự sửa.
+    private val plain = StringBuilder()
+
+    /** Từ vừa chốt bằng dấu cách: ngữ cảnh để gợi ý và đoán từ tiếp theo. Null khi không chắc từ trước là gì. */
+    private var previousWord: String? = null
+
+    private var pendingRevert: Revert? = null
+
+    private val composingText: String get() = if (plain.isNotEmpty()) plain.toString() else engine.composing
+
+    private val language: Language get() = if (isVietnameseActive) Language.VI else Language.EN
+
+    fun onCharacter(text: String) {
+        pendingRevert = null
+        val c = text.singleOrNull()
+        when {
+            c != null && isVietnameseActive && engine.accepts(c) -> {
+                editor.setComposing(engine.type(c))
+                refreshSuggestions()
+            }
+            c != null && composesPlain(c) -> {
+                plain.append(c)
+                editor.setComposing(plain.toString())
+                refreshSuggestions()
+            }
+            c != null && (c == ' ' || c in SEPARATORS) -> commitWord(text)
+            else -> {
+                commitPending()
+                editor.commit(text)
+                previousWord = null
+                refreshSuggestions()
+            }
+        }
+    }
+
+    fun onBackspace() {
+        if (revertReplacement()) {
+            refreshSuggestions()
+            return
+        }
+        if (!isComposing) {
+            editor.deleteBackward()
+            previousWord = null
+            refreshSuggestions()
+            return
+        }
+        val rest = if (plain.isNotEmpty()) {
+            plain.setLength(plain.length - 1)
+            plain.toString()
+        } else {
+            engine.backspace()
+        }
+        editor.setComposing(rest)
+        if (rest.isEmpty()) editor.finishComposing()
+        refreshSuggestions()
+    }
+
+    fun onEnter() {
+        pendingRevert = null
+        commitPending()
+        editor.performEnter()
+        previousWord = null
+        refreshSuggestions()
+    }
+
+    /** Chọn gợi ý: thay từ đang soạn (nếu có) bằng gợi ý, thêm dấu cách rồi đoán từ tiếp theo. */
+    fun onSuggestionPicked(suggestion: Suggestion) {
+        pendingRevert = null
+        val prev = previousWord
+        if (isComposing) {
+            editor.setComposing(suggestion.text)
+            editor.finishComposing()
+            engine.reset()
+            plain.clear()
+        } else {
+            editor.commit(suggestion.text)
+        }
+        editor.commit(" ")
+        learn(prev, suggestion.text)
+        previousWord = suggestion.text
+        refreshSuggestions()
+    }
+
+    /** Chốt từ đang soạn. Chữ chốt có thể khác chữ đang hiện (two hiện tươ, chốt thành two). */
+    fun commitPending() {
+        if (!isComposing) return
+        val shown = composingText
+        val final = takeFinalWord()
+        // Thay qua vùng soạn chứ không commit thẳng để CursorTracker ghi nhận đúng thao tác ô nhập sẽ báo lại.
+        if (final != shown) editor.setComposing(final)
+        editor.finishComposing()
+    }
+
+    /**
+     * Chốt từ đang soạn nguyên chữ đang hiện, không sửa ô nhập. Dùng khi người dùng/app đã dời con trỏ:
+     * lúc đó setComposing sẽ kéo con trỏ về từ cũ, hoặc chèn lại chữ vào ô nhập app vừa xoá.
+     */
+    fun commitAsShown() {
+        pendingRevert = null
+        if (isComposing) {
+            editor.finishComposing()
+            engine.reset()
+            plain.clear()
+        }
+        previousWord = null
+        refreshSuggestions()
+    }
+
+    /** Sang ô nhập mới: bỏ trạng thái của từ cũ mà không đụng tới ô nhập. */
+    fun resetForNewField() {
+        pendingRevert = null
+        engine.reset()
+        plain.clear()
+        previousWord = null
+        refreshSuggestions()
+    }
+
+    fun updateConfig(config: EngineConfig) {
+        if (engine.config == config) return
+        // Chốt từ cũ nguyên trạng: dựng lại từ đang soạn bằng kiểu gõ khác sẽ ra chữ sai (phím Telex thành VNI).
+        commitPending()
+        engine.config = config
+    }
+
+    /** Tính lại gợi ý cho trạng thái hiện tại và báo cho thanh gợi ý (cả khi từ điển vừa nạp xong). */
+    fun refreshSuggestions() {
+        val listener = suggestionListener ?: return
+        val suggestions = if (!flags.suggestions) {
+            emptyList()
+        } else {
+            guarded(emptyList()) {
+                val includeEnglish = isVietnameseActive && engine.looksForeign
+                suggester.suggest(previousWord, if (isComposing) composingText else "", language, includeEnglish)
+            }
+        }
+        listener.onSuggestions(suggestions)
+    }
+
+    /** Chốt từ bằng dấu cách hoặc dấu câu: chỗ duy nhất áp gõ tắt, tự sửa và học từ. */
+    private fun commitWord(separator: String) {
+        val prev = previousWord
+        if (!isComposing) {
+            editor.commit(separator)
+            previousWord = null
+            refreshSuggestions()
+            return
+        }
+        val shown = composingText
+        // Đọc phím thô và kiểu gõ trước khi chốt: chốt xong bộ gõ đã reset.
+        val method = if (plain.isEmpty()) engine.config.method else null
+        val raw = if (plain.isNotEmpty()) plain.toString() else engine.rawKeys
+        val final = takeFinalWord()
+        val expansion = if (flags.shortcuts) guarded(null) { shortcuts.expand(final, raw, method) } else null
+        val correction = if (expansion == null && flags.autocorrect) {
+            guarded(null) { suggester.autocorrect(prev, final, language) }
+        } else {
+            null
+        }
+        val word = expansion ?: correction ?: final
+        if (word != shown) editor.setComposing(word)
+        editor.finishComposing()
+        editor.commit(separator)
+        if (word != final) pendingRevert = Revert(final, word, separator, learnOriginal = correction != null)
+        learn(prev, word)
+        previousWord = if (separator == " ") word.substringAfterLast(' ') else null
+        refreshSuggestions()
+    }
+
+    /** Xoá lùi ngay sau lần thay chữ: trả lại chữ gốc, bỏ cả dấu cách/dấu câu. Trả về true nếu đã hoàn tác. */
+    private fun revertReplacement(): Boolean {
+        val revert = pendingRevert ?: return false
+        pendingRevert = null
+        val written = revert.replacement + revert.separator
+        // App có thể đã sửa ô nhập từ lúc đó: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi.
+        if (editor.textBeforeCursor(written.length) != written) return false
+        editor.replaceBeforeCursor(written.length, revert.original)
+        if (revert.learnOriginal && flags.learning) guarded(Unit) { suggester.user.addPersonal(revert.original) }
+        previousWord = null
+        return true
+    }
+
+    /** Lấy chữ chốt của từ đang soạn và bỏ trạng thái soạn, chưa ghi gì vào ô nhập. */
+    private fun takeFinalWord(): String =
+        if (plain.isNotEmpty()) plain.toString().also { plain.clear() } else engine.finishWord()
+
+    private fun composesPlain(c: Char): Boolean =
+        !isVietnameseActive && flags.any && (c.isLetter() || (c == '\'' && plain.isNotEmpty()))
+
+    // Cụm từ của gõ tắt (như thế nào) có dấu cách nên tự bị bỏ qua: chỉ học từ đơn.
+    private fun learn(prev: String?, word: String) {
+        if (!flags.learning || word.isEmpty() || !word.all { it.isLetter() || it == '\'' }) return
+        guarded(Unit) { suggester.user.record(prev, word) }
+    }
+
+    private fun <T> guarded(fallback: T, block: () -> T): T = try {
+        block()
+    } catch (e: RuntimeException) {
+        onSuggestionError(e)
+        fallback
+    }
+
+    private companion object {
+        const val SEPARATORS = ".,!?;:"
+    }
+}
+```
+
+- [ ] **Step 4: Chạy test, xác nhận pass**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: PASS (12 test mới trong `InputControllerReplaceTest`; `InputControllerSuggestionTest`, `InputControllerTest` vẫn PASS).
+
+- [ ] **Step 5: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): gõ tắt và tự sửa khi chốt từ, xoá lùi ngay sau đó để hoàn tác" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 18: Mở lại từ đã chốt để soạn tiếp
+
+**Files:**
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/InputController.kt`
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/InputControllerReopenTest.kt`
+
+**Phụ thuộc:** Task 2, 15, 17.
+
+Hành vi (chỉ khi đang gõ tiếng Việt, không có từ đang soạn và biết chắc vị trí con trỏ):
+- (a) Gõ chữ cái khi ngay trước con trỏ là một từ: từ đó thành vùng soạn và chữ cái gõ vào tiếp từ đó (`viêt` + `j` → `việt`).
+- (b) Xoá lùi khi ngay trước con trỏ là dấu cách sau một từ: xoá dấu cách và từ đó thành vùng soạn (`chao␣` ⌫ `f` → `chào`).
+- Không mở lại khi: ngay sau con trỏ là chữ cái (đang ở giữa từ); từ dài quá 20 chữ cái; từ dính liền số, dấu nháy hay dấu rời (chữ NFD) nên không biết từ bắt đầu ở đâu; gõ lại phím của từ không ra đúng từ đó (`thuở`, xem Task 2). Khi đó mọi thứ như M1.
+- Hoàn tác (Task 17) được xét trước mở lại.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import vn.projectb.suggest.InMemoryUserStore
+import vn.projectb.suggest.ShortcutExpander
+import vn.projectb.suggest.Suggester
+import vn.projectb.vietnamese.VietnameseEngine
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class InputControllerReopenTest {
+    private val user = InMemoryUserStore()
+
+    private fun controllerFor(editor: FakeEditor, flags: SuggestionFlags = SuggestionFlags()) =
+        InputController(VietnameseEngine(), editor, Suggester(user), ShortcutExpander()).apply { this.flags = flags }
+
+    private fun InputController.typeAll(text: String) = text.forEach { onCharacter(it.toString()) }
+
+    @Test
+    fun backspaceOverSpaceReopensWord() {
+        val editor = FakeEditor(positionKnown = true)
+        val controller = controllerFor(editor, SuggestionFlags(learning = true))
+        controller.typeAll("xin chao ")
+        controller.onBackspace()
+        assertEquals("xin chao", editor.text)
+        assertEquals("chao", editor.composing)
+        controller.typeAll("f ")
+        assertEquals("xin chào ", editor.text)
+        // Từ mở lại vẫn biết từ đứng trước nó.
+        assertEquals(1, user.bigramCount("xin", "chào"))
+    }
+
+    @Test
+    fun letterRightAfterWordContinuesIt() {
+        val editor = FakeEditor("viêt", positionKnown = true)
+        controllerFor(editor).typeAll("j")
+        assertEquals("việt", editor.text)
+        assertEquals("việt", editor.composing)
+    }
+
+    @Test
+    fun noReopenInsideWord() {
+        val editor = FakeEditor("viêt nam", positionKnown = true).apply { moveCursor(2) }
+        controllerFor(editor).typeAll("a")
+        assertEquals("viaêt nam", editor.text)
+        assertEquals("a", editor.composing)
+    }
+
+    @Test
+    fun noReopenWhenCursorPositionUnknown() {
+        val editor = FakeEditor("viêt", positionKnown = false)
+        controllerFor(editor).typeAll("j")
+        assertEquals("viêtj", editor.text)
+    }
+
+    @Test
+    fun noReopenInEnglishMode() {
+        val editor = FakeEditor("xin ", positionKnown = true)
+        val controller = controllerFor(editor)
+        controller.vietnameseEnabled = false
+        controller.onBackspace()
+        assertEquals("xin", editor.text)
+        assertEquals("", editor.composing)
+    }
+
+    @Test
+    fun wordThatDoesNotRecomposeOnlyLosesTheSpace() {
+        val editor = FakeEditor("thuở ", positionKnown = true)
+        controllerFor(editor).onBackspace()
+        assertEquals("thuở", editor.text)
+        assertEquals("", editor.composing)
+    }
+
+    @Test
+    fun reopenedWordIsNotRawRestored() {
+        val editor = FakeEditor("tươ ", positionKnown = true)
+        val controller = controllerFor(editor)
+        controller.onBackspace()
+        assertEquals("tươ", editor.composing)
+        controller.typeAll(" ")
+        assertEquals("tươ ", editor.text)
+    }
+
+    @Test
+    fun revertTakesPriorityOverReopen() {
+        val editor = FakeEditor(positionKnown = true)
+        val controller = controllerFor(editor, SuggestionFlags(shortcuts = true))
+        controller.typeAll("ko ")
+        controller.onBackspace()
+        assertEquals("ko", editor.text)
+        assertEquals("", editor.composing)
+    }
+
+    @Test
+    fun longLetterRunIsNotReopened() {
+        val editor = FakeEditor("a".repeat(25), positionKnown = true)
+        controllerFor(editor).typeAll("s")
+        assertEquals("a".repeat(25) + "s", editor.text)
+        assertEquals("s", editor.composing)
+    }
+
+    @Test
+    fun wordGluedToDigitIsNotReopened() {
+        val editor = FakeEditor("a1b", positionKnown = true)
+        controllerFor(editor).typeAll("s")
+        assertEquals("a1bs", editor.text)
+        assertEquals("s", editor.composing)
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinuesIt`, `reopenedWordIsNotRawRestored`. Các test còn lại (không mở lại, hoàn tác được ưu tiên) đã PASS từ trước, đó là chủ ý: chúng giữ hành vi M1 và phải còn PASS sau khi sửa.
+
+- [ ] **Step 3: Sửa `InputController`**
+
+3a. Trong `onCharacter`, nhánh tiếng Việt thành:
+
+```kotlin
+            c != null && isVietnameseActive && engine.accepts(c) -> {
+                if (!isComposing && c.isLetter()) reopenWordBeforeCursor()
+                editor.setComposing(engine.type(c))
+                refreshSuggestions()
+            }
+```
+
+3b. Trong `onBackspace`, ngay sau khối `if (revertReplacement()) { ... }`:
+
+```kotlin
+        if (reopenAfterSpace()) {
+            refreshSuggestions()
+            return
+        }
+```
+
+3c. Thêm vào lớp, ngay sau `revertReplacement`:
+
+```kotlin
+    /** Gõ chữ cái ngay sau một từ (chạm con trỏ về cuối từ, hoặc vừa hoàn tác): soạn tiếp từ đó thay vì từ mới. */
+    private fun reopenWordBeforeCursor(): Boolean {
+        val position = editor.cursorPosition() ?: return false
+        if (letterAfterCursor()) return false
+        return reopen(editor.textBeforeCursor(REOPEN_LOOKBACK), position)
+    }
+
+    /** Xoá lùi dấu cách ngay sau một từ: xoá dấu cách rồi soạn tiếp từ đó. Trả về true nếu đã xoá dấu cách. */
+    private fun reopenAfterSpace(): Boolean {
+        if (!isVietnameseActive || isComposing) return false
+        val position = editor.cursorPosition() ?: return false
+        if (letterAfterCursor()) return false
+        val before = editor.textBeforeCursor(REOPEN_LOOKBACK)
+        if (!before.endsWith(' ') || wordAtEnd(before.dropLast(1)) == null) return false
+        editor.deleteBackward()
+        // Từ không gõ lại được (thuở) thì vẫn chỉ là một lần xoá lùi bình thường.
+        reopen(before.dropLast(1), position - 1)
+        return true
+    }
+
+    /** Đưa từ ở cuối [before] (kết thúc tại vị trí [end] trong ô nhập) vào bộ gõ và biến nó thành vùng soạn. */
+    private fun reopen(before: String, end: Int): Boolean {
+        val word = wordAtEnd(before) ?: return false
+        if (!engine.restore(word)) return false
+        editor.setComposingRegion(end - word.length, end)
+        previousWord = previousWordBefore(before.dropLast(word.length))
+        return true
+    }
+
+    /** Từ ở cuối [text] nếu mở lại được: toàn chữ cái, không quá [MAX_REOPEN_LENGTH], biết chắc chỗ bắt đầu. */
+    private fun wordAtEnd(text: String): String? {
+        val word = text.takeLastWhile { it.isLetter() }
+        if (word.isEmpty() || word.length > MAX_REOPEN_LENGTH) return null
+        val boundary = text.getOrNull(text.length - word.length - 1) ?: return word
+        // Dính liền số, dấu nháy hay dấu rời (chữ NFD): phần chữ cái chỉ là mẩu cuối của một từ dài hơn.
+        if (boundary.isDigit() || boundary == '\'' || boundary.category == CharCategory.NON_SPACING_MARK) return null
+        return word
+    }
+
+    private fun previousWordBefore(text: String): String? =
+        if (text.endsWith(' ')) text.dropLast(1).takeLastWhile { it.isLetter() }.ifEmpty { null } else null
+
+    private fun letterAfterCursor(): Boolean = editor.textAfterCursor(1).firstOrNull()?.isLetter() == true
+```
+
+3d. Thêm vào `private companion object`:
+
+```kotlin
+        // Đủ cho từ dài nhất được mở lại cộng dấu cách và từ đứng trước nó.
+        const val REOPEN_LOOKBACK = 48
+        const val MAX_REOPEN_LENGTH = 20
+```
+
+- [ ] **Step 4: Chạy test, xác nhận pass**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: PASS (10 test mới trong `InputControllerReopenTest`, mọi test `InputController*` khác và `CursorTrackerTest` vẫn PASS).
+
+- [ ] **Step 5: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): mở lại từ đã chốt khi gõ tiếp ngay sau nó hoặc xoá lùi dấu cách" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 19: Thanh gợi ý (`SuggestionStripView`)
+
+**Files:**
+- Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardPalette.kt`
+- Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/SuggestionSlots.kt`
+- Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/SuggestionStripView.kt`
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt`
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/SuggestionSlotsTest.kt`
+
+**Phụ thuộc:** Task 3. Song song được với Task 4, 5, 8.
+
+Thanh cao 40dp, 3 ô bằng nhau. Gợi ý tốt nhất ở ô giữa (chữ đậm), thứ hai bên trái, thứ ba bên phải. Chữ dài quá ô thì cắt bằng dấu `…`. Chạm xuống thì ô sáng lên và rung nhẹ; thả tay trong cùng ô mới chọn, trượt ra khỏi ô là huỷ. Màu lấy chung với bàn phím.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.keyboard.view
+
+import vn.projectb.suggest.Suggestion
+import vn.projectb.suggest.SuggestionKind
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class SuggestionSlotsTest {
+    private fun s(text: String) = Suggestion(text, SuggestionKind.COMPLETION, 1.0)
+
+    @Test
+    fun bestSuggestionGoesInTheMiddle() {
+        assertEquals(listOf("b", "a", "c"), SuggestionSlots.arrange(listOf(s("a"), s("b"), s("c"))).map { it?.text })
+        assertEquals(listOf("b", "a", null), SuggestionSlots.arrange(listOf(s("a"), s("b"))).map { it?.text })
+        assertEquals(listOf(null, "a", null), SuggestionSlots.arrange(listOf(s("a"))).map { it?.text })
+        assertEquals(listOf(null, null, null), SuggestionSlots.arrange(emptyList()).map { it?.text })
+    }
+
+    @Test
+    fun slotFollowsTouchX() {
+        assertEquals(0, SuggestionSlots.slotAt(0f, 300))
+        assertEquals(1, SuggestionSlots.slotAt(150f, 300))
+        assertEquals(2, SuggestionSlots.slotAt(299f, 300))
+        assertEquals(2, SuggestionSlots.slotAt(400f, 300))
+        assertEquals(0, SuggestionSlots.slotAt(-5f, 300))
+        assertEquals(-1, SuggestionSlots.slotAt(10f, 0))
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'SuggestionSlots'`.
+
+- [ ] **Step 3: `SuggestionSlots.kt`**
+
+```kotlin
+package vn.projectb.keyboard.view
+
+import vn.projectb.suggest.Suggestion
+
+object SuggestionSlots {
+    const val COUNT = 3
+
+    /** Gợi ý tốt nhất ở giữa (dễ chạm nhất bằng ngón cái nào cũng được), thứ hai bên trái, thứ ba bên phải. */
+    fun arrange(ranked: List<Suggestion>): List<Suggestion?> =
+        listOf(ranked.getOrNull(1), ranked.getOrNull(0), ranked.getOrNull(2))
+
+    /** Ô dưới toạ độ [x] của thanh rộng [width]; -1 khi thanh chưa có kích thước. */
+    fun slotAt(x: Float, width: Int): Int =
+        if (width <= 0) -1 else (x / width * COUNT).toInt().coerceIn(0, COUNT - 1)
+}
+```
+
+- [ ] **Step 4: Chạy test, xác nhận pass**
+
+Run: `GW :keyboard:testDebugUnitTest`
+Expected: PASS (2 test trong `SuggestionSlotsTest`).
+
+- [ ] **Step 5: `KeyboardPalette.kt` (tách từ `KeyboardView`)**
+
+```kotlin
+package vn.projectb.keyboard.view
+
+import android.content.Context
+import android.content.res.Configuration
+
+internal data class KeyboardPalette(
+    val background: Int,
+    val key: Int,
+    val functionKey: Int,
+    val pressed: Int,
+    val text: Int,
+    val accent: Int,
+) {
+    companion object {
+        val LIGHT = KeyboardPalette(
+            background = 0xFFE8EAED.toInt(),
+            key = 0xFFFFFFFF.toInt(),
+            functionKey = 0xFFC7CBD1.toInt(),
+            pressed = 0xFFB0B5BC.toInt(),
+            text = 0xFF202124.toInt(),
+            accent = 0xFF8AB4F8.toInt(),
+        )
+
+        val DARK = KeyboardPalette(
+            background = 0xFF202124.toInt(),
+            key = 0xFF3C4043.toInt(),
+            functionKey = 0xFF2D2F31.toInt(),
+            pressed = 0xFF5F6368.toInt(),
+            text = 0xFFE8EAED.toInt(),
+            accent = 0xFF1A73E8.toInt(),
+        )
+
+        fun of(context: Context): KeyboardPalette {
+            val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            return if (night == Configuration.UI_MODE_NIGHT_YES) DARK else LIGHT
+        }
+    }
+}
+```
+
+- [ ] **Step 6: Sửa `KeyboardView.kt` dùng `KeyboardPalette`**
+
+- Xoá `import android.content.res.Configuration`.
+- Xoá khối `private data class Palette(...)`.
+- Đổi `private val palette = if (isNightMode()) DARK else LIGHT` thành `private val palette = KeyboardPalette.of(context)`.
+- Xoá hàm `isNightMode()` và hai hằng `LIGHT`, `DARK` trong `private companion object` (chỉ còn `const val LONG_PRESS_MS = 400L`).
+
+- [ ] **Step 7: `SuggestionStripView.kt`**
+
+```kotlin
+package vn.projectb.keyboard.view
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.roundToInt
+import vn.projectb.suggest.Suggestion
+
+/** Thanh gợi ý 3 ô phía trên bàn phím. Không có gợi ý thì để trống (thanh công cụ thuộc M2b). */
+class SuggestionStripView(context: Context) : View(context) {
+    fun interface Listener {
+        fun onSuggestionPicked(suggestion: Suggestion)
+    }
+
+    var listener: Listener? = null
+
+    private var slots: List<Suggestion?> = SuggestionSlots.arrange(emptyList())
+    private var pressedSlot = -1
+
+    private val density = resources.displayMetrics.density
+    private val stripHeight = (40f * density).roundToInt()
+    private val padding = 8f * density
+    private val palette = KeyboardPalette.of(context)
+    private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        textSize = 16f * density
+    }
+    private val boldPaint = TextPaint(textPaint).apply { typeface = Typeface.DEFAULT_BOLD }
+    private val fillPaint = Paint()
+
+    fun setSuggestions(suggestions: List<Suggestion>) {
+        val arranged = SuggestionSlots.arrange(suggestions)
+        if (arranged == slots) return
+        slots = arranged
+        pressedSlot = -1
+        invalidate()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), stripHeight)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(palette.background)
+        val slotWidth = width / SuggestionSlots.COUNT.toFloat()
+        for (i in slots.indices) {
+            val left = i * slotWidth
+            if (i == pressedSlot) {
+                fillPaint.color = palette.pressed
+                canvas.drawRect(left, 0f, left + slotWidth, height.toFloat(), fillPaint)
+            }
+            if (i > 0) {
+                fillPaint.color = palette.functionKey
+                canvas.drawRect(left - density / 2, height * 0.25f, left + density / 2, height * 0.75f, fillPaint)
+            }
+            val text = slots[i]?.text ?: continue
+            val paint = if (i == MIDDLE) boldPaint else textPaint
+            paint.color = palette.text
+            val label = TextUtils.ellipsize(text, paint, slotWidth - 2 * padding, TextUtils.TruncateAt.END).toString()
+            val baseline = height / 2f - (paint.descent() + paint.ascent()) / 2
+            canvas.drawText(label, left + slotWidth / 2, baseline, paint)
+        }
+    }
+
+    // Chọn khi thả tay trong cùng ô đã chạm, để lướt ngón qua thanh không chọn nhầm.
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val slot = SuggestionSlots.slotAt(event.x, width)
+                if (slots.getOrNull(slot) != null) {
+                    pressedSlot = slot
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    invalidate()
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val outside = event.y < 0f || event.y >= height || SuggestionSlots.slotAt(event.x, width) != pressedSlot
+                if (pressedSlot >= 0 && outside) clearPressed()
+            }
+            MotionEvent.ACTION_UP -> {
+                val picked = slots.getOrNull(pressedSlot)
+                clearPressed()
+                picked?.let { listener?.onSuggestionPicked(it) }
+            }
+            MotionEvent.ACTION_CANCEL -> clearPressed()
+        }
+        return true
+    }
+
+    private fun clearPressed() {
+        if (pressedSlot < 0) return
+        pressedSlot = -1
+        invalidate()
+    }
+
+    private companion object {
+        const val MIDDLE = 1
+    }
+}
+```
+
+- [ ] **Step 8: Chạy test và build**
+
+Run: `GW :keyboard:testDebugUnitTest :keyboard:assembleDebug`
+Expected: `BUILD SUCCESSFUL`, mọi test của `:keyboard` PASS.
+
+- [ ] **Step 9: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): thanh gợi ý 3 ô, gợi ý tốt nhất ở giữa, màu dùng chung với bàn phím" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 20: Gắn thanh gợi ý, từ điển và dữ liệu học vào IME
+
+**Files:**
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/ProjectBImeService.kt` (thay toàn bộ)
+
+**Phụ thuộc:** Task 12, 13, 14, 18, 19 (và Task 10 nếu muốn có gợi ý thật; thiếu `assets/dict/*.dict` thì IME vẫn chạy, chỉ không có gợi ý từ từ điển).
+
+Không có unit test: `InputMethodService` chỉ kiểm được trên emulator (spec mục 10), việc đó ở Task 22. Logic đã được test ở `InputController`, `FieldPolicy`, `CursorTracker`, `Suggester`.
+
+Điểm chính:
+- View của IME là `LinearLayout` dọc: thanh gợi ý ở trên, bàn phím ở dưới (bàn phím vẫn tự chừa chỗ thanh điều hướng).
+- Từ điển nạp lười ở lần đầu hiện bàn phím, đọc file trên `Dispatchers.IO`. Lỗi đọc thì ghi log, không có gợi ý từ từ điển đó.
+- Dữ liệu học (Room) chỉ mở sau khi người dùng đã mở khoá máy (`UserManager.isUserUnlocked`): CSDL nằm ở vùng credential-protected. Trước đó (Direct Boot) học từ tắt, gõ tắt dùng danh sách mặc định.
+- `SuggestionFlags` = cài đặt ∧ `FieldPolicy` ∧ (học từ: dữ liệu học đã nạp). Tính lại mỗi khi sang ô nhập mới, đổi cài đặt, hay dữ liệu học nạp xong.
+- Con trỏ bị dời từ bên ngoài thì luôn gọi `commitAsShown()`, kể cả khi không soạn: để bỏ từ trước (ngữ cảnh gợi ý) và quyền hoàn tác.
+
+- [ ] **Step 1: `ProjectBImeService.kt` (thay toàn bộ)**
+
+```kotlin
+package vn.projectb.keyboard.ime
+
+import android.inputmethodservice.InputMethodService
+import android.os.SystemClock
+import android.os.UserManager
+import android.text.InputType
+import android.util.Log
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.LinearLayout
+import java.io.IOException
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.SettingsRepository
+import vn.projectb.data.UserData
+import vn.projectb.keyboard.input.CursorTracker
+import vn.projectb.keyboard.input.EditorPort
+import vn.projectb.keyboard.input.FieldPolicy
+import vn.projectb.keyboard.input.Graphemes
+import vn.projectb.keyboard.input.InputController
+import vn.projectb.keyboard.input.ShiftState
+import vn.projectb.keyboard.input.SuggestionFlags
+import vn.projectb.keyboard.input.SuggestionListener
+import vn.projectb.keyboard.layout.KeyCode
+import vn.projectb.keyboard.layout.KeySpec
+import vn.projectb.keyboard.layout.LayoutRepository
+import vn.projectb.keyboard.view.KeyboardView
+import vn.projectb.keyboard.view.SuggestionStripView
+import vn.projectb.suggest.Dictionary
+import vn.projectb.suggest.ShortcutExpander
+import vn.projectb.suggest.Suggester
+import vn.projectb.suggest.Suggestion
+import vn.projectb.vietnamese.InputMethod
+import vn.projectb.vietnamese.VietnameseEngine
+
+class ProjectBImeService : InputMethodService(), KeyboardView.Listener, SuggestionStripView.Listener {
+    private enum class Page { ALPHABET, SYMBOLS, SYMBOLS_SHIFT }
+
+    // Lỗi lọt khỏi coroutine (đọc/ghi cài đặt) chỉ được ghi log: để nó lên luồng chính là sập cả bàn phím.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            CoroutineExceptionHandler { _, e -> Log.e(TAG, "Lỗi trong coroutine của bàn phím", e) },
+    )
+    private val cursor = CursorTracker(SystemClock::uptimeMillis)
+    private val editor = ImeEditor()
+    private val suggester = Suggester()
+    private val shortcutExpander = ShortcutExpander()
+    private val controller = InputController(VietnameseEngine(), editor, suggester, shortcutExpander)
+    private val shift = ShiftState()
+    private lateinit var repository: SettingsRepository
+    private lateinit var layouts: LayoutRepository
+    private var settings = KeyboardSettings()
+    private var page = Page.ALPHABET
+    private var keyboardView: KeyboardView? = null
+    private var stripView: SuggestionStripView? = null
+    private var userData: UserData? = null
+    private var dictionariesRequested = false
+    private var userDataRequested = false
+
+    override fun onCreate() {
+        super.onCreate()
+        repository = SettingsRepository.get(this)
+        layouts = LayoutRepository(assets)
+        controller.suggestionListener = SuggestionListener { stripView?.setSuggestions(it) }
+        controller.onSuggestionError = { Log.w(TAG, "Lỗi khi tính gợi ý", it) }
+        scope.launch {
+            repository.settings
+                .catch { e ->
+                    Log.w(TAG, "Không đọc được cài đặt, dùng mặc định", e)
+                    emit(KeyboardSettings())
+                }
+                .collect { newSettings ->
+                    // Bắt từng lần: lỗi khi áp một bản cài đặt không được làm dừng hẳn việc theo dõi cài đặt.
+                    try {
+                        applySettings(newSettings)
+                    } catch (e: RuntimeException) {
+                        Log.e(TAG, "Không áp dụng được cài đặt", e)
+                    }
+                }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    override fun onCreateInputView(): View {
+        val strip = SuggestionStripView(this).also {
+            it.listener = this
+            stripView = it
+        }
+        val keyboard = KeyboardView(this).also {
+            it.listener = this
+            keyboardView = it
+        }
+        render()
+        controller.refreshSuggestions()
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(keyboard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        // Chỉ ở đây EditorInfo mới: khi ẩn rồi hiện lại bàn phím, onStartInputView nhận lại EditorInfo cũ với
+        // initialSelStart từ lần chạm đầu, còn tracker thì vẫn nhận bản báo trong lúc ẩn nên đã đúng vị trí.
+        cursor.reset(attribute.initialSelStart, attribute.initialSelEnd)
+    }
+
+    override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        // Khởi động lại giữa chừng (xoay màn hình ở Chrome...) thì từ đang soạn vẫn là vùng soạn trong ô nhập:
+        // không chốt lại thì lần setComposingText kế tiếp sẽ ghi đè mất từ đó.
+        if (controller.isComposing) editor.finishComposing()
+        controller.resetForNewField()
+        controller.fieldAllowsVietnamese = FieldPolicy.allowsVietnamese(info.inputType)
+        ensureDictionaries()
+        ensureUserData()
+        applyFlags(info)
+        if (!restarting) {
+            shift.reset()
+            page = if (FieldPolicy.prefersSymbols(info.inputType)) Page.SYMBOLS else Page.ALPHABET
+        }
+        updateAutoCaps()
+        render()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        // Không sửa chữ: ô nhập có thể đã bỏ vùng soạn, setComposing lúc này sẽ chèn lại chữ.
+        controller.commitAsShown()
+        super.onFinishInputView(finishingInput)
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        // Người dùng/app dời con trỏ (chạm chỗ khác, chọn chữ, app xoá ô nhập sau khi Gửi): chốt từ đang soạn tại chỗ cũ,
+        // bỏ từ trước và quyền hoàn tác vì chúng thuộc về chỗ cũ. Phải hỏi tracker mỗi lần để nó bỏ các vị trí đã được báo.
+        val external = cursor.isExternalMove(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (external) controller.commitAsShown()
+        if (!controller.isComposing && updateAutoCaps()) render()
+    }
+
+    override fun onKey(key: KeySpec) {
+        try {
+            handleKey(key)
+        } catch (e: RuntimeException) {
+            // Bàn phím không được sập giữa chừng: bỏ từ đang soạn và gõ thẳng ký tự của phím vừa bấm.
+            Log.e(TAG, "Lỗi khi xử lý phím $key", e)
+            controller.resetForNewField()
+            editor.finishComposing()
+            if (key.code == KeyCode.CHAR) {
+                key.label?.let {
+                    editor.commit(withShift(it))
+                    shift.onCharacterTyped()
+                }
+            }
+        }
+        render()
+    }
+
+    override fun onKeyLongPress(key: KeySpec): Boolean {
+        return when (key.code) {
+            KeyCode.SHIFT -> {
+                shift.lock()
+                render()
+                true
+            }
+            KeyCode.LANGUAGE -> {
+                getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+                true
+            }
+            else -> false
+        }
+    }
+
+    override fun onSuggestionPicked(suggestion: Suggestion) {
+        try {
+            controller.onSuggestionPicked(suggestion)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Lỗi khi chọn gợi ý", e)
+            controller.resetForNewField()
+            editor.finishComposing()
+        }
+        updateAutoCaps()
+        render()
+    }
+
+    private fun handleKey(key: KeySpec) {
+        when (key.code) {
+            KeyCode.CHAR -> {
+                val label = key.label ?: return
+                controller.onCharacter(withShift(label))
+                shift.onCharacterTyped()
+            }
+            KeyCode.SPACE -> controller.onCharacter(" ")
+            KeyCode.BACKSPACE -> controller.onBackspace()
+            KeyCode.ENTER -> controller.onEnter()
+            KeyCode.SHIFT -> shift.onShiftTap(SystemClock.uptimeMillis())
+            KeyCode.SYMBOLS -> page = Page.SYMBOLS
+            KeyCode.SYMBOLS_SHIFT -> page = Page.SYMBOLS_SHIFT
+            KeyCode.ALPHABET -> page = Page.ALPHABET
+            KeyCode.LANGUAGE -> scope.launch {
+                try {
+                    repository.update { it.copy(vietnameseEnabled = !it.vietnameseEnabled) }
+                } catch (e: IOException) {
+                    Log.w(TAG, "Không lưu được chế độ tiếng Việt", e)
+                }
+            }
+        }
+        if (key.code != KeyCode.SHIFT && (!controller.isComposing || capsAllCharacters())) updateAutoCaps()
+    }
+
+    private fun capsAllCharacters(): Boolean =
+        ((currentInputEditorInfo?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) != 0
+
+    // Locale.ROOT: tránh lỗi 'i' thành 'İ' khi máy đặt ngôn ngữ Thổ Nhĩ Kỳ
+    private fun withShift(label: String): String =
+        if (page == Page.ALPHABET && shift.isUpper) label.uppercase(Locale.ROOT) else label
+
+    private fun applySettings(newSettings: KeyboardSettings) {
+        settings = newSettings
+        controller.vietnameseEnabled = newSettings.vietnameseEnabled
+        controller.updateConfig(newSettings.toEngineConfig())
+        applyFlags(currentInputEditorInfo)
+        render()
+    }
+
+    private fun applyFlags(info: EditorInfo?) {
+        val inputType = info?.inputType ?: InputType.TYPE_NULL
+        val imeOptions = info?.imeOptions ?: 0
+        val learningReady = userData?.userStore?.isLoaded == true
+        controller.flags = SuggestionFlags(
+            suggestions = settings.suggestionsEnabled && FieldPolicy.allowsSuggestions(inputType),
+            autocorrect = settings.autocorrectEnabled && FieldPolicy.allowsAutocorrect(inputType),
+            shortcuts = settings.shortcutsEnabled && FieldPolicy.allowsSuggestions(inputType),
+            learning = settings.learningEnabled && learningReady && FieldPolicy.allowsLearning(inputType, imeOptions),
+        )
+    }
+
+    private fun ensureDictionaries() {
+        if (dictionariesRequested) return
+        dictionariesRequested = true
+        scope.launch {
+            suggester.vietnamese = loadDictionary("dict/vi.dict")
+            suggester.english = loadDictionary("dict/en.dict")
+            controller.refreshSuggestions()
+        }
+    }
+
+    private suspend fun loadDictionary(path: String): Dictionary? = withContext(Dispatchers.IO) {
+        try {
+            assets.open(path).use { Dictionary.load(it) }
+        } catch (e: IOException) {
+            Log.w(TAG, "Không nạp được từ điển $path", e)
+            null
+        }
+    }
+
+    private fun ensureUserData() {
+        if (userDataRequested) return
+        // CSDL học từ nằm ở vùng chỉ mở được sau khi mở khoá máy; lúc Direct Boot thì gõ không học.
+        if (getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
+        userDataRequested = true
+        val data = UserData.get(this)
+        scope.launch {
+            try {
+                data.userStore.load()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                Log.e(TAG, "Không nạp được dữ liệu học, tắt học từ", e)
+                return@launch
+            }
+            userData = data
+            suggester.user = data.userStore
+            applyFlags(currentInputEditorInfo)
+            controller.refreshSuggestions()
+        }
+        scope.launch {
+            data.shortcuts.shortcuts
+                .catch { e -> Log.w(TAG, "Không đọc được danh sách gõ tắt, dùng mặc định", e) }
+                .collect { shortcutExpander.update(it) }
+        }
+    }
+
+    /** Trả về true nếu trạng thái shift đổi. */
+    private fun updateAutoCaps(): Boolean {
+        val before = shift.mode
+        val info = currentInputEditorInfo
+        // Ô viết hoa toàn bộ thì luôn viết hoa, kể cả giữa từ đang soạn; còn lại getCursorCapsMode xét đầu từ/đầu câu.
+        val wantsCaps = info != null && (
+            capsAllCharacters() ||
+                (info.inputType and CAP_FLAGS) != 0 &&
+                (currentInputConnection?.getCursorCapsMode(info.inputType) ?: 0) != 0
+            )
+        shift.setAutoCaps(wantsCaps)
+        return shift.mode != before
+    }
+
+    private fun render() {
+        val view = keyboardView ?: return
+        try {
+            val layout = when (page) {
+                Page.ALPHABET -> if (settings.inputMethod == InputMethod.VNI) layouts.qwertyNumberRow else layouts.qwerty
+                Page.SYMBOLS -> layouts.symbols
+                Page.SYMBOLS_SHIFT -> layouts.symbolsShift
+            }
+            val info = currentInputEditorInfo
+            view.setState(
+                KeyboardView.State(
+                    layout = layout,
+                    uppercase = page == Page.ALPHABET && shift.isUpper,
+                    shiftMode = shift.mode,
+                    spaceLabel = if (controller.isVietnameseActive) "Tiếng Việt · ${methodName()}" else "English",
+                    enterLabel = FieldPolicy.enterLabel(info?.imeOptions ?: 0, info?.inputType ?: 0),
+                ),
+            )
+        } catch (e: IOException) {
+            Log.e(TAG, "Không đọc được bố cục phím", e)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Không dựng được bàn phím", e)
+        }
+    }
+
+    private fun methodName(): String = when (settings.inputMethod) {
+        InputMethod.TELEX -> "Telex"
+        InputMethod.VNI -> "VNI"
+        InputMethod.VIQR -> "VIQR"
+    }
+
+    private inner class ImeEditor : EditorPort {
+        override fun setComposing(text: String) {
+            val ic = currentInputConnection ?: return
+            ic.setComposingText(text, 1)
+            cursor.onSetComposing(text)
+        }
+
+        override fun finishComposing() {
+            val ic = currentInputConnection ?: return
+            ic.finishComposingText()
+            cursor.onFinishComposing()
+        }
+
+        override fun commit(text: String) {
+            val ic = currentInputConnection ?: return
+            ic.commitText(text, 1)
+            cursor.onCommit(text)
+        }
+
+        // Tự xoá thay vì gửi phím DEL để biết trước con trỏ về đâu: DEL có thể bỏ cả cụm emoji. Riêng khi trước
+        // con trỏ không còn gì thì vẫn gửi DEL, vì nhiều app dựa vào đó (ô OTP lùi về ô trước, chip bị xoá).
+        override fun deleteBackward() {
+            val ic = currentInputConnection ?: return
+            // Ô TYPE_NULL (vd. terminal) chỉ hiểu phím thật.
+            if ((currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL) == InputType.TYPE_NULL) return deleteByKey()
+            if (!ic.getSelectedText(0).isNullOrEmpty()) {
+                ic.commitText("", 1)
+                cursor.onCommit("")
+                return
+            }
+            val before = ic.getTextBeforeCursor(GRAPHEME_LOOKBACK, 0) ?: return deleteByKey()
+            val length = Graphemes.lastLength(before)
+            if (length == 0) return deleteByKey()
+            ic.deleteSurroundingText(length, 0)
+            cursor.onDeleteBackward(length)
+        }
+
+        private fun deleteByKey() {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            cursor.onUnknownEdit()
+        }
+
+        override fun performEnter() {
+            val info = currentInputEditorInfo
+            if (info != null && FieldPolicy.enterPerformsAction(info.imeOptions, info.inputType)) {
+                currentInputConnection?.performEditorAction(info.imeOptions and EditorInfo.IME_MASK_ACTION)
+            } else {
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            }
+            cursor.onUnknownEdit()
+        }
+
+        override fun textBeforeCursor(n: Int): String =
+            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString().orEmpty()
+
+        override fun textAfterCursor(n: Int): String =
+            currentInputConnection?.getTextAfterCursor(n, 0)?.toString().orEmpty()
+
+        override fun cursorPosition(): Int? = cursor.position()
+
+        override fun setComposingRegion(start: Int, end: Int) {
+            val ic = currentInputConnection ?: return
+            ic.setComposingRegion(start, end)
+            cursor.onSetComposingRegion(start, end)
+        }
+
+        // Gộp thành một lần sửa để ô nhập chỉ báo vị trí cuối; tracker vẫn ghi cả bước giữa phòng khi ô nhập không gộp.
+        override fun replaceBeforeCursor(length: Int, text: String) {
+            val ic = currentInputConnection ?: return
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(length, 0)
+            cursor.onDeleteBackward(length)
+            if (text.isNotEmpty()) {
+                ic.commitText(text, 1)
+                cursor.onCommit(text)
+            }
+            ic.endBatchEdit()
+        }
+    }
+
+    private companion object {
+        const val TAG = "ProjectBIme"
+
+        // Đủ cho cụm emoji dài nhất hay gặp (gia đình nhiều người kèm màu da).
+        const val GRAPHEME_LOOKBACK = 64
+        const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+            InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    }
+}
+```
+
+`Dictionary.load` ném `IOException` khi file sai định dạng (Task 4), nên chỉ cần bắt `IOException`. Lỗi khác lọt ra thì `CoroutineExceptionHandler` của `scope` ghi log, bàn phím vẫn chạy.
+
+- [ ] **Step 2: Build và chạy toàn bộ test**
+
+Run: `GW :keyboard:assembleDebug :app:assembleDebug test`
+Expected: `BUILD SUCCESSFUL`, mọi test PASS.
+
+- [ ] **Step 3: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): IME có thanh gợi ý, nạp từ điển lười, học từ sau khi mở khoá máy" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 21: App cài đặt: công tắc gợi ý, xoá dữ liệu đã học, màn hình gõ tắt
+
+**Files:**
+- Create: `android/app/src/main/kotlin/vn/projectb/app/ShortcutInput.kt`
+- Create: `android/app/src/main/kotlin/vn/projectb/app/ShortcutScreen.kt`
+- Modify: `android/app/src/main/kotlin/vn/projectb/app/SetupScreen.kt` (thay toàn bộ)
+- Modify: `android/app/src/main/kotlin/vn/projectb/app/MainActivity.kt` (thay toàn bộ)
+- Test: `android/app/src/test/kotlin/vn/projectb/app/ShortcutInputTest.kt`
+
+**Phụ thuộc:** Task 12, 13. Song song được với Task 10, 16.
+
+Chữ tắt chỉ gồm chữ cái vì bộ soạn từ chỉ gom chữ cái thành từ: chữ tắt có số hay ký hiệu sẽ không bao giờ khớp.
+
+- [ ] **Step 1: Viết test**
+
+```kotlin
+package vn.projectb.app
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+class ShortcutInputTest {
+    @Test
+    fun acceptsLetterAbbreviations() {
+        assertNull(ShortcutInput.validate("hn", "Hà Nội"))
+        assertNull(ShortcutInput.validate(" sđt ", "số điện thoại"))
+        assertNull(ShortcutInput.validate("a".repeat(16), "x"))
+    }
+
+    @Test
+    fun rejectsWithReason() {
+        assertEquals("Chưa nhập chữ tắt", ShortcutInput.validate("  ", "Hà Nội"))
+        assertEquals("Chữ tắt không được có dấu cách", ShortcutInput.validate("h n", "Hà Nội"))
+        assertEquals("Chữ tắt chỉ gồm chữ cái", ShortcutInput.validate("hn1", "Hà Nội"))
+        assertEquals("Chữ tắt dài tối đa 16 ký tự", ShortcutInput.validate("a".repeat(17), "x"))
+        assertEquals("Chưa nhập nội dung thay thế", ShortcutInput.validate("hn", "   "))
+    }
+}
+```
+
+- [ ] **Step 2: Chạy test, xác nhận fail**
+
+Run: `GW :app:testDebugUnitTest`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'ShortcutInput'`.
+
+- [ ] **Step 3: `ShortcutInput.kt`**
+
+```kotlin
+package vn.projectb.app
+
+object ShortcutInput {
+    const val MAX_LENGTH = 16
+
+    /** Lý do không lưu được cặp gõ tắt này, hoặc null nếu hợp lệ. Chữ tắt được bỏ khoảng trắng hai đầu trước khi xét. */
+    fun validate(abbreviation: String, expansion: String): String? {
+        val trimmed = abbreviation.trim()
+        return when {
+            trimmed.isEmpty() -> "Chưa nhập chữ tắt"
+            trimmed.any { it.isWhitespace() } -> "Chữ tắt không được có dấu cách"
+            !trimmed.all { it.isLetter() } -> "Chữ tắt chỉ gồm chữ cái"
+            trimmed.length > MAX_LENGTH -> "Chữ tắt dài tối đa $MAX_LENGTH ký tự"
+            expansion.isBlank() -> "Chưa nhập nội dung thay thế"
+            else -> null
+        }
+    }
+}
+```
+
+- [ ] **Step 4: Chạy test, xác nhận pass**
+
+Run: `GW :app:testDebugUnitTest`
+Expected: PASS (2 test trong `ShortcutInputTest`, `SetupStatusTest` vẫn PASS).
+
+- [ ] **Step 5: `ShortcutScreen.kt`**
+
+```kotlin
+package vn.projectb.app
+
+import android.database.sqlite.SQLiteException
+import android.util.Log
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import vn.projectb.data.ShortcutRepository
+
+private const val TAG = "ShortcutScreen"
+
+@Composable
+fun ShortcutScreen(repository: ShortcutRepository, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val shortcuts by repository.shortcuts.collectAsState(initial = emptyMap())
+    val scope = rememberCoroutineScope()
+    var abbreviation by rememberSaveable { mutableStateOf("") }
+    var expansion by rememberSaveable { mutableStateOf("") }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun save() {
+        error = ShortcutInput.validate(abbreviation, expansion)
+        if (error != null) return
+        val newAbbreviation = abbreviation
+        val newExpansion = expansion
+        scope.launch {
+            try {
+                repository.put(newAbbreviation, newExpansion)
+                abbreviation = ""
+                expansion = ""
+            } catch (e: SQLiteException) {
+                Log.w(TAG, "Không lưu được gõ tắt", e)
+                error = "Không lưu được, thử lại sau"
+            }
+        }
+    }
+
+    fun delete(abbreviation: String) {
+        scope.launch {
+            try {
+                repository.delete(abbreviation)
+            } catch (e: SQLiteException) {
+                Log.w(TAG, "Không xoá được gõ tắt", e)
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← Quay lại") }
+            Text("Gõ tắt", style = MaterialTheme.typography.headlineSmall)
+        }
+        Text("Gõ chữ tắt rồi dấu cách hoặc dấu câu để bung ra. Xoá lùi ngay sau đó để lấy lại chữ tắt.")
+        OutlinedTextField(
+            value = abbreviation,
+            onValueChange = { abbreviation = it },
+            label = { Text("Chữ tắt (vd. hn)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = expansion,
+            onValueChange = { expansion = it },
+            label = { Text("Thay bằng (vd. Hà Nội)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(onClick = ::save) { Text("Thêm hoặc sửa") }
+        LazyColumn(Modifier.weight(1f)) {
+            items(shortcuts.entries.sortedBy { it.key }, key = { it.key }) { (short, full) ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(short, Modifier.width(96.dp), fontWeight = FontWeight.Bold)
+                    Text(full, Modifier.weight(1f))
+                    TextButton(onClick = { delete(short) }) { Text("Xoá") }
+                }
+            }
+        }
+    }
+}
+```
+
+- [ ] **Step 6: `SetupScreen.kt` (thay toàn bộ)**
+
+```kotlin
+package vn.projectb.app
+
+import android.util.Log
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import java.io.IOException
+import kotlinx.coroutines.launch
+import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.SettingsRepository
+import vn.projectb.data.UserData
+import vn.projectb.vietnamese.InputMethod
+
+private const val TAG = "SetupScreen"
+
+@Composable
+fun SetupScreen(
+    step: SetupStep,
+    repository: SettingsRepository,
+    userData: UserData,
+    onOpenImeSettings: () -> Unit,
+    onShowImePicker: () -> Unit,
+    onOpenShortcuts: () -> Unit,
+) {
+    val settings by repository.settings.collectAsState(initial = KeyboardSettings())
+    val scope = rememberCoroutineScope()
+    var testText by rememberSaveable { mutableStateOf("") }
+    var passwordText by rememberSaveable { mutableStateOf("") }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+
+    fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
+        scope.launch {
+            try {
+                repository.update(transform)
+            } catch (e: IOException) {
+                Log.w(TAG, "Không lưu được cài đặt", e)
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("ProjectB Keyboard", style = MaterialTheme.typography.headlineSmall)
+
+        SetupCard(
+            title = "Bước 1: Bật bàn phím",
+            body = "Bật ProjectB Keyboard trong danh sách bàn phím của hệ thống.",
+            done = step != SetupStep.ENABLE,
+            enabled = true,
+            action = "Mở cài đặt bàn phím",
+            onAction = onOpenImeSettings,
+        )
+        SetupCard(
+            title = "Bước 2: Chọn làm bàn phím đang dùng",
+            body = "Chọn ProjectB Keyboard trong hộp chọn bàn phím.",
+            done = step == SetupStep.DONE,
+            enabled = step != SetupStep.ENABLE,
+            action = "Chọn bàn phím",
+            onAction = onShowImePicker,
+        )
+
+        Text("Kiểu gõ", style = MaterialTheme.typography.titleMedium)
+        InputMethod.entries.forEach { method ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(selected = settings.inputMethod == method, onClick = { update { it.copy(inputMethod = method) } }),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = settings.inputMethod == method, onClick = null)
+                Text(methodLabel(method), Modifier.padding(start = 8.dp))
+            }
+        }
+
+        SwitchRow("Gõ tiếng Việt", settings.vietnameseEnabled) { v -> update { it.copy(vietnameseEnabled = v) } }
+        SwitchRow("Đặt dấu kiểu mới (oà, uý)", settings.newToneStyle) { v -> update { it.copy(newToneStyle = v) } }
+        SwitchRow("Tự khôi phục từ không phải tiếng Việt", settings.restoreInvalid) { v -> update { it.copy(restoreInvalid = v) } }
+        if (settings.inputMethod == InputMethod.TELEX) {
+            SwitchRow("Telex: w thành ư", settings.telexWAsU) { v -> update { it.copy(telexWAsU = v) } }
+            SwitchRow("Telex: [ ] thành ơ ư", settings.telexBrackets) { v -> update { it.copy(telexBrackets = v) } }
+        }
+
+        Text("Gợi ý và tự sửa", style = MaterialTheme.typography.titleMedium)
+        SwitchRow("Hiện gợi ý từ", settings.suggestionsEnabled) { v -> update { it.copy(suggestionsEnabled = v) } }
+        SwitchRow("Tự sửa lỗi gõ khi bấm dấu cách", settings.autocorrectEnabled) { v -> update { it.copy(autocorrectEnabled = v) } }
+        SwitchRow("Học từ bạn hay gõ", settings.learningEnabled) { v -> update { it.copy(learningEnabled = v) } }
+        SwitchRow("Gõ tắt (ko → không)", settings.shortcutsEnabled) { v -> update { it.copy(shortcutsEnabled = v) } }
+        OutlinedButton(onClick = onOpenShortcuts, modifier = Modifier.fillMaxWidth()) { Text("Sửa danh sách gõ tắt") }
+        OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Xoá dữ liệu đã học") }
+
+        OutlinedTextField(
+            value = testText,
+            onValueChange = { testText = it },
+            label = { Text("Gõ thử ở đây") },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 3,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        )
+        OutlinedTextField(
+            value = passwordText,
+            onValueChange = { passwordText = it },
+            label = { Text("Gõ thử ô mật khẩu (không gợi ý, không học)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Xoá dữ liệu đã học?") },
+            text = { Text("Bàn phím sẽ quên mọi từ và cặp từ đã học, cả những từ bạn đã giữ lại khi hoàn tác tự sửa. Danh sách gõ tắt không bị xoá. Không khôi phục lại được.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    userData.userStore.clearLearned()
+                    confirmClear = false
+                }) { Text("Xoá") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Huỷ") } },
+        )
+    }
+}
+
+@Composable
+private fun SetupCard(title: String, body: String, done: Boolean, enabled: Boolean, action: String, onAction: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (done) "✓ $title" else title, style = MaterialTheme.typography.titleMedium)
+            Text(body, style = MaterialTheme.typography.bodyMedium)
+            if (!done) Button(onClick = onAction, enabled = enabled) { Text(action) }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+private fun methodLabel(method: InputMethod): String = when (method) {
+    InputMethod.TELEX -> "Telex (aa → â, s → sắc)"
+    InputMethod.VNI -> "VNI (a6 → â, a1 → á)"
+    InputMethod.VIQR -> "VIQR (a^ → â, a' → á)"
+}
+```
+
+`clearLearned()` xoá bộ nhớ đệm và ghi xoá xuống Room ở luồng nền (Task 11). App và IME cùng một tiến trình nên dùng chung `UserData`: IME quên ngay, không cần khởi động lại.
+
+- [ ] **Step 7: `MainActivity.kt` (thay toàn bộ)**
+
+```kotlin
+package vn.projectb.app
+
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import vn.projectb.data.SettingsRepository
+import vn.projectb.data.UserData
+import vn.projectb.keyboard.ime.ProjectBImeService
+
+class MainActivity : ComponentActivity() {
+    private var setupStep by mutableStateOf(SetupStep.ENABLE)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val repository = SettingsRepository.get(this)
+        // Activity của app chỉ chạy sau khi máy đã mở khoá, nên mở CSDL học từ ở đây là an toàn.
+        val userData = UserData.get(this)
+        setContent {
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                Surface(Modifier.fillMaxSize()) {
+                    var showShortcuts by rememberSaveable { mutableStateOf(false) }
+                    if (showShortcuts) {
+                        ShortcutScreen(repository = userData.shortcuts, onBack = { showShortcuts = false })
+                    } else {
+                        SetupScreen(
+                            step = setupStep,
+                            repository = repository,
+                            userData = userData,
+                            onOpenImeSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
+                            onShowImePicker = { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
+                            onOpenShortcuts = { showShortcuts = true },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSetupStep()
+    }
+
+    // Hộp chọn bàn phím là dialog nên không gọi onResume khi đóng; chỉ lấy lại focus.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) refreshSetupStep()
+    }
+
+    private fun refreshSetupStep() {
+        val imm = getSystemService(InputMethodManager::class.java) ?: return
+        val ours = ComponentName(this, ProjectBImeService::class.java).flattenToString()
+        val enabled = imm.enabledInputMethodList.map { it.component.flattenToString() }
+        val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.let { ComponentName.unflattenFromString(it)?.flattenToString() }
+        setupStep = SetupStatus.step(enabled, current, ours)
+    }
+}
+```
+
+- [ ] **Step 8: Chạy test và build**
+
+Run: `GW :app:testDebugUnitTest :app:assembleDebug`
+Expected: `BUILD SUCCESSFUL`, mọi test của `:app` PASS.
+
+- [ ] **Step 9: Commit**
+
+```bash
+cd "/e/Personal Project/ProjectB" && git add android/app && git commit -m "feat(app): công tắc gợi ý và tự sửa, xoá dữ liệu đã học, màn hình sửa gõ tắt" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+```
+
+---
+
+### Task 22: Kiểm tra trên emulator
+
+**Files:** không sửa code (trừ khi phát hiện lỗi; lỗi thì quay lại task tương ứng, viết test tái hiện trước rồi mới sửa).
+
+**Phụ thuộc:** mọi task trước, kể cả Task 10 (cần `vi.dict`, `en.dict` thật).
+
+**Bắt buộc:** task này kết thúc bằng việc tắt emulator (Step 7). Dù các bước giữa chừng hỏng hay phải dừng sớm, vẫn chạy Step 7 trước khi báo cáo. Không để emulator chạy.
+
+- [ ] **Step 1: Khởi động emulator** (chạy nền, ví dụ Bash với `run_in_background`)
+
+```bash
+"/c/Android/sdk/emulator/emulator" -avd Medium_Phone_API_36.0 -no-snapshot-save
+```
+
+Sau đó đợi máy khởi động xong:
+
+```bash
+adb wait-for-device && until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 2; done; echo booted
+```
+
+Expected: in ra `booted`.
+
+- [ ] **Step 2: Cài app, bật và chọn bàn phím bằng adb**
+
+```bash
+cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jdk-21.0.10" ./gradlew :app:installDebug && adb shell ime enable vn.projectb.keyboard/.ime.ProjectBImeService && adb shell ime set vn.projectb.keyboard/.ime.ProjectBImeService && adb shell settings put secure show_ime_with_hard_keyboard 1 && adb shell am start -n vn.projectb.keyboard/vn.projectb.app.MainActivity
+```
+
+Expected: `Input method ... enabled`, `Input method ... selected`, app mở ra, hai thẻ hướng dẫn đều có dấu ✓, có mục "Gợi ý và tự sửa" với 4 công tắc đang bật và hai nút "Sửa danh sách gõ tắt", "Xoá dữ liệu đã học".
+Lưu ý: `am force-stop` sẽ bỏ chọn bàn phím, nên chạy lại `ime enable` và `ime set` sau đó.
+
+- [ ] **Step 3: Chạm vào ô "Gõ thử", chụp màn hình**
+
+```bash
+mkdir -p "/e/Personal Project/ProjectB/android/build/screens" && adb exec-out screencap -p > "/e/Personal Project/ProjectB/android/build/screens/m2a-setup.png"
+```
+
+Xem ảnh để lấy toạ độ ô "Gõ thử", `adb shell input tap <x> <y>`, rồi chụp lại thành `android/build/screens/m2a-keyboard.png`.
+Expected: phía trên bàn phím có thanh gợi ý cao 40dp, cùng màu nền với bàn phím (đang trống). Từ ảnh này tính tâm các phím (hàng cao 54dp, bàn phím sát đáy) và tâm 3 ô gợi ý (mỗi ô rộng 1/3 màn hình) để dùng cho các bước sau.
+
+- [ ] **Step 4: Gợi ý, đoán từ, gõ tắt, tự sửa, mở lại từ** (mỗi mục chụp một ảnh `m2a-<số>.png`; giữa các mục xoá sạch ô nhập bằng cách giữ ⌫)
+
+1. Gõ `k h o n g` (chữ K tự viết hoa đầu câu): ô giữa thanh gợi ý là `Không` (chữ đậm). Chạm ô giữa: ô nhập thành `Không ` và thanh gợi ý hiện các từ hay đi sau "không" (không kiểm tên từ cụ thể, chỉ cần có ít nhất một từ).
+2. Gõ `k o` rồi dấu cách: ra `Không `. Bấm ⌫ một lần: ra `Ko`, không còn dấu cách.
+3. Gõ `d d c` rồi dấu cách: ra `Được `.
+4. Bấm 🌐 sang English. Gõ `t e h` rồi dấu cách: ra `The `. Bấm ⌫: ra `Teh`. Gõ dấu cách rồi `t e h` và dấu cách lần nữa: lần này giữ nguyên `Teh teh ` (từ đã hoàn tác được nhớ). Bấm 🌐 về tiếng Việt.
+5. Gõ `c h a o` rồi dấu cách, bấm ⌫, gõ `f`: ra `Chào` (từ được mở lại, dấu huyền đặt vào từ cũ).
+6. Gõ `v i e e t` rồi chạm vào giữa chữ `iê` để dời con trỏ, gõ `a`: chữ `a` chèn vào giữa, từ không bị gộp hay mất chữ.
+
+- [ ] **Step 5: Quyền riêng tư và cài đặt** (mỗi mục chụp một ảnh)
+
+1. Chạm ô "Gõ thử ô mật khẩu": thanh gợi ý trống. Gõ `z a l o` dấu cách `z a l o` dấu cách: thanh gợi ý vẫn trống suốt lúc gõ, phím cách ghi "English" (ô mật khẩu không gõ tiếng Việt như M1).
+2. Quay lại ô "Gõ thử", xoá sạch, gõ `z a`: thanh gợi ý **không** có `zalo` (chữ gõ ở ô mật khẩu không được học).
+3. Vẫn ở ô "Gõ thử": gõ tiếp `l o` dấu cách `z a l o` dấu cách, rồi `z a`: lần này có `zalo` trong thanh gợi ý (gõ 2 lần ở ô thường thì được học).
+4. Bấm "Xoá dữ liệu đã học", xác nhận "Xoá". Quay lại ô "Gõ thử", xoá sạch, gõ `z a`: không còn `zalo`.
+5. Tắt "Hiện gợi ý từ": gõ `k h o n g` thì thanh gợi ý trống. Bật lại.
+6. Bấm "Sửa danh sách gõ tắt", thêm `hn` → `Hà Nội`, bấm "← Quay lại". Trong ô "Gõ thử" gõ `h n` dấu cách: ra `Hà Nội `.
+
+- [ ] **Step 6: Chạy lại toàn bộ test lần cuối**
+
+Run: `GW test`
+Expected: `BUILD SUCCESSFUL`, mọi test PASS (kể cả `DictionaryBenchmarkTest` vì đã có từ điển thật).
+
+- [ ] **Step 7: Tắt emulator** (luôn chạy, kể cả khi các bước trên hỏng)
+
+```bash
+adb emu kill; sleep 5; adb devices
+```
+
+Expected: `adb devices` không còn dòng `emulator-5554`. Còn thì chạy lại `adb emu kill`; vẫn còn thì báo người dùng.
+
+- [ ] **Step 8: Báo cáo**
+
+Báo người dùng: những gì chạy được (kèm đường dẫn ảnh chụp trong `android/build/screens/`), những gì chưa kiểm được trên emulator (Zalo, Messenger, Chrome theo spec mục 10, và tốc độ gợi ý trên máy thật tầm trung), mọi lỗi đã gặp, và xác nhận emulator đã tắt.
+
+---
+
+## Tự rà soát (đối chiếu spec)
+
+| Yêu cầu | Task |
+|---|---|
+| Quyết định 1: Leipzig `vie_news`/`eng_news` 300K, hỏi người dùng trước khi tải, `corpus/` bị gitignore, `NOTICE.txt`, mỗi file dưới ~4MB | 10 |
+| Quyết định 2: `:tools:dictbuilder` (NFC, chữ thường, tách theo chữ cái, EN giữ dấu nháy, VI chỉ giữ âm tiết, cắt VI 10k/300k, EN 50k/200k) | 1 (`isSyllable`), 9 |
+| Quyết định 3: định dạng nhị phân có header/version, từ sắp xếp + tần suất log 1 byte, chỉ mục không dấu, bảng bigram có offset; tra tiền tố có dấu, không dấu, từ tiếp theo; benchmark dưới 5ms, bỏ qua khi thiếu file | 4, 10 |
+| Quyết định 4: `suggest(prev, composing, language)` tối đa 3 kết quả TYPED/COMPLETION/CORRECTION/NEXT; chế độ VI thêm gợi ý EN cho từ nước ngoài | 6, 16 |
+| Quyết định 5: tự sửa thận trọng (từ lạ, Damerau 1, ưu tiên phím kề, ngưỡng tần suất, gấp 4 lần ứng viên thứ hai), khôi phục dấu VI chỉ là gợi ý, xoá lùi ngay sau để hoàn tác | 7, 17 |
+| Quyết định 6: `UserStore` + bản trong bộ nhớ; Room 4 bảng, test Robolectric; IME nạp vào bộ nhớ, ghi nền; không học ở ô mật khẩu, `IME_FLAG_NO_PERSONALIZED_LEARNING`, máy chưa mở khoá, khi tắt cài đặt | 5, 11, 12, 14, 16, 20 |
+| Quyết định 7: `ShortcutExpander` với 10 chữ tắt mặc định, giữ hoa thường, bắt được `ddc`, `sdt` | 8, 12, 17 |
+| Quyết định 8: `VietnameseEngine.restore(word)` | 2 |
+| Quyết định 9: mở lại từ khi gõ chữ cái hoặc xoá lùi dấu cách; `EditorPort` thêm đọc chữ trước con trỏ, đặt vùng soạn, thay chữ trước con trỏ; `CursorTracker` theo dõi các thao tác này | 15, 18 |
+| Quyết định 10: thanh gợi ý ~40dp, 3 ô, tốt nhất ở giữa; chọn thì chốt từ + dấu cách rồi đoán từ tiếp; từ điển nạp lười | 16, 19, 20 |
+| Quyết định 11: `SuggestionListener`, cờ bật tắt, `FieldPolicy.allowsSuggestions/allowsAutocorrect/allowsLearning` | 14, 16 |
+| Quyết định 12: 4 công tắc, nút "Xoá dữ liệu đã học", màn hình "Gõ tắt" tối giản | 13, 21 |
+| Quyết định 13: kiểm trên emulator, kết thúc bằng `adb emu kill` | 22 |
+| Spec 4: từ điển VI (âm tiết, từ ghép, tần suất, bigram), EN theo tần suất, nguồn mở có giấy phép tương thích | 9, 10 (từ ghép phủ bằng bigram âm tiết, xem "Cấu trúc file"; giấy phép kiểm ở Task 10 trước khi tải) |
+| Spec 4: "trie nhị phân dựng lúc build, đóng gói trong `assets`" | 4, 9, 10: mảng từ đã sắp xếp + tìm nhị phân thay cho trie (theo quyết định 3); dựng bằng công cụ rồi commit file, không chạy lúc Gradle build vì corpus vài trăm MB |
+| Spec 4: gợi ý tiền tố có dấu, không dấu, đoán từ tiếp bằng bigram sau dấu cách | 3, 4, 6, 16 |
+| Spec 4: tự sửa chỉ khi gõ dấu cách, độ tin cậy cao, xoá lùi ngay sau thì hoàn tác | 7, 17 (thêm cả dấu câu, như gõ tắt) |
+| Spec 4: học unigram/bigram trong Room, nút xoá dữ liệu học | 5, 11, 16, 21 |
+| Spec 4: từ điển cá nhân (thêm, xoá từ) | Dữ liệu và API ở 5, 11; tự thêm khi hoàn tác tự sửa ở 17; màn hình để M3 |
+| Spec 4: gõ tắt khi dấu cách hoặc dấu câu, có danh sách mặc định, người dùng sửa được | 8, 12, 17, 21 |
+| Spec 4: mỗi lần gợi ý dưới 5ms | 10 (benchmark JVM); máy thật kiểm ở Task 22 Step 8 |
+| Spec 4 quyền riêng tư: không gửi nội dung gõ lên mạng; không học ở ô mật khẩu và `IME_FLAG_NO_PERSONALIZED_LEARNING` | Không task nào thêm quyền mạng; 14, 16, 20, 22 |
+| Spec 5.2: thanh trên cùng hiện gợi ý khi đang gõ | 19, 20 (thanh công cụ khi không gõ: M2b) |
+| Spec 5.3: nhóm "Gợi ý và tự sửa", "Gõ tắt"; DataStore, IME theo dõi qua Flow | 13, 20, 21 |
+| Spec 9: IME không sập; lỗi từ điển, gợi ý, Room chỉ làm mất gợi ý hoặc mất học | 4 (`rejectsForeignFiles`), 16 (`suggestionErrorsAreSwallowed`), 20 |
+| Spec 9: Direct Boot, tắt học từ tới khi mở khoá | 12 (CSDL ở vùng credential-protected), 20 (`isUserUnlocked`, `isLoaded`) |
+| Spec 10: `:core:suggest` test thứ tự gợi ý, benchmark dưới 5ms | 6, 7, 10 |
+| Spec 10: `:core:data` test Room | 11, 12 |
+| Spec 10: `:keyboard` test trên JVM thuần qua `EditorPort`/`CursorTracker`, không Robolectric | 14–19 |
+| Spec 10: thử thủ công trên emulator | 22 |
+| Spec 11-M2: gợi ý, tự sửa, gõ tắt (nhấn giữ, cử chỉ, emoji, clipboard để M2b) | Toàn bộ kế hoạch |
+
