@@ -10,32 +10,33 @@ import kotlin.test.assertTrue
 /** Các test của InputController dựa vào FakeEditor cư xử như InputConnection thật ở những chỗ dễ sai này. */
 class FakeEditorTest {
     @Test
-    fun refusedComposingRegionLeavesNothingComposing() {
-        val editor = FakeEditor("viêt").apply { acceptsComposingRegion = false }
-        assertFalse(editor.setComposingRegion(0, 4))
+    fun refusedRecomposeLeavesTextAndNothingComposing() {
+        val editor = FakeEditor("viêt").apply { acceptsRecompose = false }
+        assertFalse(editor.recomposeBeforeCursor(4, "viêt"))
         assertEquals("", editor.composing)
-        // Ô nhập không nhận vùng soạn nên setComposing chèn ở con trỏ chứ không thay từ cũ.
+        // Không có vùng soạn nên setComposing chèn ở con trỏ chứ không thay từ cũ.
         editor.setComposing("việt")
         assertEquals("viêtviệt", editor.text)
     }
 
     @Test
-    fun acceptedComposingRegionIsReplacedBySetComposing() {
-        val editor = FakeEditor("viêt")
-        assertTrue(editor.setComposingRegion(0, 4))
+    fun recomposeWorksAtRealCursorEvenWhenPositionIsStale() {
+        val editor = FakeEditor("viet nam ", positionKnown = true)
+        editor.moveCursorUnreported(4)
+        assertEquals(9, editor.cursorPosition())
+        assertTrue(editor.recomposeBeforeCursor(4, "viet"))
+        assertEquals("viet", editor.composing)
         editor.setComposing("việt")
-        assertEquals("việt", editor.text)
+        assertEquals("việt nam ", editor.text)
     }
 
     @Test
-    fun composingRegionIsNormalisedLikeBaseInputConnection() {
-        val editor = FakeEditor("xin chao")
-        editor.setComposingRegion(8, 4)
+    fun recomposeCanDropTrailingSpace() {
+        val editor = FakeEditor("xin chao ")
+        assertTrue(editor.recomposeBeforeCursor(5, "chao"))
+        assertEquals("xin chao", editor.text)
         assertEquals("chao", editor.composing)
-        editor.setComposingRegion(-3, 99)
-        assertEquals("xin chao", editor.composing)
-        editor.setComposingRegion(2, 2)
-        assertEquals("", editor.composing)
+        assertFailsWith<IllegalStateException> { editor.recomposeBeforeCursor(4, "chao") }
     }
 
     @Test

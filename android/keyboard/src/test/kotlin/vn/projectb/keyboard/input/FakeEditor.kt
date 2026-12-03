@@ -1,8 +1,5 @@
 package vn.projectb.keyboard.input
 
-import kotlin.math.max
-import kotlin.math.min
-
 /**
  * Mô phỏng ô nhập có con trỏ và vùng soạn như `InputConnection` thật: `commit`/`setComposing` thay vùng soạn nếu có,
  * không thì chèn ở con trỏ. [positionKnown] = false giống lúc CursorTracker chưa biết vị trí con trỏ.
@@ -13,11 +10,17 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
     private var composeStart = -1
     private var composeEnd = -1
 
+    // Độ lệch giữa vị trí bàn phím tin là con trỏ và con trỏ thật: lần chạm chưa kịp báo qua onUpdateSelection.
+    private var unreportedShift = 0
+
     var enterCount = 0
         private set
 
-    /** False giống ô nhập từ chối `setComposingRegion` (mất kết nối, InputConnection tự viết trả false). */
-    var acceptsComposingRegion = true
+    /** Số lần đọc qua IPC mà `ImeEditor` thật sẽ làm (đọc chữ quanh con trỏ, đọc vùng chọn khi xoá lùi). */
+    var reads = 0
+
+    /** False giống ô nhập không nhận `recomposeBeforeCursor` (mất kết nối giữa chừng). */
+    var acceptsRecompose = true
 
     /** False giống `getTextBeforeCursor`/`getTextAfterCursor` trả null (ô nhập trả lời không kịp). */
     var textBeforeReadable = true
@@ -35,6 +38,14 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         cursor = position
         composeStart = -1
         composeEnd = -1
+        unreportedShift = 0
+    }
+
+    /** Như [moveCursor] nhưng ô nhập chưa kịp báo về: bàn phím vẫn tin con trỏ ở chỗ cũ. */
+    fun moveCursorUnreported(position: Int) {
+        val believed = cursor + unreportedShift
+        moveCursor(position)
+        unreportedShift = believed - position
     }
 
     override fun setComposing(text: String) {
@@ -59,7 +70,9 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         composeEnd = -1
     }
 
-    override fun deleteBackward() {
+    // Như ImeEditor: luôn hỏi vùng chọn, còn chữ trước con trỏ thì chỉ đọc khi người gọi không đưa sẵn.
+    override fun deleteBackward(before: String?) {
+        reads += if (before == null) 2 else 1
         if (cursor == 0) return
         buffer.deleteCharAt(cursor - 1)
         cursor--
@@ -69,21 +82,26 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         enterCount++
     }
 
-    override fun textBeforeCursor(n: Int): String? =
-        if (textBeforeReadable) buffer.substring(maxOf(0, cursor - n), cursor) else null
+    override fun textBeforeCursor(n: Int): String? {
+        reads++
+        return if (textBeforeReadable) buffer.substring(maxOf(0, cursor - n), cursor) else null
+    }
 
-    override fun textAfterCursor(n: Int): String? =
-        if (textAfterReadable) buffer.substring(cursor, minOf(buffer.length, cursor + n)) else null
+    override fun textAfterCursor(n: Int): String? {
+        reads++
+        return if (textAfterReadable) buffer.substring(cursor, minOf(buffer.length, cursor + n)) else null
+    }
 
-    override fun cursorPosition(): Int? = if (positionKnown) cursor else null
+    override fun cursorPosition(): Int? = if (positionKnown) cursor + unreportedShift else null
 
-    // Chuẩn hoá như BaseInputConnection: đảo đầu cuối bị ngược, kẹp trong chữ, vùng rỗng là bỏ vùng soạn.
-    override fun setComposingRegion(start: Int, end: Int): Boolean {
-        if (!acceptsComposingRegion) return false
-        val from = min(start, end).coerceIn(0, buffer.length)
-        val to = max(start, end).coerceIn(0, buffer.length)
-        composeStart = if (from == to) -1 else from
-        composeEnd = if (from == to) -1 else to
+    override fun recomposeBeforeCursor(length: Int, text: String): Boolean {
+        check(composeStart < 0) { "recomposeBeforeCursor khi còn vùng soạn '$composing'" }
+        if (!acceptsRecompose) return false
+        val start = cursor - length
+        buffer.replace(start, cursor, text)
+        composeStart = start
+        composeEnd = start + text.length
+        cursor = composeEnd
         return true
     }
 

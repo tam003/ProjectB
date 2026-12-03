@@ -89,17 +89,19 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
      * mà chốt không thành âm tiết tiếng Việt (two hiện tươ) thì trả về phím thô nếu bật [EngineConfig.restoreInvalid];
      * tắt thì giữ nguyên như đang hiện.
      */
-    fun finishWord(): String {
-        val result = Composer.compose(keys, config)
-        val final = when {
-            frozen -> composing
-            result.finished != null -> result.finished
-            config.restoreInvalid && result.transformed && !edited -> keys.joinToString("")
-            else -> composing
+    fun finishWord(): String = finalWord.also { reset() }
+
+    /** Chữ [finishWord] sẽ trả về lúc này, nhưng không chốt: từ vẫn đang soạn. Rỗng khi không soạn gì. */
+    val finalWord: String
+        get() {
+            if (frozen || keys.isEmpty()) return composing
+            val result = Composer.compose(keys, config)
+            return when {
+                result.finished != null -> result.finished
+                config.restoreInvalid && result.transformed && !edited -> keys.joinToString("")
+                else -> composing
+            }
         }
-        reset()
-        return final
-    }
 
     fun reset() {
         keys.clear()

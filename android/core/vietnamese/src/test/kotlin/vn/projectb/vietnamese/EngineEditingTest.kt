@@ -21,6 +21,21 @@ class EngineEditingTest {
     }
 
     @Test
+    fun finalWordPeeksWithoutFinishing() {
+        val two = engineWith("two")
+        assertEquals("two", two.finalWord)
+        assertEquals("tươ", two.composing)
+        assertEquals("two", two.rawKeys)
+        assertEquals("two", two.finishWord())
+        val thuo = engineWith("thuow")
+        assertEquals("thuơ", thuo.finalWord)
+        assertEquals("thươ", thuo.composing)
+        val frozen = engineWith("thuowr").apply { backspace(); backspace() }
+        assertEquals(frozen.composing, frozen.finalWord)
+        assertEquals("", VietnameseEngine().finalWord)
+    }
+
+    @Test
     fun backspaceIntoTrailingUoKeepsComposing() {
         assertEditing(
             mapOf(

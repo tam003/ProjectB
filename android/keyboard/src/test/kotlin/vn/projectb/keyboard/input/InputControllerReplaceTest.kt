@@ -4,6 +4,7 @@ import vn.projectb.suggest.InMemoryUserStore
 import vn.projectb.suggest.ShortcutExpander
 import vn.projectb.suggest.Suggester
 import vn.projectb.vietnamese.EngineConfig
+import vn.projectb.vietnamese.InputMethod
 import vn.projectb.vietnamese.VietnameseEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -109,6 +110,39 @@ class InputControllerReplaceTest {
         editor.commit("x")
         controller.onBackspace()
         assertEquals("không ", editor.text)
+    }
+
+    @Test
+    fun settingChangesDropRevert() {
+        val changes = listOf<(InputController) -> Unit>(
+            { it.vietnameseEnabled = false },
+            { it.flags = it.flags.copy(suggestions = true) },
+            { it.updateConfig(EngineConfig(method = InputMethod.VNI)) },
+        )
+        for (change in changes) {
+            val editor = FakeEditor()
+            val controller = InputController(VietnameseEngine(), editor, suggester, ShortcutExpander()).apply {
+                flags = SuggestionFlags(shortcuts = true)
+            }
+            "ko ".forEach { controller.onCharacter(it.toString()) }
+            change(controller)
+            controller.onBackspace()
+            assertEquals("không", editor.text)
+        }
+    }
+
+    @Test
+    fun revertSkippedWhenCursorMovedToSameText() {
+        val editor = FakeEditor(positionKnown = true)
+        val controller = InputController(VietnameseEngine(), editor, suggester, ShortcutExpander()).apply {
+            flags = SuggestionFlags(shortcuts = true)
+        }
+        "ko ko ".forEach { controller.onCharacter(it.toString()) }
+        assertEquals("không không ", editor.text)
+        // Chữ trước chỗ mới cũng là "không " nhưng không phải chỗ vừa bung gõ tắt.
+        editor.moveCursor(6)
+        controller.onBackspace()
+        assertEquals("khôngkhông ", editor.text)
     }
 
     @Test

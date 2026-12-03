@@ -5,6 +5,8 @@ import vn.projectb.suggest.Suggester
 import vn.projectb.suggest.Suggestion
 import vn.projectb.suggest.SuggestionKind
 import vn.projectb.suggest.UserStore
+import vn.projectb.vietnamese.EngineConfig
+import vn.projectb.vietnamese.InputMethod
 import vn.projectb.vietnamese.VietnameseEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -100,6 +102,110 @@ class InputControllerSuggestionTest {
         typeAll("khoong ")
         controller.onEnter()
         assertEquals(emptyList(), shown.last())
+    }
+
+    @Test
+    fun spaceRightAfterPickIsSwallowed() {
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        typeAll(" ")
+        assertEquals("không ", editor.text)
+        // Vẫn đoán từ sau "không".
+        assertEquals(listOf("có", "là"), latest)
+        controller.onSuggestionPicked(shown.last().first())
+        assertEquals("không có ", editor.text)
+        assertEquals(1, user.bigramCount("không", "có"))
+        // Chỉ nuốt một dấu cách.
+        typeAll("  ")
+        assertEquals("không có  ", editor.text)
+    }
+
+    @Test
+    fun punctuationRightAfterPickGoesBeforeTheSpace() {
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        typeAll(".")
+        assertEquals("không. ", editor.text)
+        typeAll("xin")
+        assertEquals("không. xin", editor.text)
+
+        val other = FakeEditor()
+        val controller2 = InputController(VietnameseEngine(), other, suggester).apply {
+            flags = SuggestionFlags(suggestions = true)
+        }
+        "khong".forEach { controller2.onCharacter(it.toString()) }
+        controller2.onSuggestionPicked(Suggestion("không", SuggestionKind.COMPLETION, 1.0))
+        "?! ".forEach { controller2.onCharacter(it.toString()) }
+        assertEquals("không?! ", other.text)
+    }
+
+    @Test
+    fun otherInputAfterPickEndsPhantomSpace() {
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        controller.onBackspace()
+        typeAll(".")
+        assertEquals("không.", editor.text)
+
+        controller.onSuggestionPicked(Suggestion("có", SuggestionKind.NEXT, 1.0))
+        controller.commitAsShown()
+        typeAll(" ")
+        assertEquals("không.có  ", editor.text)
+
+        controller.onSuggestionPicked(Suggestion("là", SuggestionKind.NEXT, 1.0))
+        typeAll("1 ")
+        assertEquals("không.có  là 1 ", editor.text)
+    }
+
+    @Test
+    fun configChangeRefreshesStripAndForgetsContext() {
+        typeAll("khoong ")
+        assertEquals(listOf("có", "là"), latest)
+        controller.updateConfig(EngineConfig(method = InputMethod.VNI))
+        assertEquals(emptyList(), latest)
+
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        controller.updateConfig(EngineConfig())
+        typeAll(" ")
+        assertEquals("không không  ", editor.text)
+    }
+
+    @Test
+    fun typedChipShowsWhatSpaceWouldCommit() {
+        typeAll("two")
+        assertEquals("tươ", editor.composing)
+        val typed = shown.last().filter { it.kind == SuggestionKind.TYPED }
+        assertEquals(listOf("two"), typed.map { it.text })
+        controller.onSuggestionPicked(typed.single())
+        assertEquals("two ", editor.text)
+    }
+
+    @Test
+    fun pickingTypedChipProtectsWordFromAutocorrect() {
+        controller.flags = SuggestionFlags(suggestions = true, autocorrect = true, learning = true)
+        controller.vietnameseEnabled = false
+        typeAll("teh")
+        controller.onSuggestionPicked(shown.last().single { it.kind == SuggestionKind.TYPED })
+        assertEquals("teh ", editor.text)
+        assertTrue(user.isKnown("teh"))
+        typeAll("teh ")
+        assertEquals("teh teh ", editor.text)
+    }
+
+    @Test
+    fun learningKeepsApostrophesInsideWords() {
+        typeAll("don't it's ")
+        assertEquals("don't it's ", editor.text)
+        assertEquals(0, user.unigramCount("t"))
+        assertEquals(0, user.unigramCount("s"))
+        assertEquals(1, user.unigramCount("don't"))
+        assertEquals(1, user.bigramCount("don't", "it's"))
+
+        controller.vietnameseEnabled = false
+        typeAll("students' ")
+        assertEquals(1, user.unigramCount("students"))
+        assertEquals(0, user.unigramCount("students'"))
     }
 
     @Test

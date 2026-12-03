@@ -266,7 +266,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
 
         // Tự xoá thay vì gửi phím DEL để biết trước con trỏ về đâu: DEL có thể bỏ cả cụm emoji. Riêng khi trước
         // con trỏ không còn gì thì vẫn gửi DEL, vì nhiều app dựa vào đó (ô OTP lùi về ô trước, chip bị xoá).
-        override fun deleteBackward() {
+        override fun deleteBackward(before: String?) {
             val ic = currentInputConnection ?: return
             // Ô TYPE_NULL (vd. terminal) chỉ hiểu phím thật.
             if ((currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL) == InputType.TYPE_NULL) return deleteByKey()
@@ -275,8 +275,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
                 cursor.onCommit("")
                 return
             }
-            val before = ic.getTextBeforeCursor(GRAPHEME_LOOKBACK, 0) ?: return deleteByKey()
-            val length = Graphemes.lastLength(before)
+            val text = before ?: ic.getTextBeforeCursor(EditorPort.DELETE_LOOKBACK, 0)?.toString() ?: return deleteByKey()
+            val length = Graphemes.lastLength(text)
             if (length == 0) return deleteByKey()
             ic.deleteSurroundingText(length, 0)
             cursor.onDeleteBackward(length)
@@ -305,12 +305,21 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
 
         override fun cursorPosition(): Int? = cursor.position()
 
-        // Ô nhập từ chối thì không có vùng soạn: ghi vào tracker sẽ làm nó đoán setComposing kế tiếp thay từ cũ.
-        override fun setComposingRegion(start: Int, end: Int): Boolean {
+        // Xoá rồi soạn lại đúng chữ đó, tính từ con trỏ thật, thay cho setComposingRegion theo vị trí tracker đoán.
+        // Tracker vẫn ghi vị trí dự đoán: thường là đúng, còn nếu có lần chạm chưa báo thì bản báo của lần chạm sẽ
+        // bị coi là dời con trỏ từ bên ngoài và từ được chốt nguyên trạng, chữ trong ô nhập vẫn đúng.
+        override fun recomposeBeforeCursor(length: Int, text: String): Boolean {
             val ic = currentInputConnection ?: return false
-            if (!ic.setComposingRegion(start, end)) return false
-            cursor.onSetComposingRegion(start, end)
-            return true
+            ic.beginBatchEdit()
+            try {
+                if (!ic.deleteSurroundingText(length, 0)) return false
+                cursor.onDeleteBackward(length)
+                if (!ic.setComposingText(text, 1)) return false
+                cursor.onSetComposing(text)
+                return true
+            } finally {
+                ic.endBatchEdit()
+            }
         }
 
         // Gộp thành một lần sửa để ô nhập chỉ báo vị trí cuối; tracker vẫn ghi cả bước giữa phòng khi ô nhập không gộp.
@@ -331,8 +340,6 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     private companion object {
         const val TAG = "ProjectBIme"
 
-        // Đủ cho cụm emoji dài nhất hay gặp (gia đình nhiều người kèm màu da).
-        const val GRAPHEME_LOOKBACK = 64
         const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
             InputType.TYPE_TEXT_FLAG_CAP_WORDS or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES

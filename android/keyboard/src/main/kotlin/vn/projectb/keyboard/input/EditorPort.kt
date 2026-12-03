@@ -8,7 +8,12 @@ interface EditorPort {
 
     fun commit(text: String)
 
-    fun deleteBackward()
+    /**
+     * Xoá một cụm chữ (grapheme) trước con trỏ, hoặc vùng chọn nếu có.
+     * [before]: chữ trước con trỏ người gọi vừa đọc (tối thiểu [DELETE_LOOKBACK] ký tự, ít hơn là đã tới đầu ô nhập),
+     * để khỏi đọc lại qua IPC; null thì tự đọc.
+     */
+    fun deleteBackward(before: String? = null)
 
     fun performEnter()
 
@@ -21,8 +26,12 @@ interface EditorPort {
     /** Vị trí con trỏ nếu bàn phím biết chắc (không có vùng chọn); null nếu chưa biết. */
     fun cursorPosition(): Int?
 
-    /** Biến đoạn [start, end) đã có trong ô nhập thành vùng soạn, không đổi chữ. False khi ô nhập từ chối. */
-    fun setComposingRegion(start: Int, end: Int): Boolean
+    /**
+     * Thay [length] ký tự ngay trước con trỏ *thật* bằng vùng soạn [text], trong một lần sửa (mở lại từ đã chốt).
+     * Tính theo con trỏ thật chứ không theo vị trí bàn phím đoán: lần chạm chưa kịp báo về sẽ làm vị trí đoán sai chỗ,
+     * còn chữ người gọi vừa đọc thì luôn ở con trỏ thật. Chỉ gọi khi không có vùng soạn. False khi ô nhập không nhận.
+     */
+    fun recomposeBeforeCursor(length: Int, text: String): Boolean
 
     /**
      * Thay [length] ký tự ngay trước con trỏ bằng [text] (hoàn tác tự sửa, gõ tắt).
@@ -30,4 +39,9 @@ interface EditorPort {
      * chứ không phải ở con trỏ, và `CursorTracker` cũng tính phần xoá như không còn vùng soạn.
      */
     fun replaceBeforeCursor(length: Int, text: String)
+
+    companion object {
+        // Đủ cho cụm emoji dài nhất hay gặp (gia đình nhiều người kèm màu da).
+        const val DELETE_LOOKBACK = 64
+    }
 }
