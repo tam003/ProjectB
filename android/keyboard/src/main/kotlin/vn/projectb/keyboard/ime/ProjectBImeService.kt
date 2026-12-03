@@ -22,6 +22,7 @@ import vn.projectb.data.SettingsRepository
 import vn.projectb.keyboard.input.CursorTracker
 import vn.projectb.keyboard.input.EditorPort
 import vn.projectb.keyboard.input.FieldPolicy
+import vn.projectb.keyboard.input.Graphemes
 import vn.projectb.keyboard.input.InputController
 import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.KeyCode
@@ -39,7 +40,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         SupervisorJob() + Dispatchers.Main.immediate +
             CoroutineExceptionHandler { _, e -> Log.e(TAG, "Lỗi trong coroutine của bàn phím", e) },
     )
-    private val cursor = CursorTracker()
+    private val cursor = CursorTracker(SystemClock::uptimeMillis)
     private val editor = ImeEditor()
     private val controller = InputController(VietnameseEngine(), editor)
     private val shift = ShiftState()
@@ -59,7 +60,14 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
                     Log.w(TAG, "Không đọc được cài đặt, dùng mặc định", e)
                     emit(KeyboardSettings())
                 }
-                .collect(::applySettings)
+                .collect { newSettings ->
+                    // Bắt từng lần: lỗi khi áp một bản cài đặt không được làm dừng hẳn việc theo dõi cài đặt.
+                    try {
+                        applySettings(newSettings)
+                    } catch (e: RuntimeException) {
+                        Log.e(TAG, "Không áp dụng được cài đặt", e)
+                    }
+                }
         }
     }
 
@@ -76,13 +84,19 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         render()
     }
 
+    override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        // Chỉ ở đây EditorInfo mới: khi ẩn rồi hiện lại bàn phím, onStartInputView nhận lại EditorInfo cũ với
+        // initialSelStart từ lần chạm đầu, còn tracker thì vẫn nhận bản báo trong lúc ẩn nên đã đúng vị trí.
+        cursor.reset(attribute.initialSelStart, attribute.initialSelEnd)
+    }
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         // Khởi động lại giữa chừng (xoay màn hình ở Chrome...) thì từ đang soạn vẫn là vùng soạn trong ô nhập:
         // không chốt lại thì lần setComposingText kế tiếp sẽ ghi đè mất từ đó.
         if (controller.isComposing) editor.finishComposing()
         controller.resetForNewField()
-        cursor.reset(info.initialSelStart, info.initialSelEnd)
         controller.fieldAllowsVietnamese = FieldPolicy.allowsVietnamese(info.inputType)
         if (!restarting) {
             shift.reset()
@@ -93,7 +107,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        controller.commitPending()
+        // Không sửa chữ: ô nhập có thể đã bỏ vùng soạn, setComposing lúc này sẽ chèn lại chữ.
+        controller.commitAsShown()
         super.onFinishInputView(finishingInput)
     }
 
@@ -168,8 +183,11 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
                 }
             }
         }
-        if (key.code != KeyCode.SHIFT && !controller.isComposing) updateAutoCaps()
+        if (key.code != KeyCode.SHIFT && (!controller.isComposing || capsAllCharacters())) updateAutoCaps()
     }
+
+    private fun capsAllCharacters(): Boolean =
+        ((currentInputEditorInfo?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) != 0
 
     // Locale.ROOT: tránh lỗi 'i' thành 'İ' khi máy đặt ngôn ngữ Thổ Nhĩ Kỳ
     private fun withShift(label: String): String =
@@ -186,10 +204,12 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     private fun updateAutoCaps(): Boolean {
         val before = shift.mode
         val info = currentInputEditorInfo
-        // getCursorCapsMode đã xét cờ nào (từng ký tự, đầu từ, đầu câu) đang áp dụng tại con trỏ.
-        val wantsCaps = info != null &&
-            (info.inputType and CAP_FLAGS) != 0 &&
-            (currentInputConnection?.getCursorCapsMode(info.inputType) ?: 0) != 0
+        // Ô viết hoa toàn bộ thì luôn viết hoa, kể cả giữa từ đang soạn; còn lại getCursorCapsMode xét đầu từ/đầu câu.
+        val wantsCaps = info != null && (
+            capsAllCharacters() ||
+                (info.inputType and CAP_FLAGS) != 0 &&
+                (currentInputConnection?.getCursorCapsMode(info.inputType) ?: 0) != 0
+            )
         shift.setAutoCaps(wantsCaps)
         return shift.mode != before
     }
@@ -244,8 +264,25 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             cursor.onCommit(text)
         }
 
-        // Gửi phím DEL thay vì deleteSurroundingText(1, 0) để xoá đúng cả emoji (cặp surrogate) và vùng đang chọn.
+        // Tự xoá thay vì gửi phím DEL để biết trước con trỏ về đâu: DEL có thể bỏ cả cụm emoji, hoặc không làm gì
+        // ở đầu ô nhập mà không có bản báo nào.
         override fun deleteBackward() {
+            val ic = currentInputConnection ?: return
+            // Ô TYPE_NULL (vd. terminal) chỉ hiểu phím thật.
+            if ((currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL) == InputType.TYPE_NULL) return deleteByKey()
+            if (!ic.getSelectedText(0).isNullOrEmpty()) {
+                ic.commitText("", 1)
+                cursor.onCommit("")
+                return
+            }
+            val before = ic.getTextBeforeCursor(GRAPHEME_LOOKBACK, 0) ?: return deleteByKey()
+            val length = Graphemes.lastLength(before)
+            if (length == 0) return
+            ic.deleteSurroundingText(length, 0)
+            cursor.onDeleteBackward(length)
+        }
+
+        private fun deleteByKey() {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             cursor.onUnknownEdit()
         }
@@ -263,6 +300,9 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
 
     private companion object {
         const val TAG = "ProjectBIme"
+
+        // Đủ cho cụm emoji dài nhất hay gặp (gia đình nhiều người kèm màu da).
+        const val GRAPHEME_LOOKBACK = 64
         const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
             InputType.TYPE_TEXT_FLAG_CAP_WORDS or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES

@@ -2860,6 +2860,8 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "
 - Modify: `android/keyboard/src/main/AndroidManifest.xml` (thay toàn bộ)
 - Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/CursorTracker.kt`
 - Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/CursorTrackerTest.kt`
+- Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/Graphemes.kt`
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/GraphemesTest.kt`
 
 - [ ] **Step 1: `strings.xml` và `method.xml`**
 
@@ -2910,7 +2912,7 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "
 </manifest>
 ```
 
-- [ ] **Step 3: `CursorTracker` (viết test trước)**
+- [ ] **Step 3: `CursorTracker` và `Graphemes` (viết test trước)**
 
 `onUpdateSelection` tới không đồng bộ: ở app chậm, bản báo của thao tác cũ (vd. dấu cách) có thể tới khi đã soạn từ mới, so `newSel` với `candidatesEnd` sẽ chốt nhầm từ đó (`d`,`d` thành `dd` thay vì `đ`). `CursorTracker` ghi lại vị trí mà mỗi thao tác của bàn phím tạo ra và chỉ coi là dời con trỏ khi bản báo không khớp vị trí nào còn chờ báo.
 
@@ -2922,9 +2924,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CursorTrackerTest {
+    private var now = 0L
+    private fun tracker() = CursorTracker(clock = { now })
+
     @Test
     fun ownComposingUpdateIsNotExternal() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(0, 0)
         tracker.onSetComposing("d")
         assertFalse(tracker.isExternalMove(1, 1, 0, 1))
@@ -2934,7 +2939,7 @@ class CursorTrackerTest {
 
     @Test
     fun staleUpdateFromEarlierCommitDoesNotSplitNextWord() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(0, 0)
         tracker.onSetComposing("a")
         tracker.onFinishComposing()
@@ -2951,7 +2956,7 @@ class CursorTrackerTest {
 
     @Test
     fun tapElsewhereIsExternal() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(5, 5)
         tracker.onSetComposing("ab")
         assertFalse(tracker.isExternalMove(7, 7, 5, 7))
@@ -2960,7 +2965,7 @@ class CursorTrackerTest {
 
     @Test
     fun selectionIsExternal() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(0, 0)
         tracker.onSetComposing("ab")
         assertTrue(tracker.isExternalMove(0, 2, 0, 2))
@@ -2968,7 +2973,7 @@ class CursorTrackerTest {
 
     @Test
     fun appClearingFieldIsExternal() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(0, 0)
         tracker.onCommit("xin ")
         tracker.onSetComposing("ch")
@@ -2978,7 +2983,7 @@ class CursorTrackerTest {
 
     @Test
     fun appFinishingOurComposingIsExternal() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(0, 0)
         tracker.onSetComposing("ab")
         assertTrue(tracker.isExternalMove(2, 2, -1, -1))
@@ -2986,7 +2991,7 @@ class CursorTrackerTest {
 
     @Test
     fun textInsertedByAppIsExternal() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(3, 3)
         tracker.onSetComposing("a")
         assertTrue(tracker.isExternalMove(9, 9, 3, 4))
@@ -2994,7 +2999,7 @@ class CursorTrackerTest {
 
     @Test
     fun oldPositionIsExternalOnceEditorHasCaughtUp() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(0, 0)
         tracker.onCommit("ab ")
         tracker.onSetComposing("c")
@@ -3005,7 +3010,7 @@ class CursorTrackerTest {
 
     @Test
     fun externalMoveBecomesTheNewReference() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(0, 0)
         tracker.onSetComposing("ab")
         assertTrue(tracker.isExternalMove(10, 10, -1, -1))
@@ -3015,15 +3020,65 @@ class CursorTrackerTest {
 
     @Test
     fun reverseSelectionReportIsNormalised() {
-        val tracker = CursorTracker()
+        val tracker = tracker()
         tracker.reset(5, 2)
         tracker.onCommit("x")
         assertFalse(tracker.isExternalMove(3, 3, -1, -1))
     }
 
     @Test
-    fun unknownStartFallsBackToCursorAtEndOfComposing() {
-        val tracker = CursorTracker()
+    fun emptyComposingRemovesComposingSpan() {
+        val tracker = tracker()
+        tracker.reset(4, 4)
+        tracker.onSetComposing("a")
+        tracker.onSetComposing("")
+        tracker.onFinishComposing()
+        assertFalse(tracker.isExternalMove(4, 4, -1, -1))
+    }
+
+    @Test
+    fun resetDropsPendingPositions() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onCommit("abc")
+        tracker.reset(0, 0)
+        tracker.onSetComposing("d")
+        assertTrue(tracker.isExternalMove(3, 3, -1, -1))
+    }
+
+    @Test
+    fun deleteBackwardIsPredictedExactly() {
+        val tracker = tracker()
+        tracker.reset(5, 5)
+        tracker.onDeleteBackward(2)
+        tracker.onSetComposing("d")
+        // Bản báo của lần xoá tới trễ, sau khi đã soạn "d".
+        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
+        assertFalse(tracker.isExternalMove(4, 4, 3, 4))
+        assertTrue(tracker.isExternalMove(5, 5, 3, 4))
+    }
+
+    @Test
+    fun deleteOnEmptyFieldLeavesNothingThatAbsorbsLaterMoves() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onDeleteBackward(0)
+        tracker.onCommit("2")
+        tracker.onCommit(" ")
+        tracker.onSetComposing("d")
+        assertFalse(tracker.isExternalMove(1, 1, -1, -1))
+        assertFalse(tracker.isExternalMove(2, 2, -1, -1))
+        assertFalse(tracker.isExternalMove(3, 3, 2, 3))
+        tracker.onSetComposing("đ")
+        tracker.onSetComposing("đi")
+        assertFalse(tracker.isExternalMove(3, 3, 2, 3))
+        assertFalse(tracker.isExternalMove(4, 4, 2, 4))
+        assertTrue(tracker.isExternalMove(1, 1, 2, 4))
+    }
+
+    @Test
+    fun unknownStartTakesFirstUpdateAsReference() {
+        val tracker = tracker()
         tracker.reset(-1, -1)
         tracker.onSetComposing("ab")
         assertFalse(tracker.isExternalMove(12, 12, 10, 12))
@@ -3033,54 +3088,55 @@ class CursorTrackerTest {
     }
 
     @Test
-    fun unknownStartStillDetectsCursorOutsideComposing() {
-        val tracker = CursorTracker()
-        tracker.reset(-1, -1)
-        tracker.onSetComposing("ab")
-        assertTrue(tracker.isExternalMove(3, 3, 10, 12))
+    fun unknownEditTakesNextUpdateAsReference() {
+        val tracker = tracker()
+        tracker.reset(3, 3)
+        // Enter / lệnh của ô nhập: ô nhập tự quyết kết quả (xuống dòng, xoá ô nhập sau khi Gửi...).
+        tracker.onUnknownEdit()
+        assertFalse(tracker.isExternalMove(0, 0, -1, -1))
+        tracker.onSetComposing("d")
+        assertFalse(tracker.isExternalMove(1, 1, 0, 1))
+        assertTrue(tracker.isExternalMove(3, 3, 0, 1))
     }
 
     @Test
-    fun lateDeleteUpdateDoesNotSplitNextWord() {
-        val tracker = CursorTracker()
-        tracker.reset(3, 3)
-        // Xoá lùi có thể bỏ 1 hay nhiều đơn vị (emoji) nên không đoán trước được vị trí.
-        tracker.onUnknownEdit()
+    fun hiddenKeyboardKeepsTrackingWithoutReset() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onCommit("xin ")
+        assertFalse(tracker.isExternalMove(4, 4, -1, -1))
+        // Ẩn rồi hiện lại bàn phím ở cùng ô nhập: không reset về initialSelStart cũ (0) mà đoán tiếp từ vị trí 4.
+        tracker.onSetComposing("d")
+        tracker.onSetComposing("đ")
+        assertFalse(tracker.isExternalMove(5, 5, 4, 5))
+        assertFalse(tracker.isExternalMove(5, 5, 4, 5))
+    }
+
+    @Test
+    fun staleEntriesExpireSoTheyCannotAbsorbATap() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onSetComposing("a")
+        tracker.onSetComposing("ab")
+        tracker.onSetComposing("a")
+        tracker.onSetComposing("")
+        // Ô nhập gộp các bản báo nên vị trí (0, không soạn) không bao giờ được báo.
+        now = 1_500
+        tracker.onSetComposing("c")
+        assertFalse(tracker.isExternalMove(1, 1, 0, 1))
+        now = 1_600
+        assertTrue(tracker.isExternalMove(0, 0, -1, -1))
+    }
+
+    @Test
+    fun recentStaleEntriesStillMatch() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onCommit(" ")
+        now = 900
         tracker.onSetComposing("d")
         assertFalse(tracker.isExternalMove(1, 1, -1, -1))
         assertFalse(tracker.isExternalMove(2, 2, 1, 2))
-        tracker.onSetComposing("đ")
-        assertFalse(tracker.isExternalMove(2, 2, 1, 2))
-        assertTrue(tracker.isExternalMove(0, 0, 1, 2))
-    }
-
-    @Test
-    fun unknownEditStillDetectsSelection() {
-        val tracker = CursorTracker()
-        tracker.reset(3, 3)
-        tracker.onUnknownEdit()
-        tracker.onSetComposing("d")
-        assertTrue(tracker.isExternalMove(0, 3, -1, -1))
-    }
-
-    @Test
-    fun resetDropsPendingPositions() {
-        val tracker = CursorTracker()
-        tracker.reset(0, 0)
-        tracker.onCommit("abc")
-        tracker.reset(0, 0)
-        tracker.onSetComposing("d")
-        assertTrue(tracker.isExternalMove(3, 3, -1, -1))
-    }
-
-    @Test
-    fun emptyComposingRemovesComposingSpan() {
-        val tracker = CursorTracker()
-        tracker.reset(4, 4)
-        tracker.onSetComposing("a")
-        tracker.onSetComposing("")
-        tracker.onFinishComposing()
-        assertFalse(tracker.isExternalMove(4, 4, -1, -1))
     }
 }
 ```
@@ -3098,53 +3154,62 @@ import kotlin.math.min
  * Đoán vùng chọn và vùng soạn mà ô nhập sẽ báo qua `onUpdateSelection` sau mỗi thao tác của bàn phím.
  * Các bản báo tới không đồng bộ: ở app chậm, bản báo của thao tác cũ có thể tới khi bàn phím đã soạn từ mới,
  * nên chỉ coi là người dùng/app dời con trỏ khi bản báo không khớp vị trí nào bàn phím đã tạo ra mà ô nhập chưa báo.
+ *
+ * [clock] tính bằng mili giây, đơn điệu (`SystemClock.uptimeMillis()`).
  */
-class CursorTracker {
-    // Chưa biết vị trí thật thì toạ độ tính từ một mốc chưa biết, chung cho cả nhóm [group]; group KNOWN là toạ độ thật.
-    private data class Snapshot(val selStart: Int, val selEnd: Int, val composeStart: Int, val composeEnd: Int, val group: Int) {
+class CursorTracker(private val clock: () -> Long) {
+    private data class Snapshot(val selStart: Int, val selEnd: Int, val composeStart: Int, val composeEnd: Int) {
         val composing: Boolean get() = composeStart >= 0
     }
 
+    private class Entry(val snapshot: Snapshot, val at: Long)
+
     // Cũ trước mới sau; phần tử cuối là trạng thái sau thao tác mới nhất.
-    private val pending = ArrayDeque<Snapshot>()
-    private var nextGroup = 0
+    private val pending = ArrayDeque<Entry>()
 
-    init {
-        reset(-1, -1)
-    }
+    // Không biết vị trí thật: lấy bản báo kế tiếp làm mốc, không đoán gì trước đó.
+    private var awaitingReference = true
 
-    /** Ô nhập mới hoặc khởi động lại; vị trí âm (ô nhập không cho biết) thì chỉ so được hình dạng như luật cũ. */
+    /** Ô nhập mới; vị trí âm (ô nhập không cho biết) thì chờ bản báo đầu tiên. */
     fun reset(selStart: Int, selEnd: Int) {
         pending.clear()
-        if (selStart < 0 || selEnd < 0) {
-            pending.addLast(Snapshot(0, 0, NONE, NONE, nextGroup++))
-        } else {
-            pending.addLast(Snapshot(min(selStart, selEnd), max(selStart, selEnd), NONE, NONE, KNOWN))
+        awaitingReference = selStart < 0 || selEnd < 0
+        if (!awaitingReference) {
+            pending.addLast(Entry(Snapshot(min(selStart, selEnd), max(selStart, selEnd), NONE, NONE), clock()))
         }
     }
 
     fun onSetComposing(text: String) {
-        val now = pending.last()
+        val now = current() ?: return
         val start = if (now.composing) now.composeStart else now.selStart
         val end = start + text.length
         // Vùng soạn rỗng thì ô nhập không còn vùng soạn.
-        push(Snapshot(end, end, if (text.isEmpty()) NONE else start, if (text.isEmpty()) NONE else end, now.group))
+        push(Snapshot(end, end, if (text.isEmpty()) NONE else start, if (text.isEmpty()) NONE else end))
     }
 
     fun onCommit(text: String) {
-        val now = pending.last()
+        val now = current() ?: return
         val end = (if (now.composing) now.composeStart else now.selStart) + text.length
-        push(Snapshot(end, end, NONE, NONE, now.group))
+        push(Snapshot(end, end, NONE, NONE))
     }
 
     fun onFinishComposing() {
-        val now = pending.last()
+        val now = current() ?: return
         if (now.composing) push(now.copy(composeStart = NONE, composeEnd = NONE))
     }
 
-    /** Thao tác mà ô nhập tự quyết kết quả (phím xoá lùi có thể bỏ cả cụm emoji, phím Enter, lệnh của ô nhập). */
+    /** Đã xoá [length] đơn vị ngay trước con trỏ (không có vùng chọn). 0 là không xoá gì nên ô nhập cũng không báo. */
+    fun onDeleteBackward(length: Int) {
+        if (length == 0) return
+        val now = current() ?: return
+        val cursor = now.selStart - length
+        push(Snapshot(cursor, cursor, NONE, NONE))
+    }
+
+    /** Thao tác mà ô nhập tự quyết kết quả (phím Enter, lệnh của ô nhập, phím DEL thật). */
     fun onUnknownEdit() {
-        push(Snapshot(0, 0, NONE, NONE, nextGroup++))
+        pending.clear()
+        awaitingReference = true
     }
 
     fun isExternalMove(newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int): Boolean {
@@ -3154,58 +3219,114 @@ class CursorTracker {
             max(newSelStart, newSelEnd),
             if (noCandidates) NONE else candidatesStart,
             if (noCandidates) NONE else candidatesEnd,
-            KNOWN,
         )
-        val index = pending.indexOfFirst { offsetTo(it, actual) != null }
+        if (awaitingReference) {
+            awaitingReference = false
+            pending.addLast(Entry(actual, clock()))
+            return false
+        }
+        expire()
+        val index = pending.indexOfFirst { it.snapshot == actual }
         if (index < 0) {
             pending.clear()
-            pending.addLast(actual)
+            pending.addLast(Entry(actual, clock()))
             return true
         }
         // Bản báo tới theo thứ tự nên các trạng thái cũ hơn sẽ không còn được báo nữa.
         repeat(index) { pending.removeFirst() }
-        val matched = pending.first()
-        if (matched.group != KNOWN) {
-            val offset = offsetTo(matched, actual)!!
-            for (i in pending.indices) {
-                val s = pending[i]
-                if (s.group == matched.group) pending[i] = s.shift(offset)
-            }
-        }
         return false
     }
 
-    /** Độ dời để [expected] trùng [actual], hoặc null nếu không khớp. */
-    private fun offsetTo(expected: Snapshot, actual: Snapshot): Int? {
-        val offset = if (expected.group == KNOWN) 0 else actual.selStart - expected.selStart
-        val shifted = expected.shift(offset)
-        return if (shifted.copy(group = KNOWN) == actual) offset else null
-    }
-
-    private fun Snapshot.shift(offset: Int) = Snapshot(
-        selStart + offset,
-        selEnd + offset,
-        if (composing) composeStart + offset else NONE,
-        if (composing) composeEnd + offset else NONE,
-        KNOWN,
-    )
+    private fun current(): Snapshot? = if (awaitingReference) null else pending.lastOrNull()?.snapshot
 
     private fun push(snapshot: Snapshot) {
-        pending.addLast(snapshot)
-        // Ô nhập không báo lại bao giờ thì không giữ mãi.
-        while (pending.size > MAX_PENDING) pending.removeFirst()
+        pending.addLast(Entry(snapshot, clock()))
+        expire()
+    }
+
+    // Ô nhập gộp bản báo (Compose, Chromium) thì có vị trí không bao giờ được báo; để lâu nó sẽ nuốt nhầm một lần chạm.
+    private fun expire() {
+        val expiredBefore = clock() - MAX_AGE_MS
+        while (pending.size > 1 && pending.first().at < expiredBefore) pending.removeFirst()
     }
 
     private companion object {
         const val NONE = -1
-        const val KNOWN = -1
-        const val MAX_PENDING = 64
+        const val MAX_AGE_MS = 1_000L
     }
 }
 ```
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.CursorTrackerTest"`
-Expected: PASS (16 test).
+Expected: PASS (19 test).
+
+Xoá lùi tự làm bằng `deleteSurroundingText` theo cụm ký tự cuối (thay vì gửi phím DEL) để tracker biết trước con trỏ về đâu. Phần tính độ dài cụm ký tự tách ra để test trên JVM:
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class GraphemesTest {
+    @Test
+    fun emptyTextHasNothingToDelete() {
+        assertEquals(0, Graphemes.lastLength(""))
+    }
+
+    @Test
+    fun plainLetterIsOneUnit() {
+        assertEquals(1, Graphemes.lastLength("xin"))
+        assertEquals(1, Graphemes.lastLength("chào"))
+    }
+
+    @Test
+    fun surrogatePairIsDeletedWhole() {
+        assertEquals(2, Graphemes.lastLength("a😀"))
+    }
+
+    @Test
+    fun zwjFamilyIsDeletedWhole() {
+        val family = "👨‍👩‍👧"
+        assertEquals(family.length, Graphemes.lastLength("hi $family"))
+    }
+
+    @Test
+    fun flagIsDeletedWhole() {
+        assertEquals(4, Graphemes.lastLength("a🇻🇳"))
+    }
+
+    @Test
+    fun decomposedVowelIsDeletedWithItsMark() {
+        assertEquals(2, Graphemes.lastLength("cá"))
+    }
+
+    @Test
+    fun crlfIsOneCluster() {
+        assertEquals(2, Graphemes.lastLength("a\r\n"))
+    }
+}
+```
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import java.text.BreakIterator
+
+object Graphemes {
+    /** Số đơn vị UTF-16 của cụm ký tự cuối [text] (emoji ghép, cờ, chữ kèm dấu tách rời); 0 nếu rỗng. */
+    fun lastLength(text: CharSequence): Int {
+        if (text.isEmpty()) return 0
+        val iterator = BreakIterator.getCharacterInstance()
+        iterator.setText(text.toString())
+        val end = iterator.last()
+        return end - iterator.previous()
+    }
+}
+```
+
+Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.GraphemesTest"`
+Expected: PASS (7 test).
 
 - [ ] **Step 4: `ProjectBImeService.kt`**
 
@@ -3234,6 +3355,7 @@ import vn.projectb.data.SettingsRepository
 import vn.projectb.keyboard.input.CursorTracker
 import vn.projectb.keyboard.input.EditorPort
 import vn.projectb.keyboard.input.FieldPolicy
+import vn.projectb.keyboard.input.Graphemes
 import vn.projectb.keyboard.input.InputController
 import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.KeyCode
@@ -3251,7 +3373,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         SupervisorJob() + Dispatchers.Main.immediate +
             CoroutineExceptionHandler { _, e -> Log.e(TAG, "Lỗi trong coroutine của bàn phím", e) },
     )
-    private val cursor = CursorTracker()
+    private val cursor = CursorTracker(SystemClock::uptimeMillis)
     private val editor = ImeEditor()
     private val controller = InputController(VietnameseEngine(), editor)
     private val shift = ShiftState()
@@ -3271,7 +3393,14 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
                     Log.w(TAG, "Không đọc được cài đặt, dùng mặc định", e)
                     emit(KeyboardSettings())
                 }
-                .collect(::applySettings)
+                .collect { newSettings ->
+                    // Bắt từng lần: lỗi khi áp một bản cài đặt không được làm dừng hẳn việc theo dõi cài đặt.
+                    try {
+                        applySettings(newSettings)
+                    } catch (e: RuntimeException) {
+                        Log.e(TAG, "Không áp dụng được cài đặt", e)
+                    }
+                }
         }
     }
 
@@ -3288,13 +3417,19 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         render()
     }
 
+    override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        // Chỉ ở đây EditorInfo mới: khi ẩn rồi hiện lại bàn phím, onStartInputView nhận lại EditorInfo cũ với
+        // initialSelStart từ lần chạm đầu, còn tracker thì vẫn nhận bản báo trong lúc ẩn nên đã đúng vị trí.
+        cursor.reset(attribute.initialSelStart, attribute.initialSelEnd)
+    }
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         // Khởi động lại giữa chừng (xoay màn hình ở Chrome...) thì từ đang soạn vẫn là vùng soạn trong ô nhập:
         // không chốt lại thì lần setComposingText kế tiếp sẽ ghi đè mất từ đó.
         if (controller.isComposing) editor.finishComposing()
         controller.resetForNewField()
-        cursor.reset(info.initialSelStart, info.initialSelEnd)
         controller.fieldAllowsVietnamese = FieldPolicy.allowsVietnamese(info.inputType)
         if (!restarting) {
             shift.reset()
@@ -3305,7 +3440,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        controller.commitPending()
+        // Không sửa chữ: ô nhập có thể đã bỏ vùng soạn, setComposing lúc này sẽ chèn lại chữ.
+        controller.commitAsShown()
         super.onFinishInputView(finishingInput)
     }
 
@@ -3380,8 +3516,11 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
                 }
             }
         }
-        if (key.code != KeyCode.SHIFT && !controller.isComposing) updateAutoCaps()
+        if (key.code != KeyCode.SHIFT && (!controller.isComposing || capsAllCharacters())) updateAutoCaps()
     }
+
+    private fun capsAllCharacters(): Boolean =
+        ((currentInputEditorInfo?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS) != 0
 
     // Locale.ROOT: tránh lỗi 'i' thành 'İ' khi máy đặt ngôn ngữ Thổ Nhĩ Kỳ
     private fun withShift(label: String): String =
@@ -3398,10 +3537,12 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     private fun updateAutoCaps(): Boolean {
         val before = shift.mode
         val info = currentInputEditorInfo
-        // getCursorCapsMode đã xét cờ nào (từng ký tự, đầu từ, đầu câu) đang áp dụng tại con trỏ.
-        val wantsCaps = info != null &&
-            (info.inputType and CAP_FLAGS) != 0 &&
-            (currentInputConnection?.getCursorCapsMode(info.inputType) ?: 0) != 0
+        // Ô viết hoa toàn bộ thì luôn viết hoa, kể cả giữa từ đang soạn; còn lại getCursorCapsMode xét đầu từ/đầu câu.
+        val wantsCaps = info != null && (
+            capsAllCharacters() ||
+                (info.inputType and CAP_FLAGS) != 0 &&
+                (currentInputConnection?.getCursorCapsMode(info.inputType) ?: 0) != 0
+            )
         shift.setAutoCaps(wantsCaps)
         return shift.mode != before
     }
@@ -3456,8 +3597,25 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             cursor.onCommit(text)
         }
 
-        // Gửi phím DEL thay vì deleteSurroundingText(1, 0) để xoá đúng cả emoji (cặp surrogate) và vùng đang chọn.
+        // Tự xoá thay vì gửi phím DEL để biết trước con trỏ về đâu: DEL có thể bỏ cả cụm emoji, hoặc không làm gì
+        // ở đầu ô nhập mà không có bản báo nào.
         override fun deleteBackward() {
+            val ic = currentInputConnection ?: return
+            // Ô TYPE_NULL (vd. terminal) chỉ hiểu phím thật.
+            if ((currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL) == InputType.TYPE_NULL) return deleteByKey()
+            if (!ic.getSelectedText(0).isNullOrEmpty()) {
+                ic.commitText("", 1)
+                cursor.onCommit("")
+                return
+            }
+            val before = ic.getTextBeforeCursor(GRAPHEME_LOOKBACK, 0) ?: return deleteByKey()
+            val length = Graphemes.lastLength(before)
+            if (length == 0) return
+            ic.deleteSurroundingText(length, 0)
+            cursor.onDeleteBackward(length)
+        }
+
+        private fun deleteByKey() {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
             cursor.onUnknownEdit()
         }
@@ -3475,6 +3633,9 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
 
     private companion object {
         const val TAG = "ProjectBIme"
+
+        // Đủ cho cụm emoji dài nhất hay gặp (gia đình nhiều người kèm màu da).
+        const val GRAPHEME_LOOKBACK = 64
         const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
             InputType.TYPE_TEXT_FLAG_CAP_WORDS or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
