@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ProjectBKeyboard"
-include(":core:vietnamese", ":core:data", ":keyboard", ":app")
+include(":core:vietnamese", ":core:suggest", ":core:data", ":keyboard", ":app")

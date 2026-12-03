@@ -23,6 +23,7 @@ kotlin {
 dependencies {
     implementation(project(":core:vietnamese"))
     implementation(project(":core:data"))
+    implementation(project(":core:suggest"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
