@@ -4922,6 +4922,18 @@ class InputControllerReopenTest {
     }
 
     @Test
+    fun failedReopenAfterSpaceForgetsPreviousWord() {
+        val editor = FakeEditor(positionKnown = true)
+        val controller = controllerFor(editor, SuggestionFlags(learning = true))
+        controller.typeAll("chao ")
+        editor.acceptsComposingRegion = false
+        controller.onBackspace()
+        controller.typeAll("a ")
+        assertEquals("chaoa ", editor.text)
+        assertEquals(0, user.bigramCount("chao", "a"))
+    }
+
+    @Test
     fun noReopenWhenTextAfterCursorUnknown() {
         val editor = FakeEditor("viêt", positionKnown = true).apply { textAfterReadable = false }
         controllerFor(editor).typeAll("j")
@@ -4934,7 +4946,7 @@ class InputControllerReopenTest {
 - [ ] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest`
-Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinuesIt`, `reopenedWordIsNotRawRestored`. Các test còn lại (không mở lại, kể cả khi ô nhập từ chối vùng soạn hay không đọc được chữ sau con trỏ; hoàn tác được ưu tiên) đã PASS từ trước, đó là chủ ý: chúng giữ hành vi M1 và phải còn PASS sau khi sửa.
+Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinuesIt`, `reopenedWordIsNotRawRestored`. Các test còn lại (không mở lại, kể cả khi ô nhập từ chối vùng soạn hay không đọc được chữ sau con trỏ; mở lại hỏng thì quên từ trước; hoàn tác được ưu tiên) đã PASS từ trước, đó là chủ ý: chúng giữ hành vi M1 và phải còn PASS sau khi sửa.
 
 - [ ] **Step 3: Sửa `InputController`**
 
@@ -4976,8 +4988,8 @@ Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinu
         val before = editor.textBeforeCursor(REOPEN_LOOKBACK) ?: return false
         if (!before.endsWith(' ') || wordAtEnd(before.dropLast(1)) == null) return false
         editor.deleteBackward()
-        // Từ không gõ lại được (thuở) thì vẫn chỉ là một lần xoá lùi bình thường.
-        reopen(before.dropLast(1), position - 1)
+        // Từ không gõ lại được (thuở) thì vẫn chỉ là một lần xoá lùi bình thường, kể cả bỏ ngữ cảnh từ trước.
+        if (!reopen(before.dropLast(1), position - 1)) previousWord = null
         return true
     }
 
@@ -5025,7 +5037,7 @@ Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinu
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
-Expected: PASS (13 test mới trong `InputControllerReopenTest`, mọi test `InputController*` khác và `CursorTrackerTest` vẫn PASS).
+Expected: PASS (14 test mới trong `InputControllerReopenTest`, mọi test `InputController*` khác và `CursorTrackerTest` vẫn PASS).
 
 - [ ] **Step 5: Commit**
 

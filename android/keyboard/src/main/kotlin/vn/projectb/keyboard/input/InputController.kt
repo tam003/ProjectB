@@ -78,6 +78,7 @@ class InputController(
         val c = text.singleOrNull()
         when {
             c != null && isVietnameseActive && engine.accepts(c) -> {
+                if (!isComposing && c.isLetter()) reopenWordBeforeCursor()
                 editor.setComposing(engine.type(c))
                 refreshSuggestions()
             }
@@ -98,6 +99,10 @@ class InputController(
 
     fun onBackspace() {
         if (revertReplacement()) {
+            refreshSuggestions()
+            return
+        }
+        if (reopenAfterSpace()) {
             refreshSuggestions()
             return
         }
@@ -249,6 +254,59 @@ class InputController(
         return true
     }
 
+    /** Gõ chữ cái ngay sau một từ (chạm con trỏ về cuối từ, hoặc vừa hoàn tác): soạn tiếp từ đó thay vì từ mới. */
+    private fun reopenWordBeforeCursor(): Boolean {
+        val position = editor.cursorPosition() ?: return false
+        if (mayBeInsideWord()) return false
+        val before = editor.textBeforeCursor(REOPEN_LOOKBACK) ?: return false
+        return reopen(before, position)
+    }
+
+    /** Xoá lùi dấu cách ngay sau một từ: xoá dấu cách rồi soạn tiếp từ đó. Trả về true nếu đã xoá dấu cách. */
+    private fun reopenAfterSpace(): Boolean {
+        if (!isVietnameseActive || isComposing) return false
+        val position = editor.cursorPosition() ?: return false
+        if (mayBeInsideWord()) return false
+        val before = editor.textBeforeCursor(REOPEN_LOOKBACK) ?: return false
+        if (!before.endsWith(' ') || wordAtEnd(before.dropLast(1)) == null) return false
+        editor.deleteBackward()
+        // Từ không gõ lại được (thuở) thì vẫn chỉ là một lần xoá lùi bình thường, kể cả bỏ ngữ cảnh từ trước.
+        if (!reopen(before.dropLast(1), position - 1)) previousWord = null
+        return true
+    }
+
+    /** Đưa từ ở cuối [before] (kết thúc tại vị trí [end] trong ô nhập) vào bộ gõ và biến nó thành vùng soạn. */
+    private fun reopen(before: String, end: Int): Boolean {
+        val word = wordAtEnd(before) ?: return false
+        if (!engine.restore(word)) return false
+        // Ô nhập từ chối thì không có vùng soạn: soạn tiếp sẽ chèn chữ mới cạnh từ cũ (viêtviệt).
+        if (!editor.setComposingRegion(end - word.length, end)) {
+            engine.reset()
+            return false
+        }
+        previousWord = previousWordBefore(before.dropLast(word.length))
+        return true
+    }
+
+    /** Từ ở cuối [text] nếu mở lại được: toàn chữ cái, không quá [MAX_REOPEN_LENGTH], biết chắc chỗ bắt đầu. */
+    private fun wordAtEnd(text: String): String? {
+        val word = text.takeLastWhile { it.isLetter() }
+        if (word.isEmpty() || word.length > MAX_REOPEN_LENGTH) return null
+        val boundary = text.getOrNull(text.length - word.length - 1) ?: return word
+        // Dính liền số, dấu nháy hay dấu rời (chữ NFD): phần chữ cái chỉ là mẩu cuối của một từ dài hơn.
+        if (boundary.isDigit() || boundary == '\'' || boundary.category == CharCategory.NON_SPACING_MARK) return null
+        return word
+    }
+
+    private fun previousWordBefore(text: String): String? =
+        if (text.endsWith(' ')) text.dropLast(1).takeLastWhile { it.isLetter() }.ifEmpty { null } else null
+
+    // Không đọc được chữ sau con trỏ thì không biết có đang ở giữa từ không, nên coi như có.
+    private fun mayBeInsideWord(): Boolean {
+        val after = editor.textAfterCursor(1) ?: return true
+        return after.firstOrNull()?.isLetter() == true
+    }
+
     /** Lấy chữ chốt của từ đang soạn và bỏ trạng thái soạn, chưa ghi gì vào ô nhập. */
     private fun takeFinalWord(): String =
         if (plain.isNotEmpty()) plain.toString().also { plain.clear() } else engine.finishWord()
@@ -271,5 +329,9 @@ class InputController(
 
     private companion object {
         const val SEPARATORS = ".,!?;:"
+
+        // Đủ cho từ dài nhất được mở lại cộng dấu cách và từ đứng trước nó.
+        const val REOPEN_LOOKBACK = 48
+        const val MAX_REOPEN_LENGTH = 20
     }
 }
