@@ -1529,11 +1529,13 @@ package vn.projectb.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.flow.Flow
@@ -1558,7 +1560,10 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
          */
         fun get(context: Context): SettingsRepository = instance ?: synchronized(this) {
             instance ?: SettingsRepository(
-                PreferenceDataStoreFactory.create {
+                PreferenceDataStoreFactory.create(
+                    // File hỏng thì quay về mặc định, không để ngoại lệ làm sập bàn phím.
+                    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                ) {
                     context.applicationContext.createDeviceProtectedStorageContext().preferencesDataStoreFile("keyboard_settings")
                 },
             ).also { instance = it }
