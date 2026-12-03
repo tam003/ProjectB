@@ -2601,7 +2601,9 @@ cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jd
 ```
 
 (Đường dẫn trong `--args` tính từ `android/tools/dictbuilder`, thư mục làm việc của task `run`.)
-Expected: mỗi lệnh in `Đã đọc 300000 câu: N từ, M bigram, S byte -> ...` với VI khoảng N = 10000, M ≤ 300000; EN khoảng N = 50000, M ≤ 200000. Chữ tiếng Việt có thể hiện lỗi font trong terminal, không sao.
+Expected: mỗi lệnh in `Đã đọc 300000 câu: N từ, M bigram, S byte -> ...` với VI khoảng N = 10000, M ≤ 300000; EN khoảng N = 50000, M ≤ 200000.
+
+> Kết quả thực tế (đã chạy): VI 5320 từ, 298339 bigram, 1605275 byte; EN 49622 từ, 200000 bigram, 2359476 byte. VI ít từ hơn dự đoán (~5,3 nghìn thay vì ~10 nghìn) vì chỉ giữ âm tiết hợp lệ. Giấy phép: không đọc được trang usage (chặn bot), `NOTICE.txt` ghi "CC BY (theo trang điều khoản ...)" theo tóm tắt tìm kiếm; cần người dùng xác nhận. Chữ tiếng Việt có thể hiện lỗi font trong terminal, không sao.
 
 - [ ] **Step 6: Kiểm tra dung lượng**
 
@@ -3447,7 +3449,7 @@ cd "/e/Personal Project/ProjectB" && git add android/core/data/src/main/kotlin/v
 
 **Files:**
 - Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/FieldPolicy.kt`
-- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/FieldPolicyTest.kt` (thêm hai test)
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/FieldPolicyTest.kt` (thêm ba test)
 
 **Phụ thuộc:** không. Song song được với Task 1, 2, 3, 13, 15 (Task 15 cũng ở `:keyboard` nhưng khác file).
 
@@ -3488,6 +3490,17 @@ Thêm vào cuối lớp `FieldPolicyTest`:
         assertFalse(FieldPolicy.allowsLearning(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, 0))
         assertFalse(FieldPolicy.allowsLearning(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
     }
+
+    @Test
+    fun webPageWithoutAutocorrectFlagOptedOut() {
+        val web = text or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+        // Chrome bỏ cờ AUTO_CORRECT khi trang đặt autocorrect="off".
+        assertFalse(FieldPolicy.allowsAutocorrect(web))
+        assertTrue(FieldPolicy.allowsSuggestions(web))
+        assertTrue(FieldPolicy.allowsAutocorrect(web or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT))
+        // Ô thường (không phải trang web) thì thiếu cờ không có nghĩa là từ chối.
+        assertTrue(FieldPolicy.allowsAutocorrect(text))
+    }
 ```
 
 - [ ] **Step 2: Chạy test, xác nhận fail**
@@ -3503,9 +3516,16 @@ Expected: FAIL, lỗi biên dịch `Unresolved reference 'allowsSuggestions'`.
         allowsVietnamese(inputType) && (inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0
 
     // Tên người hay bị "sửa" thành từ thông dụng, nên ô tên chỉ gợi ý chứ không tự sửa.
-    fun allowsAutocorrect(inputType: Int): Boolean =
-        allowsSuggestions(inputType) &&
-            (inputType and InputType.TYPE_MASK_VARIATION) != InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+    // Ô trên trang web thiếu cờ AUTO_CORRECT là trang đã đặt autocorrect="off" (Chrome bỏ cờ đó đi);
+    // ở ô thường thiếu cờ không có nghĩa gì vì phần lớn app không đặt.
+    fun allowsAutocorrect(inputType: Int): Boolean {
+        if (!allowsSuggestions(inputType)) return false
+        return when (inputType and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_PERSON_NAME -> false
+            InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT -> (inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT) != 0
+            else -> true
+        }
+    }
 
     /** Không học trong ô mật khẩu (kể cả mật khẩu số) và khi app xin chế độ ẩn danh. */
     fun allowsLearning(inputType: Int, imeOptions: Int): Boolean =
@@ -3515,7 +3535,7 @@ Expected: FAIL, lỗi biên dịch `Unresolved reference 'allowsSuggestions'`.
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
-Expected: PASS (6 test trong `FieldPolicyTest`).
+Expected: PASS (7 test trong `FieldPolicyTest`).
 
 - [ ] **Step 5: Commit**
 
@@ -3532,8 +3552,9 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard/src/main/kotlin/vn
 - Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/CursorTracker.kt` (thêm hai hàm)
 - Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/ProjectBImeService.kt` (thêm 5 hàm vào `ImeEditor`)
 - Create: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/FakeEditor.kt`
+- Create: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/FakeEditorTest.kt`
 - Modify: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/InputControllerTest.kt` (bỏ `FakeEditor` riêng)
-- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/CursorTrackerTest.kt` (thêm ba test)
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/CursorTrackerTest.kt` (thêm bốn test)
 
 **Phụ thuộc:** không. Song song được với Task 1, 2, 3, 13, 14.
 
@@ -3580,6 +3601,21 @@ Thêm `import kotlin.test.assertEquals` và `import kotlin.test.assertNull` vào
         assertFalse(tracker.isExternalMove(3, 3, -1, -1))
         assertEquals(3, tracker.position())
     }
+
+    @Test
+    fun composingRegionIsNormalisedLikeTheEditor() {
+        val tracker = tracker()
+        tracker.reset(3, 3)
+        // Ô nhập đảo đầu cuối bị ngược.
+        tracker.onSetComposingRegion(3, 0)
+        assertFalse(tracker.isExternalMove(3, 3, 0, 3))
+        // Vùng rỗng là bỏ vùng soạn.
+        tracker.onSetComposingRegion(2, 2)
+        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
+        // Đầu âm bị kẹp về 0.
+        tracker.onSetComposingRegion(-2, 3)
+        assertFalse(tracker.isExternalMove(3, 3, 0, 3))
+    }
 ```
 
 - [ ] **Step 2: Chạy test, xác nhận fail**
@@ -3593,10 +3629,17 @@ Expected: FAIL, lỗi biên dịch `Unresolved reference 'position'`.
     /** Vị trí con trỏ theo thao tác gần nhất; null khi chưa biết (chưa có mốc) hoặc đang có vùng chọn. */
     fun position(): Int? = current()?.takeIf { it.selStart == it.selEnd }?.selStart
 
-    /** Đã biến đoạn [start, end) có sẵn thành vùng soạn: con trỏ không đổi, ô nhập báo vùng soạn mới. */
+    /**
+     * Đã biến đoạn [start, end) có sẵn thành vùng soạn: con trỏ không đổi, ô nhập báo vùng soạn mới.
+     * Chuẩn hoá như `BaseInputConnection` để khớp bản báo: đảo đầu cuối bị ngược, kẹp về 0, vùng rỗng là bỏ vùng soạn.
+     * Không kẹp đầu trên vì tracker không biết độ dài chữ trong ô nhập.
+     */
     fun onSetComposingRegion(start: Int, end: Int) {
         val now = current() ?: return
-        push(now.copy(composeStart = start, composeEnd = end))
+        val from = max(0, min(start, end))
+        val to = max(0, max(start, end))
+        val empty = from == to
+        push(now.copy(composeStart = if (empty) NONE else from, composeEnd = if (empty) NONE else to))
     }
 ```
 
@@ -3617,19 +3660,23 @@ interface EditorPort {
 
     fun performEnter()
 
-    /** Tối đa [n] ký tự ngay trước con trỏ; rỗng nếu ô nhập không cho đọc. */
-    fun textBeforeCursor(n: Int): String
+    /** Tối đa [n] ký tự ngay trước con trỏ; null khi không đọc được (mất kết nối, ô nhập trả lời không kịp). */
+    fun textBeforeCursor(n: Int): String?
 
-    /** Tối đa [n] ký tự ngay sau con trỏ; rỗng nếu ô nhập không cho đọc. */
-    fun textAfterCursor(n: Int): String
+    /** Tối đa [n] ký tự ngay sau con trỏ; null khi không đọc được. Null là không biết, khác với rỗng là hết chữ. */
+    fun textAfterCursor(n: Int): String?
 
     /** Vị trí con trỏ nếu bàn phím biết chắc (không có vùng chọn); null nếu chưa biết. */
     fun cursorPosition(): Int?
 
-    /** Biến đoạn [start, end) đã có trong ô nhập thành vùng soạn, không đổi chữ. */
-    fun setComposingRegion(start: Int, end: Int)
+    /** Biến đoạn [start, end) đã có trong ô nhập thành vùng soạn, không đổi chữ. False khi ô nhập từ chối. */
+    fun setComposingRegion(start: Int, end: Int): Boolean
 
-    /** Thay [length] ký tự ngay trước con trỏ bằng [text] (hoàn tác tự sửa, gõ tắt). */
+    /**
+     * Thay [length] ký tự ngay trước con trỏ bằng [text] (hoàn tác tự sửa, gõ tắt).
+     * Chỉ gọi khi không có vùng soạn (gọi [finishComposing] trước): ô nhập thật commit vào chỗ vùng soạn
+     * chứ không phải ở con trỏ, và `CursorTracker` cũng tính phần xoá như không còn vùng soạn.
+     */
     fun replaceBeforeCursor(length: Int, text: String)
 }
 ```
@@ -3637,21 +3684,24 @@ interface EditorPort {
 - [ ] **Step 5: Thêm 5 hàm vào `inner class ImeEditor` trong `ProjectBImeService.kt`, sau `performEnter`**
 
 ```kotlin
-        override fun textBeforeCursor(n: Int): String =
-            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString().orEmpty()
+        override fun textBeforeCursor(n: Int): String? =
+            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString()
 
-        override fun textAfterCursor(n: Int): String =
-            currentInputConnection?.getTextAfterCursor(n, 0)?.toString().orEmpty()
+        override fun textAfterCursor(n: Int): String? =
+            currentInputConnection?.getTextAfterCursor(n, 0)?.toString()
 
         override fun cursorPosition(): Int? = cursor.position()
 
-        override fun setComposingRegion(start: Int, end: Int) {
-            val ic = currentInputConnection ?: return
-            ic.setComposingRegion(start, end)
+        // Ô nhập từ chối thì không có vùng soạn: ghi vào tracker sẽ làm nó đoán setComposing kế tiếp thay từ cũ.
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            val ic = currentInputConnection ?: return false
+            if (!ic.setComposingRegion(start, end)) return false
             cursor.onSetComposingRegion(start, end)
+            return true
         }
 
         // Gộp thành một lần sửa để ô nhập chỉ báo vị trí cuối; tracker vẫn ghi cả bước giữa phòng khi ô nhập không gộp.
+        // Người gọi phải finishComposing trước (xem EditorPort): còn vùng soạn thì commitText thay vùng soạn.
         override fun replaceBeforeCursor(length: Int, text: String) {
             val ic = currentInputConnection ?: return
             ic.beginBatchEdit()
@@ -3670,6 +3720,9 @@ interface EditorPort {
 ```kotlin
 package vn.projectb.keyboard.input
 
+import kotlin.math.max
+import kotlin.math.min
+
 /**
  * Mô phỏng ô nhập có con trỏ và vùng soạn như `InputConnection` thật: `commit`/`setComposing` thay vùng soạn nếu có,
  * không thì chèn ở con trỏ. [positionKnown] = false giống lúc CursorTracker chưa biết vị trí con trỏ.
@@ -3682,6 +3735,13 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
 
     var enterCount = 0
         private set
+
+    /** False giống ô nhập từ chối `setComposingRegion` (mất kết nối, InputConnection tự viết trả false). */
+    var acceptsComposingRegion = true
+
+    /** False giống `getTextBeforeCursor`/`getTextAfterCursor` trả null (ô nhập trả lời không kịp). */
+    var textBeforeReadable = true
+    var textAfterReadable = true
 
     val text: String get() = buffer.toString()
 
@@ -3729,18 +3789,27 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         enterCount++
     }
 
-    override fun textBeforeCursor(n: Int): String = buffer.substring(maxOf(0, cursor - n), cursor)
+    override fun textBeforeCursor(n: Int): String? =
+        if (textBeforeReadable) buffer.substring(maxOf(0, cursor - n), cursor) else null
 
-    override fun textAfterCursor(n: Int): String = buffer.substring(cursor, minOf(buffer.length, cursor + n))
+    override fun textAfterCursor(n: Int): String? =
+        if (textAfterReadable) buffer.substring(cursor, minOf(buffer.length, cursor + n)) else null
 
     override fun cursorPosition(): Int? = if (positionKnown) cursor else null
 
-    override fun setComposingRegion(start: Int, end: Int) {
-        composeStart = start
-        composeEnd = end
+    // Chuẩn hoá như BaseInputConnection: đảo đầu cuối bị ngược, kẹp trong chữ, vùng rỗng là bỏ vùng soạn.
+    override fun setComposingRegion(start: Int, end: Int): Boolean {
+        if (!acceptsComposingRegion) return false
+        val from = min(start, end).coerceIn(0, buffer.length)
+        val to = max(start, end).coerceIn(0, buffer.length)
+        composeStart = if (from == to) -1 else from
+        composeEnd = if (from == to) -1 else to
+        return true
     }
 
+    // Ô nhập thật commit vào chỗ vùng soạn, còn ở đây chèn ở con trỏ: không chặn thì test sẽ che lỗi quên finishComposing.
     override fun replaceBeforeCursor(length: Int, text: String) {
+        check(composeStart < 0) { "replaceBeforeCursor khi còn vùng soạn '$composing'" }
         buffer.replace(cursor - length, cursor, text)
         cursor = cursor - length + text.length
     }
@@ -3756,6 +3825,72 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
 }
 ```
 
+Và `FakeEditorTest.kt`: các test của `InputController` dựa vào `FakeEditor` cư xử như ô nhập thật ở các chỗ dễ sai.
+
+```kotlin
+package vn.projectb.keyboard.input
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Các test của InputController dựa vào FakeEditor cư xử như InputConnection thật ở những chỗ dễ sai này. */
+class FakeEditorTest {
+    @Test
+    fun refusedComposingRegionLeavesNothingComposing() {
+        val editor = FakeEditor("viêt").apply { acceptsComposingRegion = false }
+        assertFalse(editor.setComposingRegion(0, 4))
+        assertEquals("", editor.composing)
+        // Ô nhập không nhận vùng soạn nên setComposing chèn ở con trỏ chứ không thay từ cũ.
+        editor.setComposing("việt")
+        assertEquals("viêtviệt", editor.text)
+    }
+
+    @Test
+    fun acceptedComposingRegionIsReplacedBySetComposing() {
+        val editor = FakeEditor("viêt")
+        assertTrue(editor.setComposingRegion(0, 4))
+        editor.setComposing("việt")
+        assertEquals("việt", editor.text)
+    }
+
+    @Test
+    fun composingRegionIsNormalisedLikeBaseInputConnection() {
+        val editor = FakeEditor("xin chao")
+        editor.setComposingRegion(8, 4)
+        assertEquals("chao", editor.composing)
+        editor.setComposingRegion(-3, 99)
+        assertEquals("xin chao", editor.composing)
+        editor.setComposingRegion(2, 2)
+        assertEquals("", editor.composing)
+    }
+
+    @Test
+    fun unreadableTextIsNullNotEmpty() {
+        val editor = FakeEditor("ab").apply { moveCursor(1) }
+        assertEquals("a", editor.textBeforeCursor(5))
+        assertEquals("b", editor.textAfterCursor(5))
+        editor.textBeforeReadable = false
+        editor.textAfterReadable = false
+        assertNull(editor.textBeforeCursor(5))
+        assertNull(editor.textAfterCursor(5))
+    }
+
+    @Test
+    fun replaceBeforeCursorRequiresNoComposing() {
+        val editor = FakeEditor("the ")
+        editor.setComposing("x")
+        assertFailsWith<IllegalStateException> { editor.replaceBeforeCursor(1, "y") }
+        editor.finishComposing()
+        editor.replaceBeforeCursor(1, "")
+        assertEquals("the ", editor.text)
+    }
+}
+```
+
 - [ ] **Step 7: Bỏ `FakeEditor` cũ trong `InputControllerTest.kt`**
 
 Xoá khối `/** Mô phỏng ô nhập: ... */ private class FakeEditor : EditorPort { ... }` (từ dòng comment đó tới dấu `}` đóng lớp, ngay trước `class InputControllerTest`). Các test giữ nguyên: `FakeEditor` mới có cùng `text`, `composing`, `committed` (giờ là `String`, `.toString()` vẫn dùng được) và `enterCount`.
@@ -3763,7 +3898,7 @@ Xoá khối `/** Mô phỏng ô nhập: ... */ private class FakeEditor : Editor
 - [ ] **Step 8: Chạy test và build**
 
 Run: `GW :keyboard:testDebugUnitTest :keyboard:assembleDebug`
-Expected: `BUILD SUCCESSFUL`, 3 test mới của `CursorTrackerTest` PASS, mọi test cũ (gồm cả `InputControllerTest`) vẫn PASS.
+Expected: `BUILD SUCCESSFUL`, 4 test mới của `CursorTrackerTest` và 5 test của `FakeEditorTest` PASS, mọi test cũ (gồm cả `InputControllerTest`) vẫn PASS.
 
 - [ ] **Step 9: Commit**
 
@@ -4183,7 +4318,7 @@ Hành vi:
 - Gõ tắt chỉ chạy khi đang gõ tiếng Việt: chữ tắt mặc định (`dc`, `vs`, `mn`, `bn`) là tiếng Việt, bung ra trong câu tiếng Anh là phá chữ.
 - Trước `replaceBeforeCursor` luôn chốt vùng soạn: `ImeEditor` ghi phần xoá qua `CursorTracker.onDeleteBackward`, vốn coi như không còn vùng soạn.
 - Xoá lùi **ngay sau** lần thay đó thì trả lại chữ gốc và bỏ luôn dấu cách/dấu câu vừa gõ: `ko␣` → `không␣` → ⌫ → `ko`. Bất kỳ phím nào khác, chọn gợi ý, con trỏ bị dời, hay sang ô nhập khác đều làm mất quyền hoàn tác.
-- Chỉ hoàn tác khi chữ ngay trước con trỏ đúng là chữ đã ghi, vì app có thể đã sửa ô nhập từ lúc đó.
+- Chỉ hoàn tác khi chữ ngay trước con trỏ đúng là chữ đã ghi, vì app có thể đã sửa ô nhập từ lúc đó. Không đọc được chữ trước con trỏ (`null`) cũng không hoàn tác.
 - Hoàn tác một lần tự sửa thì từ gốc được thêm vào từ cá nhân (nếu đang cho học), để lần sau không bị sửa nữa. Hoàn tác gõ tắt thì không.
 
 - [ ] **Step 1: Viết test**
@@ -4300,6 +4435,14 @@ class InputControllerReplaceTest {
         editor.commit("x")
         controller.onBackspace()
         assertEquals("không ", editor.text)
+    }
+
+    @Test
+    fun revertSkippedWhenTextBeforeCursorUnknown() {
+        typeAll("ko ")
+        editor.textBeforeReadable = false
+        controller.onBackspace()
+        assertEquals("không", editor.text)
     }
 
     @Test
@@ -4588,7 +4731,7 @@ class InputController(
         val revert = pendingRevert ?: return false
         pendingRevert = null
         val written = revert.replacement + revert.separator
-        // App có thể đã sửa ô nhập từ lúc đó: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi.
+        // App có thể đã sửa ô nhập từ lúc đó: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi (đọc không được cũng thôi).
         if (editor.textBeforeCursor(written.length) != written) return false
         // replaceBeforeCursor ghi phần xoá qua CursorTracker.onDeleteBackward, vốn coi như không còn vùng soạn.
         editor.finishComposing()
@@ -4627,7 +4770,7 @@ class InputController(
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
-Expected: PASS (13 test mới trong `InputControllerReplaceTest`; `InputControllerSuggestionTest`, `InputControllerTest` vẫn PASS).
+Expected: PASS (14 test mới trong `InputControllerReplaceTest`; `InputControllerSuggestionTest`, `InputControllerTest` vẫn PASS).
 
 - [ ] **Step 5: Commit**
 
@@ -4648,7 +4791,7 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard/src/main/kotlin/vn
 Hành vi (chỉ khi đang gõ tiếng Việt, không có từ đang soạn và biết chắc vị trí con trỏ):
 - (a) Gõ chữ cái khi ngay trước con trỏ là một từ: từ đó thành vùng soạn và chữ cái gõ vào tiếp từ đó (`viêt` + `j` → `việt`).
 - (b) Xoá lùi khi ngay trước con trỏ là dấu cách sau một từ: xoá dấu cách và từ đó thành vùng soạn (`chao␣` ⌫ `f` → `chào`).
-- Không mở lại khi: ngay sau con trỏ là chữ cái (đang ở giữa từ); từ dài quá 20 chữ cái; từ dính liền số, dấu nháy hay dấu rời (chữ NFD) nên không biết từ bắt đầu ở đâu; gõ lại phím của từ không ra đúng từ đó (`thuở`, xem Task 2). Khi đó mọi thứ như M1.
+- Không mở lại khi: ngay sau con trỏ là chữ cái (đang ở giữa từ); từ dài quá 20 chữ cái; từ dính liền số, dấu nháy hay dấu rời (chữ NFD) nên không biết từ bắt đầu ở đâu; gõ lại phím của từ không ra đúng từ đó (`thuở`, xem Task 2); không đọc được chữ trước hay sau con trỏ (`null` là không biết, nên coi như có thể đang ở giữa từ); ô nhập từ chối `setComposingRegion` (soạn tiếp sẽ chèn chữ mới cạnh từ cũ thành `viêtviệt`). Khi đó mọi thứ như M1.
 - Hoàn tác (Task 17) được xét trước mở lại.
 
 - [ ] **Step 1: Viết test**
@@ -4761,13 +4904,37 @@ class InputControllerReopenTest {
         assertEquals("a1bs", editor.text)
         assertEquals("s", editor.composing)
     }
+
+    @Test
+    fun noReopenWhenEditorRefusesComposingRegion() {
+        val editor = FakeEditor("viêt", positionKnown = true).apply { acceptsComposingRegion = false }
+        controllerFor(editor).typeAll("j")
+        assertEquals("viêtj", editor.text)
+        assertEquals("j", editor.composing)
+    }
+
+    @Test
+    fun refusedRegionAfterSpaceIsPlainBackspace() {
+        val editor = FakeEditor("chao ", positionKnown = true).apply { acceptsComposingRegion = false }
+        controllerFor(editor).onBackspace()
+        assertEquals("chao", editor.text)
+        assertEquals("", editor.composing)
+    }
+
+    @Test
+    fun noReopenWhenTextAfterCursorUnknown() {
+        val editor = FakeEditor("viêt", positionKnown = true).apply { textAfterReadable = false }
+        controllerFor(editor).typeAll("j")
+        assertEquals("viêtj", editor.text)
+        assertEquals("j", editor.composing)
+    }
 }
 ```
 
 - [ ] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest`
-Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinuesIt`, `reopenedWordIsNotRawRestored`. Các test còn lại (không mở lại, hoàn tác được ưu tiên) đã PASS từ trước, đó là chủ ý: chúng giữ hành vi M1 và phải còn PASS sau khi sửa.
+Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinuesIt`, `reopenedWordIsNotRawRestored`. Các test còn lại (không mở lại, kể cả khi ô nhập từ chối vùng soạn hay không đọc được chữ sau con trỏ; hoàn tác được ưu tiên) đã PASS từ trước, đó là chủ ý: chúng giữ hành vi M1 và phải còn PASS sau khi sửa.
 
 - [ ] **Step 3: Sửa `InputController`**
 
@@ -4796,16 +4963,17 @@ Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinu
     /** Gõ chữ cái ngay sau một từ (chạm con trỏ về cuối từ, hoặc vừa hoàn tác): soạn tiếp từ đó thay vì từ mới. */
     private fun reopenWordBeforeCursor(): Boolean {
         val position = editor.cursorPosition() ?: return false
-        if (letterAfterCursor()) return false
-        return reopen(editor.textBeforeCursor(REOPEN_LOOKBACK), position)
+        if (mayBeInsideWord()) return false
+        val before = editor.textBeforeCursor(REOPEN_LOOKBACK) ?: return false
+        return reopen(before, position)
     }
 
     /** Xoá lùi dấu cách ngay sau một từ: xoá dấu cách rồi soạn tiếp từ đó. Trả về true nếu đã xoá dấu cách. */
     private fun reopenAfterSpace(): Boolean {
         if (!isVietnameseActive || isComposing) return false
         val position = editor.cursorPosition() ?: return false
-        if (letterAfterCursor()) return false
-        val before = editor.textBeforeCursor(REOPEN_LOOKBACK)
+        if (mayBeInsideWord()) return false
+        val before = editor.textBeforeCursor(REOPEN_LOOKBACK) ?: return false
         if (!before.endsWith(' ') || wordAtEnd(before.dropLast(1)) == null) return false
         editor.deleteBackward()
         // Từ không gõ lại được (thuở) thì vẫn chỉ là một lần xoá lùi bình thường.
@@ -4817,7 +4985,11 @@ Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinu
     private fun reopen(before: String, end: Int): Boolean {
         val word = wordAtEnd(before) ?: return false
         if (!engine.restore(word)) return false
-        editor.setComposingRegion(end - word.length, end)
+        // Ô nhập từ chối thì không có vùng soạn: soạn tiếp sẽ chèn chữ mới cạnh từ cũ (viêtviệt).
+        if (!editor.setComposingRegion(end - word.length, end)) {
+            engine.reset()
+            return false
+        }
         previousWord = previousWordBefore(before.dropLast(word.length))
         return true
     }
@@ -4835,7 +5007,11 @@ Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinu
     private fun previousWordBefore(text: String): String? =
         if (text.endsWith(' ')) text.dropLast(1).takeLastWhile { it.isLetter() }.ifEmpty { null } else null
 
-    private fun letterAfterCursor(): Boolean = editor.textAfterCursor(1).firstOrNull()?.isLetter() == true
+    // Không đọc được chữ sau con trỏ thì không biết có đang ở giữa từ không, nên coi như có.
+    private fun mayBeInsideWord(): Boolean {
+        val after = editor.textAfterCursor(1) ?: return true
+        return after.firstOrNull()?.isLetter() == true
+    }
 ```
 
 3d. Thêm vào `private companion object`:
@@ -4849,7 +5025,7 @@ Expected: FAIL ở `backspaceOverSpaceReopensWord`, `letterRightAfterWordContinu
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
-Expected: PASS (10 test mới trong `InputControllerReopenTest`, mọi test `InputController*` khác và `CursorTrackerTest` vẫn PASS).
+Expected: PASS (13 test mới trong `InputControllerReopenTest`, mọi test `InputController*` khác và `CursorTrackerTest` vẫn PASS).
 
 - [ ] **Step 5: Commit**
 
@@ -4867,10 +5043,11 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "
 - Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/SuggestionStripView.kt`
 - Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt`
 - Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/SuggestionSlotsTest.kt`
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/KeyboardPaletteTest.kt`
 
 **Phụ thuộc:** Task 3. Song song được với Task 4, 5, 8.
 
-Thanh cao 40dp, 3 ô bằng nhau. Gợi ý tốt nhất ở ô giữa (chữ đậm), thứ hai bên trái, thứ ba bên phải. Chữ dài quá ô thì cắt bằng dấu `…`. Chạm xuống thì ô sáng lên và rung nhẹ; thả tay trong cùng ô mới chọn, trượt ra khỏi ô là huỷ. Màu lấy chung với bàn phím.
+Thanh cao 40dp, 3 ô bằng nhau. Gợi ý tốt nhất ở ô giữa (chữ đậm), thứ hai bên trái, thứ ba bên phải. Chữ dài quá ô thì cắt bằng dấu `…`. Chạm xuống thì ô sáng lên và rung nhẹ; thả tay trong cùng ô mới chọn (xét lại toạ độ lúc thả), trượt ra khỏi ô là huỷ. Không có gợi ý thì không vẽ vạch ngăn. Màu lấy chung với bàn phím, vạch ngăn có màu riêng để thấy được trên nền tối.
 
 - [ ] **Step 1: Viết test**
 
@@ -4881,6 +5058,8 @@ import vn.projectb.suggest.Suggestion
 import vn.projectb.suggest.SuggestionKind
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class SuggestionSlotsTest {
     private fun s(text: String) = Suggestion(text, SuggestionKind.COMPLETION, 1.0)
@@ -4901,6 +5080,18 @@ class SuggestionSlotsTest {
         assertEquals(2, SuggestionSlots.slotAt(400f, 300))
         assertEquals(0, SuggestionSlots.slotAt(-5f, 300))
         assertEquals(-1, SuggestionSlots.slotAt(10f, 0))
+    }
+
+    @Test
+    fun releaseCountsOnlyInsideThePressedSlot() {
+        assertTrue(SuggestionSlots.isInside(150f, 20f, slot = 1, width = 300, height = 40))
+        assertFalse(SuggestionSlots.isInside(250f, 20f, slot = 1, width = 300, height = 40))
+        // slotAt kẹp toạ độ ngoài thanh về ô ở mép, nhưng thả tay ngoài thanh thì không chọn.
+        assertFalse(SuggestionSlots.isInside(400f, 20f, slot = 2, width = 300, height = 40))
+        assertFalse(SuggestionSlots.isInside(-5f, 20f, slot = 0, width = 300, height = 40))
+        assertFalse(SuggestionSlots.isInside(50f, -1f, slot = 0, width = 300, height = 40))
+        assertFalse(SuggestionSlots.isInside(50f, 40f, slot = 0, width = 300, height = 40))
+        assertFalse(SuggestionSlots.isInside(50f, 20f, slot = -1, width = 300, height = 40))
     }
 }
 ```
@@ -4927,13 +5118,17 @@ object SuggestionSlots {
     /** Ô dưới toạ độ [x] của thanh rộng [width]; -1 khi thanh chưa có kích thước. */
     fun slotAt(x: Float, width: Int): Int =
         if (width <= 0) -1 else (x / width * COUNT).toInt().coerceIn(0, COUNT - 1)
+
+    /** Điểm ([x], [y]) có nằm trong ô [slot] của thanh [width] x [height] không. */
+    fun isInside(x: Float, y: Float, slot: Int, width: Int, height: Int): Boolean =
+        slot >= 0 && x >= 0f && x < width && y >= 0f && y < height && slotAt(x, width) == slot
 }
 ```
 
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
-Expected: PASS (2 test trong `SuggestionSlotsTest`).
+Expected: PASS (3 test trong `SuggestionSlotsTest`).
 
 - [ ] **Step 5: `KeyboardPalette.kt` (tách từ `KeyboardView`)**
 
@@ -4947,6 +5142,7 @@ internal data class KeyboardPalette(
     val background: Int,
     val key: Int,
     val functionKey: Int,
+    val divider: Int,
     val pressed: Int,
     val text: Int,
     val accent: Int,
@@ -4956,6 +5152,7 @@ internal data class KeyboardPalette(
             background = 0xFFE8EAED.toInt(),
             key = 0xFFFFFFFF.toInt(),
             functionKey = 0xFFC7CBD1.toInt(),
+            divider = 0xFFC7CBD1.toInt(),
             pressed = 0xFFB0B5BC.toInt(),
             text = 0xFF202124.toInt(),
             accent = 0xFF8AB4F8.toInt(),
@@ -4965,6 +5162,8 @@ internal data class KeyboardPalette(
             background = 0xFF202124.toInt(),
             key = 0xFF3C4043.toInt(),
             functionKey = 0xFF2D2F31.toInt(),
+            // Màu phím chức năng gần như trùng nền tối nên vạch ngăn cần màu riêng.
+            divider = 0xFF4A4D51.toInt(),
             pressed = 0xFF5F6368.toInt(),
             text = 0xFFE8EAED.toInt(),
             accent = 0xFF1A73E8.toInt(),
@@ -4974,6 +5173,43 @@ internal data class KeyboardPalette(
             val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             return if (night == Configuration.UI_MODE_NIGHT_YES) DARK else LIGHT
         }
+    }
+}
+```
+
+Và `KeyboardPaletteTest.kt`:
+
+```kotlin
+package vn.projectb.keyboard.view
+
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+class KeyboardPaletteTest {
+    @Test
+    fun dividerIsVisibleOnBackground() {
+        for ((name, palette) in listOf("LIGHT" to KeyboardPalette.LIGHT, "DARK" to KeyboardPalette.DARK)) {
+            val ratio = contrast(palette.divider, palette.background)
+            assertTrue(ratio >= 1.3, "$name: tỉ lệ tương phản $ratio")
+        }
+    }
+
+    // Tỉ lệ tương phản theo WCAG.
+    private fun contrast(a: Int, b: Int): Double {
+        val la = luminance(a)
+        val lb = luminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    private fun luminance(color: Int): Double {
+        fun channel(shift: Int): Double {
+            val c = ((color shr shift) and 0xFF) / 255.0
+            return if (c <= 0.03928) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     }
 }
 ```
@@ -5012,6 +5248,7 @@ class SuggestionStripView(context: Context) : View(context) {
     var listener: Listener? = null
 
     private var slots: List<Suggestion?> = SuggestionSlots.arrange(emptyList())
+    private var labels: List<String?> = List(SuggestionSlots.COUNT) { null }
     private var pressedSlot = -1
 
     private val density = resources.displayMetrics.density
@@ -5021,6 +5258,7 @@ class SuggestionStripView(context: Context) : View(context) {
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         textSize = 16f * density
+        color = palette.text
     }
     private val boldPaint = TextPaint(textPaint).apply { typeface = Typeface.DEFAULT_BOLD }
     private val fillPaint = Paint()
@@ -5030,16 +5268,26 @@ class SuggestionStripView(context: Context) : View(context) {
         if (arranged == slots) return
         slots = arranged
         pressedSlot = -1
+        updateLabels()
         invalidate()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), stripHeight)
+        setMeasuredDimension(
+            getDefaultSize(suggestedMinimumWidth, widthMeasureSpec),
+            resolveSize(stripHeight, heightMeasureSpec),
+        )
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        updateLabels()
     }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(palette.background)
+        if (slots.all { it == null }) return
         val slotWidth = width / SuggestionSlots.COUNT.toFloat()
+        val baseline = height / 2f - (textPaint.descent() + textPaint.ascent()) / 2
         for (i in slots.indices) {
             val left = i * slotWidth
             if (i == pressedSlot) {
@@ -5047,15 +5295,11 @@ class SuggestionStripView(context: Context) : View(context) {
                 canvas.drawRect(left, 0f, left + slotWidth, height.toFloat(), fillPaint)
             }
             if (i > 0) {
-                fillPaint.color = palette.functionKey
+                fillPaint.color = palette.divider
                 canvas.drawRect(left - density / 2, height * 0.25f, left + density / 2, height * 0.75f, fillPaint)
             }
-            val text = slots[i]?.text ?: continue
-            val paint = if (i == MIDDLE) boldPaint else textPaint
-            paint.color = palette.text
-            val label = TextUtils.ellipsize(text, paint, slotWidth - 2 * padding, TextUtils.TruncateAt.END).toString()
-            val baseline = height / 2f - (paint.descent() + paint.ascent()) / 2
-            canvas.drawText(label, left + slotWidth / 2, baseline, paint)
+            val label = labels[i] ?: continue
+            canvas.drawText(label, left + slotWidth / 2, baseline, paintFor(i))
         }
     }
 
@@ -5072,17 +5316,35 @@ class SuggestionStripView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                val outside = event.y < 0f || event.y >= height || SuggestionSlots.slotAt(event.x, width) != pressedSlot
-                if (pressedSlot >= 0 && outside) clearPressed()
+                if (pressedSlot >= 0 && !isInPressedSlot(event)) clearPressed()
             }
             MotionEvent.ACTION_UP -> {
-                val picked = slots.getOrNull(pressedSlot)
+                // ACTION_UP có thể tới mà không có ACTION_MOVE ở vị trí thả tay, nên phải xét lại ở đây.
+                val picked = if (isInPressedSlot(event)) slots.getOrNull(pressedSlot) else null
                 clearPressed()
                 picked?.let { listener?.onSuggestionPicked(it) }
             }
             MotionEvent.ACTION_CANCEL -> clearPressed()
         }
         return true
+    }
+
+    private fun isInPressedSlot(event: MotionEvent): Boolean =
+        SuggestionSlots.isInside(event.x, event.y, pressedSlot, width, height)
+
+    private fun paintFor(slot: Int): TextPaint = if (slot == MIDDLE) boldPaint else textPaint
+
+    // Cắt chữ sẵn khi gợi ý hoặc kích thước đổi, vì onDraw chạy lại mỗi lần nhấn/thả ô và không nên cấp phát.
+    private fun updateLabels() {
+        val available = width / SuggestionSlots.COUNT.toFloat() - 2 * padding
+        labels = slots.mapIndexed { i, suggestion ->
+            val text = suggestion?.text
+            if (text == null || available <= 0f) {
+                null
+            } else {
+                TextUtils.ellipsize(text, paintFor(i), available, TextUtils.TruncateAt.END).toString()
+            }
+        }
     }
 
     private fun clearPressed() {
@@ -5100,7 +5362,7 @@ class SuggestionStripView(context: Context) : View(context) {
 - [ ] **Step 8: Chạy test và build**
 
 Run: `GW :keyboard:testDebugUnitTest :keyboard:assembleDebug`
-Expected: `BUILD SUCCESSFUL`, mọi test của `:keyboard` PASS.
+Expected: `BUILD SUCCESSFUL`, mọi test của `:keyboard` PASS (gồm `KeyboardPaletteTest`).
 
 - [ ] **Step 9: Commit**
 
@@ -5535,21 +5797,24 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
             cursor.onUnknownEdit()
         }
 
-        override fun textBeforeCursor(n: Int): String =
-            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString().orEmpty()
+        override fun textBeforeCursor(n: Int): String? =
+            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString()
 
-        override fun textAfterCursor(n: Int): String =
-            currentInputConnection?.getTextAfterCursor(n, 0)?.toString().orEmpty()
+        override fun textAfterCursor(n: Int): String? =
+            currentInputConnection?.getTextAfterCursor(n, 0)?.toString()
 
         override fun cursorPosition(): Int? = cursor.position()
 
-        override fun setComposingRegion(start: Int, end: Int) {
-            val ic = currentInputConnection ?: return
-            ic.setComposingRegion(start, end)
+        // Ô nhập từ chối thì không có vùng soạn: ghi vào tracker sẽ làm nó đoán setComposing kế tiếp thay từ cũ.
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            val ic = currentInputConnection ?: return false
+            if (!ic.setComposingRegion(start, end)) return false
             cursor.onSetComposingRegion(start, end)
+            return true
         }
 
         // Gộp thành một lần sửa để ô nhập chỉ báo vị trí cuối; tracker vẫn ghi cả bước giữa phòng khi ô nhập không gộp.
+        // Người gọi phải finishComposing trước (xem EditorPort): còn vùng soạn thì commitText thay vùng soạn.
         override fun replaceBeforeCursor(length: Int, text: String) {
             val ic = currentInputConnection ?: return
             ic.beginBatchEdit()

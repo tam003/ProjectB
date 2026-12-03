@@ -112,6 +112,14 @@ class InputControllerReplaceTest {
     }
 
     @Test
+    fun revertSkippedWhenTextBeforeCursorUnknown() {
+        typeAll("ko ")
+        editor.textBeforeReadable = false
+        controller.onBackspace()
+        assertEquals("không", editor.text)
+    }
+
+    @Test
     fun vietnameseTypoIsCorrectedWhenWordIsNotRawRestored() {
         controller.updateConfig(EngineConfig(restoreInvalid = false))
         typeAll("khoog ")

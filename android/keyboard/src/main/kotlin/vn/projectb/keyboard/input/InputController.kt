@@ -239,7 +239,7 @@ class InputController(
         val revert = pendingRevert ?: return false
         pendingRevert = null
         val written = revert.replacement + revert.separator
-        // App có thể đã sửa ô nhập từ lúc đó: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi.
+        // App có thể đã sửa ô nhập từ lúc đó: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi (đọc không được cũng thôi).
         if (editor.textBeforeCursor(written.length) != written) return false
         // replaceBeforeCursor ghi phần xoá qua CursorTracker.onDeleteBackward, vốn coi như không còn vùng soạn.
         editor.finishComposing()

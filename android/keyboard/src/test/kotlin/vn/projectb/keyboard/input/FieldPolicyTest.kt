@@ -78,4 +78,15 @@ class FieldPolicyTest {
         assertFalse(FieldPolicy.allowsLearning(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD, 0))
         assertFalse(FieldPolicy.allowsLearning(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
     }
+
+    @Test
+    fun webPageWithoutAutocorrectFlagOptedOut() {
+        val web = text or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+        // Chrome bỏ cờ AUTO_CORRECT khi trang đặt autocorrect="off".
+        assertFalse(FieldPolicy.allowsAutocorrect(web))
+        assertTrue(FieldPolicy.allowsSuggestions(web))
+        assertTrue(FieldPolicy.allowsAutocorrect(web or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT))
+        // Ô thường (không phải trang web) thì thiếu cờ không có nghĩa là từ chối.
+        assertTrue(FieldPolicy.allowsAutocorrect(text))
+    }
 }

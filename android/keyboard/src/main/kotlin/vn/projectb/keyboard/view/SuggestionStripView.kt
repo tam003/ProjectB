@@ -22,6 +22,7 @@ class SuggestionStripView(context: Context) : View(context) {
     var listener: Listener? = null
 
     private var slots: List<Suggestion?> = SuggestionSlots.arrange(emptyList())
+    private var labels: List<String?> = List(SuggestionSlots.COUNT) { null }
     private var pressedSlot = -1
 
     private val density = resources.displayMetrics.density
@@ -31,6 +32,7 @@ class SuggestionStripView(context: Context) : View(context) {
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         textSize = 16f * density
+        color = palette.text
     }
     private val boldPaint = TextPaint(textPaint).apply { typeface = Typeface.DEFAULT_BOLD }
     private val fillPaint = Paint()
@@ -40,16 +42,26 @@ class SuggestionStripView(context: Context) : View(context) {
         if (arranged == slots) return
         slots = arranged
         pressedSlot = -1
+        updateLabels()
         invalidate()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), stripHeight)
+        setMeasuredDimension(
+            getDefaultSize(suggestedMinimumWidth, widthMeasureSpec),
+            resolveSize(stripHeight, heightMeasureSpec),
+        )
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        updateLabels()
     }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(palette.background)
+        if (slots.all { it == null }) return
         val slotWidth = width / SuggestionSlots.COUNT.toFloat()
+        val baseline = height / 2f - (textPaint.descent() + textPaint.ascent()) / 2
         for (i in slots.indices) {
             val left = i * slotWidth
             if (i == pressedSlot) {
@@ -57,15 +69,11 @@ class SuggestionStripView(context: Context) : View(context) {
                 canvas.drawRect(left, 0f, left + slotWidth, height.toFloat(), fillPaint)
             }
             if (i > 0) {
-                fillPaint.color = palette.functionKey
+                fillPaint.color = palette.divider
                 canvas.drawRect(left - density / 2, height * 0.25f, left + density / 2, height * 0.75f, fillPaint)
             }
-            val text = slots[i]?.text ?: continue
-            val paint = if (i == MIDDLE) boldPaint else textPaint
-            paint.color = palette.text
-            val label = TextUtils.ellipsize(text, paint, slotWidth - 2 * padding, TextUtils.TruncateAt.END).toString()
-            val baseline = height / 2f - (paint.descent() + paint.ascent()) / 2
-            canvas.drawText(label, left + slotWidth / 2, baseline, paint)
+            val label = labels[i] ?: continue
+            canvas.drawText(label, left + slotWidth / 2, baseline, paintFor(i))
         }
     }
 
@@ -82,17 +90,35 @@ class SuggestionStripView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                val outside = event.y < 0f || event.y >= height || SuggestionSlots.slotAt(event.x, width) != pressedSlot
-                if (pressedSlot >= 0 && outside) clearPressed()
+                if (pressedSlot >= 0 && !isInPressedSlot(event)) clearPressed()
             }
             MotionEvent.ACTION_UP -> {
-                val picked = slots.getOrNull(pressedSlot)
+                // ACTION_UP có thể tới mà không có ACTION_MOVE ở vị trí thả tay, nên phải xét lại ở đây.
+                val picked = if (isInPressedSlot(event)) slots.getOrNull(pressedSlot) else null
                 clearPressed()
                 picked?.let { listener?.onSuggestionPicked(it) }
             }
             MotionEvent.ACTION_CANCEL -> clearPressed()
         }
         return true
+    }
+
+    private fun isInPressedSlot(event: MotionEvent): Boolean =
+        SuggestionSlots.isInside(event.x, event.y, pressedSlot, width, height)
+
+    private fun paintFor(slot: Int): TextPaint = if (slot == MIDDLE) boldPaint else textPaint
+
+    // Cắt chữ sẵn khi gợi ý hoặc kích thước đổi, vì onDraw chạy lại mỗi lần nhấn/thả ô và không nên cấp phát.
+    private fun updateLabels() {
+        val available = width / SuggestionSlots.COUNT.toFloat() - 2 * padding
+        labels = slots.mapIndexed { i, suggestion ->
+            val text = suggestion?.text
+            if (text == null || available <= 0f) {
+                null
+            } else {
+                TextUtils.ellipsize(text, paintFor(i), available, TextUtils.TruncateAt.END).toString()
+            }
+        }
     }
 
     private fun clearPressed() {

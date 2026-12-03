@@ -260,4 +260,19 @@ class CursorTrackerTest {
         assertFalse(tracker.isExternalMove(3, 3, -1, -1))
         assertEquals(3, tracker.position())
     }
+
+    @Test
+    fun composingRegionIsNormalisedLikeTheEditor() {
+        val tracker = tracker()
+        tracker.reset(3, 3)
+        // Ô nhập đảo đầu cuối bị ngược.
+        tracker.onSetComposingRegion(3, 0)
+        assertFalse(tracker.isExternalMove(3, 3, 0, 3))
+        // Vùng rỗng là bỏ vùng soạn.
+        tracker.onSetComposingRegion(2, 2)
+        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
+        // Đầu âm bị kẹp về 0.
+        tracker.onSetComposingRegion(-2, 3)
+        assertFalse(tracker.isExternalMove(3, 3, 0, 3))
+    }
 }

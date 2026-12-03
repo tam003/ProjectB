@@ -1,5 +1,8 @@
 package vn.projectb.keyboard.input
 
+import kotlin.math.max
+import kotlin.math.min
+
 /**
  * Mô phỏng ô nhập có con trỏ và vùng soạn như `InputConnection` thật: `commit`/`setComposing` thay vùng soạn nếu có,
  * không thì chèn ở con trỏ. [positionKnown] = false giống lúc CursorTracker chưa biết vị trí con trỏ.
@@ -12,6 +15,13 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
 
     var enterCount = 0
         private set
+
+    /** False giống ô nhập từ chối `setComposingRegion` (mất kết nối, InputConnection tự viết trả false). */
+    var acceptsComposingRegion = true
+
+    /** False giống `getTextBeforeCursor`/`getTextAfterCursor` trả null (ô nhập trả lời không kịp). */
+    var textBeforeReadable = true
+    var textAfterReadable = true
 
     val text: String get() = buffer.toString()
 
@@ -59,18 +69,27 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         enterCount++
     }
 
-    override fun textBeforeCursor(n: Int): String = buffer.substring(maxOf(0, cursor - n), cursor)
+    override fun textBeforeCursor(n: Int): String? =
+        if (textBeforeReadable) buffer.substring(maxOf(0, cursor - n), cursor) else null
 
-    override fun textAfterCursor(n: Int): String = buffer.substring(cursor, minOf(buffer.length, cursor + n))
+    override fun textAfterCursor(n: Int): String? =
+        if (textAfterReadable) buffer.substring(cursor, minOf(buffer.length, cursor + n)) else null
 
     override fun cursorPosition(): Int? = if (positionKnown) cursor else null
 
-    override fun setComposingRegion(start: Int, end: Int) {
-        composeStart = start
-        composeEnd = end
+    // Chuẩn hoá như BaseInputConnection: đảo đầu cuối bị ngược, kẹp trong chữ, vùng rỗng là bỏ vùng soạn.
+    override fun setComposingRegion(start: Int, end: Int): Boolean {
+        if (!acceptsComposingRegion) return false
+        val from = min(start, end).coerceIn(0, buffer.length)
+        val to = max(start, end).coerceIn(0, buffer.length)
+        composeStart = if (from == to) -1 else from
+        composeEnd = if (from == to) -1 else to
+        return true
     }
 
+    // Ô nhập thật commit vào chỗ vùng soạn, còn ở đây chèn ở con trỏ: không chặn thì test sẽ che lỗi quên finishComposing.
     override fun replaceBeforeCursor(length: Int, text: String) {
+        check(composeStart < 0) { "replaceBeforeCursor khi còn vùng soạn '$composing'" }
         buffer.replace(cursor - length, cursor, text)
         cursor = cursor - length + text.length
     }

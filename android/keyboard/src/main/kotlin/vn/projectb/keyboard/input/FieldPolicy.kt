@@ -23,9 +23,16 @@ object FieldPolicy {
         allowsVietnamese(inputType) && (inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0
 
     // Tên người hay bị "sửa" thành từ thông dụng, nên ô tên chỉ gợi ý chứ không tự sửa.
-    fun allowsAutocorrect(inputType: Int): Boolean =
-        allowsSuggestions(inputType) &&
-            (inputType and InputType.TYPE_MASK_VARIATION) != InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+    // Ô trên trang web thiếu cờ AUTO_CORRECT là trang đã đặt autocorrect="off" (Chrome bỏ cờ đó đi);
+    // ở ô thường thiếu cờ không có nghĩa gì vì phần lớn app không đặt.
+    fun allowsAutocorrect(inputType: Int): Boolean {
+        if (!allowsSuggestions(inputType)) return false
+        return when (inputType and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_PERSON_NAME -> false
+            InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT -> (inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT) != 0
+            else -> true
+        }
+    }
 
     /** Không học trong ô mật khẩu (kể cả mật khẩu số) và khi app xin chế độ ẩn danh. */
     fun allowsLearning(inputType: Int, imeOptions: Int): Boolean =

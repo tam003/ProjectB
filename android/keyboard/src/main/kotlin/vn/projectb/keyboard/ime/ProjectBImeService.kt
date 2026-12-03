@@ -297,21 +297,24 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             cursor.onUnknownEdit()
         }
 
-        override fun textBeforeCursor(n: Int): String =
-            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString().orEmpty()
+        override fun textBeforeCursor(n: Int): String? =
+            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString()
 
-        override fun textAfterCursor(n: Int): String =
-            currentInputConnection?.getTextAfterCursor(n, 0)?.toString().orEmpty()
+        override fun textAfterCursor(n: Int): String? =
+            currentInputConnection?.getTextAfterCursor(n, 0)?.toString()
 
         override fun cursorPosition(): Int? = cursor.position()
 
-        override fun setComposingRegion(start: Int, end: Int) {
-            val ic = currentInputConnection ?: return
-            ic.setComposingRegion(start, end)
+        // Ô nhập từ chối thì không có vùng soạn: ghi vào tracker sẽ làm nó đoán setComposing kế tiếp thay từ cũ.
+        override fun setComposingRegion(start: Int, end: Int): Boolean {
+            val ic = currentInputConnection ?: return false
+            if (!ic.setComposingRegion(start, end)) return false
             cursor.onSetComposingRegion(start, end)
+            return true
         }
 
         // Gộp thành một lần sửa để ô nhập chỉ báo vị trí cuối; tracker vẫn ghi cả bước giữa phòng khi ô nhập không gộp.
+        // Người gọi phải finishComposing trước (xem EditorPort): còn vùng soạn thì commitText thay vùng soạn.
         override fun replaceBeforeCursor(length: Int, text: String) {
             val ic = currentInputConnection ?: return
             ic.beginBatchEdit()
