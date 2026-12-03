@@ -17,7 +17,8 @@ class InputControllerReplaceTest {
         vietnamese = dict(mapOf("không" to 5000L, "có" to 4000L, "được" to 2000L))
         english = dict(mapOf("the" to 90_000L, "they" to 5_000L, "hello" to 3_000L))
     }
-    private val editor = FakeEditor()
+    // Hoàn tác chỉ chạy khi biết chắc vị trí con trỏ.
+    private val editor = FakeEditor(positionKnown = true)
     private val controller = InputController(VietnameseEngine(), editor, suggester, ShortcutExpander()).apply {
         flags = SuggestionFlags(autocorrect = true, shortcuts = true, learning = true)
     }
@@ -120,7 +121,7 @@ class InputControllerReplaceTest {
             { it.updateConfig(EngineConfig(method = InputMethod.VNI)) },
         )
         for (change in changes) {
-            val editor = FakeEditor()
+            val editor = FakeEditor(positionKnown = true)
             val controller = InputController(VietnameseEngine(), editor, suggester, ShortcutExpander()).apply {
                 flags = SuggestionFlags(shortcuts = true)
             }
@@ -143,6 +144,15 @@ class InputControllerReplaceTest {
         editor.moveCursor(6)
         controller.onBackspace()
         assertEquals("khôngkhông ", editor.text)
+    }
+
+    @Test
+    fun revertSkippedWhenPositionUnknownOrSelectionActive() {
+        typeAll("ko ")
+        // Tracker trả null khi có vùng chọn (chạm đúp chọn chữ phía sau) hoặc chưa có mốc.
+        editor.positionKnown = false
+        controller.onBackspace()
+        assertEquals("không", editor.text)
     }
 
     @Test

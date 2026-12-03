@@ -140,6 +140,49 @@ class InputControllerSuggestionTest {
     }
 
     @Test
+    fun phantomSpaceTurnedIntoNoBreakSpaceStillMoves() {
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        // Chrome đổi dấu cách cuối thành NBSP.
+        editor.replaceBeforeCursor(1, " ")
+        typeAll(",")
+        assertEquals("không, ", editor.text)
+        typeAll(" ")
+        assertEquals("không, ", editor.text)
+    }
+
+    @Test
+    fun closingPunctuationGoesBeforePhantomSpaceButOpeningDoesNot() {
+        for ((typed, expected) in listOf(")" to "không) ", ":)" to "không:) ", "”" to "không” ", "»" to "không» ", "’" to "không’ ", "(" to "không (")) {
+            val editor = FakeEditor()
+            val controller = InputController(VietnameseEngine(), editor, suggester).apply {
+                flags = SuggestionFlags(suggestions = true)
+            }
+            controller.onSuggestionPicked(Suggestion("không", SuggestionKind.COMPLETION, 1.0))
+            typed.forEach { controller.onCharacter(it.toString()) }
+            assertEquals(expected, editor.text, "gõ '$typed'")
+        }
+    }
+
+    @Test
+    fun enterAfterPickDropsPhantomSpace() {
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        controller.onEnter()
+        assertEquals("không", editor.text)
+        assertEquals(1, editor.enterCount)
+    }
+
+    @Test
+    fun switchingLanguageAfterPickKeepsPhantomSpace() {
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        controller.vietnameseEnabled = false
+        typeAll(" ")
+        assertEquals("không ", editor.text)
+    }
+
+    @Test
     fun otherInputAfterPickEndsPhantomSpace() {
         typeAll("khong")
         controller.onSuggestionPicked(shown.last().first())

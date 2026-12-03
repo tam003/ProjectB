@@ -43,11 +43,22 @@ class InputController(
     /** Phần đầu đã ghi của một từ có dấu nháy (`don'` trong don't) và từ đứng trước nó. */
     private data class Joined(val prefix: String, val previous: String?)
 
+    private enum class Reopen {
+        DONE,
+
+        /** Không mở lại được và chưa sửa gì trong ô nhập. */
+        NOT_RESTORABLE,
+
+        /** Ô nhập không soạn lại được; có thể đã xoá một phần nên phải đọc lại trước khi sửa tiếp. */
+        EDITOR_FAILED,
+    }
+
     var vietnameseEnabled: Boolean = true
         set(value) {
             if (field == value) return
             commitPending()
             field = value
+            // Giữ dấu cách tự thêm: đổi ngôn ngữ ngay sau khi chọn gợi ý rồi gõ dấu cách không được ra hai dấu cách.
             dropPendingEdits()
             refreshSuggestions()
         }
@@ -84,6 +95,9 @@ class InputController(
 
     private var joined: Joined? = null
 
+    /** Từ đang soạn dính liền chữ trước con trỏ mà không mở lại được: chỉ là mảnh của một từ dài hơn, chốt nguyên văn. */
+    private var fragment = false
+
     /** Dấu cách vừa tự thêm sau khi chọn gợi ý: dấu cách hay dấu câu gõ ngay sau đó phải tính tới nó. */
     private var phantomSpace = false
 
@@ -98,18 +112,19 @@ class InputController(
         val c = text.singleOrNull()
         when {
             c != null && isVietnameseActive && engine.accepts(c) -> {
-                if (!isComposing && c.isLetter()) reopenWordBeforeCursor()
+                if (!isComposing) startWord(allowReopen = c.isLetter())
                 editor.setComposing(engine.type(c))
                 refreshSuggestions()
             }
             c != null && composesPlain(c) -> {
+                if (plain.isEmpty()) startWord(allowReopen = false)
                 plain.append(c)
                 editor.setComposing(plain.toString())
                 refreshSuggestions()
             }
             // Gợi ý đã kèm dấu cách: dấu cách thứ hai là thừa, và giữ nguyên đoán từ tiếp theo.
             c == ' ' && afterPick -> Unit
-            c != null && c in SEPARATORS && afterPick -> punctuateAfterPick(text)
+            c != null && (c in SEPARATORS || c in CLOSERS) && afterPick -> punctuateAfterPick(text)
             c != null && (c == ' ' || c in SEPARATORS) -> commitWord(text)
             else -> {
                 val prefix = joined?.prefix.orEmpty()
@@ -161,6 +176,8 @@ class InputController(
 
     fun onEnter() {
         pendingRevert = null
+        // Dấu cách tự thêm sau gợi ý thành dấu cách thừa ở cuối dòng (hoặc cuối tin nhắn vừa gửi).
+        if (phantomSpace && isSpace(editor.textBeforeCursor(1)?.lastOrNull())) editor.replaceBeforeCursor(1, "")
         phantomSpace = false
         commitPending()
         editor.performEnter()
@@ -175,6 +192,7 @@ class InputController(
         val prefix = joined?.prefix.orEmpty()
         val prev = joined?.previous ?: previousWord
         val reopened = reopenedWord
+        val glued = fragment
         if (isComposing) {
             editor.setComposing(suggestion.text)
             editor.finishComposing()
@@ -183,12 +201,15 @@ class InputController(
             editor.commit(suggestion.text)
             joined = null
         }
+        // Từ ở giữa câu đã có dấu cách ngay sau: đi qua dấu cách đó thay vì chèn thêm. Xoá nó rồi ghi dấu cách mới để
+        // con trỏ nằm sau dấu cách mà không cần vị trí tuyệt đối (vị trí của tracker có thể cũ).
+        if (isSpace(editor.textAfterCursor(1)?.firstOrNull())) editor.deleteAfterCursor(1)
         editor.commit(" ")
         phantomSpace = true
         val word = prefix + suggestion.text
-        if (suggestion.text != reopened) learn(prev, word)
+        if (!glued && suggestion.text != reopened) learn(prev, word)
         // Chọn chip chữ đang gõ là muốn giữ đúng chữ đó: thêm vào từ cá nhân để lần sau không bị tự sửa.
-        if (suggestion.kind == SuggestionKind.TYPED && flags.learning) {
+        if (suggestion.kind == SuggestionKind.TYPED && flags.learning && !glued) {
             learnable(word)?.let { guarded(Unit) { suggester.user.addPersonal(it) } }
         }
         previousWord = learnable(word) ?: word
@@ -260,6 +281,7 @@ class InputController(
         val join = joined
         val prev = join?.previous ?: previousWord
         val reopened = reopenedWord
+        val glued = fragment
         val shown = composingText
         // Đọc phím thô và kiểu gõ trước khi chốt: chốt xong bộ gõ đã reset.
         val method = if (plain.isEmpty()) engine.config.method else null
@@ -267,8 +289,8 @@ class InputController(
         val final = takeFinalWord()
         // Từ mở lại chốt y nguyên là chữ người dùng đã thấy và giữ (kể cả vừa hoàn tác gõ tắt, tự sửa), đã học từ lần chốt trước.
         val unchanged = final == reopened
-        // Mẩu sau dấu nháy (t trong don't) không phải một từ đứng riêng.
-        val transform = !unchanged && join == null
+        // Mẩu sau dấu nháy (t trong don't) hay mảnh dính chữ trước (un + teh) không phải một từ đứng riêng.
+        val transform = !unchanged && join == null && !glued
         // Chữ tắt là tiếng Việt: bung ra khi đang gõ tiếng Anh sẽ biến dc, vs trong câu tiếng Anh thành được, với.
         val expansion = if (transform && flags.shortcuts && isVietnameseActive) {
             guarded(null) { shortcuts.expand(final, raw, method) }
@@ -288,15 +310,15 @@ class InputController(
             pendingRevert = Revert(final, word, separator, learnOriginal = correction != null, position = editor.cursorPosition())
         }
         val whole = join?.prefix.orEmpty() + word
-        if (!unchanged) learn(prev, whole)
-        previousWord = if (separator == " ") learnable(whole.substringAfterLast(' ')) else null
+        if (!unchanged && !glued) learn(prev, whole)
+        previousWord = if (separator == " " && !glued) learnable(whole.substringAfterLast(' ')) else null
         refreshSuggestions()
     }
 
     /** Dấu câu ngay sau khi chọn gợi ý: đặt dấu câu vào trước dấu cách tự thêm (không. chứ không phải không .). */
     private fun punctuateAfterPick(punctuation: String) {
         // App có thể đã sửa ô nhập từ lúc chọn gợi ý: chỉ dời khi ngay trước con trỏ đúng là dấu cách đó.
-        if (editor.textBeforeCursor(1) != " ") {
+        if (!isSpace(editor.textBeforeCursor(1)?.lastOrNull())) {
             commitWord(punctuation)
             return
         }
@@ -312,9 +334,11 @@ class InputController(
     private fun revertReplacement(revert: Revert, before: String?): Boolean {
         // App có thể đã sửa ô nhập từ lúc đó: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi (đọc không được cũng thôi).
         if (before == null || !before.endsWith(revert.written)) return false
-        // Chữ giống hệt ở chỗ khác (người dùng chạm sang "không " khác) không phải chữ vừa thay.
-        val now = editor.cursorPosition()
-        if (revert.position != null && now != null && now != revert.position) return false
+        // Chỉ hoàn tác ở đúng chỗ vừa thay: chữ giống hệt ở chỗ khác (chạm sang một "không " khác) không phải chữ vừa thay,
+        // còn không biết vị trí thì có thể đang có vùng chọn (xoá lùi phải xoá vùng chọn chứ không hoàn tác).
+        // Lần chạm ô nhập chưa kịp báo về thì vẫn lọt qua được: chấp nhận, vì chữ trước con trỏ vẫn phải khớp.
+        val now = editor.cursorPosition() ?: return false
+        if (now != revert.position) return false
         // replaceBeforeCursor ghi phần xoá qua CursorTracker.onDeleteBackward, vốn coi như không còn vùng soạn.
         editor.finishComposing()
         editor.replaceBeforeCursor(revert.written.length, revert.original)
@@ -323,14 +347,29 @@ class InputController(
         return true
     }
 
-    /** Gõ chữ cái ngay sau một từ (chạm con trỏ về cuối từ, hoặc vừa hoàn tác): soạn tiếp từ đó thay vì từ mới. */
-    private fun reopenWordBeforeCursor(): Boolean {
+    /**
+     * Bắt đầu từ mới. Ngay trước con trỏ là chữ (chạm về cuối từ, vừa hoàn tác, xoá lùi dấu cách ở chế độ tiếng Anh):
+     * mở lại từ đó nếu được, không thì từ mới chỉ là mảnh dính vào từ trước nên chốt nguyên văn, không học, không sửa.
+     */
+    private fun startWord(allowReopen: Boolean) {
+        fragment = false
+        // Mảnh sau dấu nháy đã có joined lo.
+        if (joined != null) return
+        val before = editor.textBeforeCursor(REOPEN_LOOKBACK) ?: return
+        if (before.isEmpty() || !joinsWord(before.codePointBefore(before.length))) return
+        if (allowReopen && reopenWordBefore(before)) return
+        fragment = true
+        previousWord = null
+    }
+
+    /** Gõ chữ cái ngay sau một từ: soạn tiếp từ đó thay vì từ mới. */
+    private fun reopenWordBefore(before: String): Boolean {
+        if (!isVietnameseActive) return false
         // Không biết vị trí là có thể đang có vùng chọn: chữ gõ vào phải thay vùng chọn chứ không mở lại từ.
         if (editor.cursorPosition() == null) return false
-        val before = editor.textBeforeCursor(REOPEN_LOOKBACK) ?: return false
         val word = wordAtEnd(before) ?: return false
         if (mayBeInsideWord()) return false
-        return reopen(word, before, extra = 0)
+        return reopen(word, before, extra = 0) == Reopen.DONE
     }
 
     /** Xoá lùi dấu cách ngay sau một từ: xoá dấu cách rồi soạn tiếp từ đó. Trả về true nếu đã xoá dấu cách. */
@@ -339,26 +378,30 @@ class InputController(
         val text = before.dropLast(1)
         val word = wordAtEnd(text) ?: return false
         if (editor.cursorPosition() == null || mayBeInsideWord()) return false
-        if (!reopen(word, text, extra = 1)) {
-            // Từ không gõ lại được (thuở) thì vẫn chỉ là một lần xoá lùi bình thường, kể cả bỏ ngữ cảnh từ trước.
+        val result = reopen(word, text, extra = 1)
+        if (result == Reopen.DONE) return true
+        // Từ không gõ lại được (thuở) thì vẫn chỉ là một lần xoá lùi bình thường, kể cả bỏ ngữ cảnh từ trước.
+        // Ô nhập soạn lại hỏng giữa chừng có thể đã xoá cả từ: chỉ xoá dấu cách khi chữ trước con trỏ còn nguyên.
+        val original = before.takeLast(word.length + 1)
+        if (result == Reopen.NOT_RESTORABLE || editor.textBeforeCursor(original.length) == original) {
             editor.replaceBeforeCursor(1, "")
-            previousWord = null
         }
+        previousWord = null
         return true
     }
 
     /** Biến [word] ở cuối [before] cùng [extra] ký tự sau nó (dấu cách) thành vùng soạn chỉ chứa [word]. */
-    private fun reopen(word: String, before: String, extra: Int): Boolean {
-        if (!engine.restore(word)) return false
+    private fun reopen(word: String, before: String, extra: Int): Reopen {
+        if (!engine.restore(word)) return Reopen.NOT_RESTORABLE
         // Tính theo con trỏ thật như chữ vừa đọc; ô nhập không nhận thì soạn tiếp sẽ chèn chữ mới cạnh từ cũ (viêtviệt).
         if (!editor.recomposeBeforeCursor(word.length + extra, word)) {
             engine.reset()
-            return false
+            return Reopen.EDITOR_FAILED
         }
         reopenedWord = word
         joined = null
         previousWord = previousWordBefore(before.dropLast(word.length))
-        return true
+        return Reopen.DONE
     }
 
     /** Từ ở cuối [text] nếu mở lại được: toàn chữ cái, không quá [MAX_REOPEN_LENGTH], biết chắc chỗ bắt đầu. */
@@ -422,18 +465,19 @@ class InputController(
         plain.clear()
         reopenedWord = null
         joined = null
+        fragment = false
     }
 
-    /** Những thao tác chỉ còn ý nghĩa ngay sau lần gõ vừa rồi: hoàn tác, dấu cách tự thêm. */
+    /** Những thao tác chỉ còn ý nghĩa ngay sau lần gõ vừa rồi: hoàn tác, phần đầu của từ có dấu nháy. */
     private fun dropPendingEdits() {
         pendingRevert = null
-        phantomSpace = false
         joined = null
     }
 
     private fun forgetWordState() {
         endWord()
         dropPendingEdits()
+        phantomSpace = false
         previousWord = null
     }
 
@@ -464,6 +508,9 @@ class InputController(
 
     private companion object {
         const val SEPARATORS = ".,!?;:"
+
+        // Dấu đóng ngoặc, đóng nháy: gõ ngay sau gợi ý thì dính vào từ như dấu câu. Dấu mở thì giữ dấu cách trước nó.
+        const val CLOSERS = ")]}\u201D\u2019\u00BB"
 
         // Dấu nháy thẳng, dấu nháy cong (don’t) và dấu nháy dạng chữ (ʼ): đều nằm trong từ.
         const val APOSTROPHES = "'’ʼ"

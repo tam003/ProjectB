@@ -305,9 +305,15 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
 
         override fun cursorPosition(): Int? = cursor.position()
 
+        // Con trỏ và vùng soạn không đổi nên ô nhập không báo gì, tracker cũng không cần ghi.
+        override fun deleteAfterCursor(length: Int) {
+            currentInputConnection?.deleteSurroundingText(0, length)
+        }
+
         // Xoá rồi soạn lại đúng chữ đó, tính từ con trỏ thật, thay cho setComposingRegion theo vị trí tracker đoán.
         // Tracker vẫn ghi vị trí dự đoán: thường là đúng, còn nếu có lần chạm chưa báo thì bản báo của lần chạm sẽ
         // bị coi là dời con trỏ từ bên ngoài và từ được chốt nguyên trạng, chữ trong ô nhập vẫn đúng.
+        // Chữ được ghi lại nên mất định dạng app gắn trên từ đó (link, nhắc tên, gạch chân chính tả): chấp nhận được.
         override fun recomposeBeforeCursor(length: Int, text: String): Boolean {
             val ic = currentInputConnection ?: return false
             ic.beginBatchEdit()

@@ -15,6 +15,9 @@ interface EditorPort {
      */
     fun deleteBackward(before: String? = null)
 
+    /** Xoá [length] ký tự ngay sau con trỏ; con trỏ không đổi. Chỉ gọi khi không có vùng soạn. */
+    fun deleteAfterCursor(length: Int)
+
     fun performEnter()
 
     /** Tối đa [n] ký tự ngay trước con trỏ; null khi không đọc được (mất kết nối, ô nhập trả lời không kịp). */
@@ -29,7 +32,9 @@ interface EditorPort {
     /**
      * Thay [length] ký tự ngay trước con trỏ *thật* bằng vùng soạn [text], trong một lần sửa (mở lại từ đã chốt).
      * Tính theo con trỏ thật chứ không theo vị trí bàn phím đoán: lần chạm chưa kịp báo về sẽ làm vị trí đoán sai chỗ,
-     * còn chữ người gọi vừa đọc thì luôn ở con trỏ thật. Chỉ gọi khi không có vùng soạn. False khi ô nhập không nhận.
+     * còn chữ người gọi vừa đọc thì luôn ở con trỏ thật. Chỉ gọi khi không có vùng soạn.
+     * False khi không chắc đã soạn lại được; có thể ô nhập đã xoá mà chưa đặt vùng soạn, nên người gọi phải đọc lại
+     * trước khi sửa tiếp.
      */
     fun recomposeBeforeCursor(length: Int, text: String): Boolean
 

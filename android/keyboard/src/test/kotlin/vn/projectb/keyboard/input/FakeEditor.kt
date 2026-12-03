@@ -19,8 +19,11 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
     /** Số lần đọc qua IPC mà `ImeEditor` thật sẽ làm (đọc chữ quanh con trỏ, đọc vùng chọn khi xoá lùi). */
     var reads = 0
 
-    /** False giống ô nhập không nhận `recomposeBeforeCursor` (mất kết nối giữa chừng). */
+    /** False giống ô nhập không nhận `recomposeBeforeCursor` (mất kết nối trước khi sửa gì). */
     var acceptsRecompose = true
+
+    /** True giống ô nhập đã xoá chữ nhưng không đặt được vùng soạn (mất kết nối giữa chừng). */
+    var recomposeStopsAfterDelete = false
 
     /** False giống `getTextBeforeCursor`/`getTextAfterCursor` trả null (ô nhập trả lời không kịp). */
     var textBeforeReadable = true
@@ -78,6 +81,11 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         cursor--
     }
 
+    override fun deleteAfterCursor(length: Int) {
+        check(composeStart < 0) { "deleteAfterCursor khi còn vùng soạn '$composing'" }
+        buffer.delete(cursor, minOf(buffer.length, cursor + length))
+    }
+
     override fun performEnter() {
         enterCount++
     }
@@ -98,6 +106,11 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         check(composeStart < 0) { "recomposeBeforeCursor khi còn vùng soạn '$composing'" }
         if (!acceptsRecompose) return false
         val start = cursor - length
+        if (recomposeStopsAfterDelete) {
+            buffer.delete(start, cursor)
+            cursor = start
+            return false
+        }
         buffer.replace(start, cursor, text)
         composeStart = start
         composeEnd = start + text.length

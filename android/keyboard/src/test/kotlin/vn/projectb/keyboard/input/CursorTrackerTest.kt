@@ -240,11 +240,11 @@ class CursorTrackerTest {
         val tracker = tracker()
         tracker.reset(0, 0)
         tracker.onCommit("xin ")
-        tracker.onDeleteBackward(1)
-        tracker.onSetComposingRegion(0, 3)
+        // recomposeBeforeCursor: xoá "xin " rồi soạn lại "xin" trong một batch edit.
+        tracker.onDeleteBackward(4)
+        tracker.onSetComposing("xin")
         tracker.onSetComposing("xinh")
         assertFalse(tracker.isExternalMove(4, 4, -1, -1))
-        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
         assertFalse(tracker.isExternalMove(3, 3, 0, 3))
         assertFalse(tracker.isExternalMove(4, 4, 0, 4))
     }
@@ -259,20 +259,5 @@ class CursorTrackerTest {
         // Ô nhập gộp batch edit nên chỉ báo vị trí cuối.
         assertFalse(tracker.isExternalMove(3, 3, -1, -1))
         assertEquals(3, tracker.position())
-    }
-
-    @Test
-    fun composingRegionIsNormalisedLikeTheEditor() {
-        val tracker = tracker()
-        tracker.reset(3, 3)
-        // Ô nhập đảo đầu cuối bị ngược.
-        tracker.onSetComposingRegion(3, 0)
-        assertFalse(tracker.isExternalMove(3, 3, 0, 3))
-        // Vùng rỗng là bỏ vùng soạn.
-        tracker.onSetComposingRegion(2, 2)
-        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
-        // Đầu âm bị kẹp về 0.
-        tracker.onSetComposingRegion(-2, 3)
-        assertFalse(tracker.isExternalMove(3, 3, 0, 3))
     }
 }
