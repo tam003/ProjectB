@@ -1487,11 +1487,23 @@ cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit 
 **Files:**
 - Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Suggester.kt`
 - Create: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/TestDictionaries.kt`
+- Modify: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Toneless.kt` (`stripTones`, `toneOf`)
+- Modify: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Dictionary.kt` (`strippedMatches`, `keepTies`, `keyOf`, `idsWithKey`, `forEachNext`, `scaledFrequency`)
+- Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/VietnameseText.kt` (`withToneStyle`, `isSyllable` loại dấu đặt sai chỗ)
 - Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/SuggesterTest.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/DictionaryTest.kt`, `TonelessTest.kt`, `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/VietnameseTextTest.kt` (thêm test)
 
 **Phụ thuộc:** Task 4, 5. Song song được với Task 9, 11.
 
 Điểm của một ứng viên từ từ điển: `tần_suất/255 + 1.5 · bigram/255 + 0.3 · ln(1 + số lần người dùng gõ) + 0.6 · ln(1 + số lần người dùng gõ sau từ trước)`, cộng 0.2 nếu trùng đúng chữ đang gõ. Từ chỉ có trong dữ liệu người dùng: `0.4 + phần người dùng`. Đoán từ tiếp theo: `1.5 · bigram/255 + 0.25 · tần_suất/255 + phần người dùng`.
+
+Lấy ứng viên (sửa sau lần soát trên từ điển thật):
+
+- Khớp tiền tố có dấu; chữ gõ chưa có dấu nào thì khớp theo khoá không dấu (`khong` → `không`); chữ gõ có dấu phụ (ơ, ư, â, ê, ô, ă, đ) mà chưa có dấu thanh thì khớp theo dạng đã bỏ dấu thanh (`đươ` → `được`, `đường`, vì Telex/VNI gõ dấu thanh sau cùng).
+- Mỗi nguồn lấy 8 từ tần suất cao nhất, **giữ cả các từ đồng hạng ở chỗ cắt** (tối đa 32) để chỗ cắt không chọn theo thứ tự chữ cái trước khi cộng bigram và dữ liệu học.
+- Có từ trước thì xét thêm **cả hàng bigram** của từ trước: từ sau nào khớp chữ đang gõ (có dấu, không dấu hoặc bỏ dấu thanh) đều vào danh sách, dù hiếm hơn 8 từ kia (`chúng t` → `tôi`, `bóng d` → `đá`).
+- Từ điển lưu một kiểu đặt dấu (kiểu cũ: `hòa`, `khỏe`, `thủy`, xem Task 9). `Suggester.newToneStyle` (mặc định `false`, như `KeyboardSettings.newToneStyle`) viết lại gợi ý theo kiểu mới (`hoà`, `khoẻ`, `thuỷ`). Chữ gõ và dữ liệu người dùng được đưa về kiểu cũ để tra, tra cả chữ gõ nguyên văn (gõ kiểu mới `hoà` vẫn ra `hoàn`). Dữ liệu học tra theo kiểu của người dùng.
+- Chữ gõ không dấu trùng một từ (`cam`) không được cộng 0.2 nếu có từ cùng khoá không dấu phổ biến gấp 2 lần trở lên (`cảm`); chữ gõ vẫn luôn có ô riêng.
 
 - [ ] **Step 1: `TestDictionaries.kt` (dựng từ điển nhỏ cho test)**
 
@@ -1602,24 +1614,483 @@ class SuggesterTest {
     }
 
     @Test
+    fun bigramSuccessorBeyondTheFrequencyCutIsKept() {
+        // "tôi" hiếm hơn 8 từ bắt đầu bằng t khác, nhưng là từ hay đi sau "chúng" nhất.
+        val common = listOf("trong", "thì", "theo", "tại", "từ", "thành", "tới", "trên").associateWith { 5000L }
+        val dict = dictOf(common + mapOf("chúng" to 900L, "tôi" to 300L), mapOf(("chúng" to "tôi") to 200L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertEquals("tôi", s.suggest("chúng", "t", Language.VI).first().text)
+    }
+
+    @Test
+    fun vowelMarksWithoutToneStillMatch() {
+        val dict = dictOf(mapOf("được" to 9000L, "đường" to 4000L, "đưa" to 3000L, "dương" to 2000L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertEquals(listOf("được", "đường", "đươ"), s.suggest(null, "đươ", Language.VI).map { it.text })
+        assertEquals("được", s.suggest(null, "đươc", Language.VI).first().text)
+    }
+
+    @Test
+    fun suggestionsFollowTheUserToneStyle() {
+        val dict = dictOf(mapOf("hòa" to 900L, "hoàn" to 800L, "khỏe" to 700L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertEquals("hòa", s.suggest(null, "hoa", Language.VI).first().text)
+        s.newToneStyle = true
+        assertEquals(listOf("hoà", "hoàn", "hoa"), s.suggest(null, "hoa", Language.VI).map { it.text })
+        // Gõ kiểu mới "hoà" vẫn khớp cả "hòa" (từ trọn vẹn) lẫn "hoàn" (đang gõ dở).
+        assertEquals(listOf("hoà", "hoàn"), s.suggest(null, "hoà", Language.VI).map { it.text })
+        assertEquals("khoẻ", s.suggest(null, "khoe", Language.VI).first().text)
+    }
+
+    @Test
+    fun exactMatchBonusYieldsToFarMoreCommonAccentedWord() {
+        val dict = dictOf(mapOf("cam" to 1500L, "cảm" to 6500L, "ban" to 7000L, "bạn" to 10000L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertEquals(listOf("cảm", "cam"), s.suggest(null, "cam", Language.VI).map { it.text })
+        assertEquals(listOf("ban", "bạn"), s.suggest(null, "ban", Language.VI).map { it.text })
+    }
+
+    @Test
+    fun correctionsRankBelowRealCompletions() {
+        val dict = dictOf(mapOf("for" to 60_000L, "work" to 4_700L, "world" to 4_000L, "or" to 30_000L))
+        val s = Suggester().apply { english = dict }
+        assertEquals(listOf("work", "world", "wor"), s.suggest(null, "wor", Language.EN).map { it.text })
+    }
+
+    @Test
     fun noDictionaryStillOffersTypedWord() {
         assertEquals(listOf(Suggestion("abc", SuggestionKind.TYPED, 0.0)), Suggester().suggest(null, "abc", Language.VI))
     }
 }
 ```
 
+Thêm vào `DictionaryTest.kt`:
+
+```kotlin
+    @Test
+    fun strippedPrefixKeepsVowelMarks() {
+        val dict = build(mapOf("được" to 900L, "đường" to 500L, "đuổi" to 300L, "dương" to 200L, "đưa" to 100L), emptyMap())
+        assertEquals(listOf("được", "đường"), dict.strippedMatches("đươ", 5).map(dict::word))
+        assertEquals(listOf("được"), dict.strippedMatches("đươc", 5).map(dict::word))
+        assertEquals(listOf("dương"), dict.strippedMatches("dươ", 5).map(dict::word))
+    }
+
+    @Test
+    fun keepTiesKeepsEveryCandidateAtTheCutoff() {
+        val dict = build(mapOf("ta" to 50L, "tb" to 50L, "tc" to 50L, "td" to 100L), emptyMap())
+        assertEquals(listOf("td", "ta"), dict.completions("t", 2).map(dict::word))
+        assertEquals(listOf("td", "ta", "tb", "tc"), dict.completions("t", 2, keepTies = true).map(dict::word))
+        assertEquals(4, dict.tonelessMatches("t", 2, keepTies = true).size)
+    }
+
+    @Test
+    fun exposesKeysAndBigramRows() {
+        val dict = sample()
+        assertEquals("khong", dict.keyOf(dict.idOf("không")))
+        val row = ArrayList<String>()
+        dict.forEachNext(dict.idOf("không")) { id, _ -> row += dict.word(id) }
+        assertEquals(setOf("có", "là"), row.toSet())
+        dict.forEachNext(-1) { _, _ -> error("không được gọi") }
+        assertEquals(setOf("không", "khống"), dict.idsWithKey("khong").map(dict::word).toSet())
+    }
+```
+
+Thêm vào `TonelessTest.kt` (thêm `import kotlin.test.assertTrue`):
+
+```kotlin
+    @Test
+    fun stripsOnlyToneMarks() {
+        assertEquals("đươc", Toneless.stripTones("được"))
+        assertEquals("ngươi", Toneless.stripTones("người"))
+        assertEquals("viêt", Toneless.stripTones("việt"))
+        assertEquals("ĐƯƠC", Toneless.stripTones("ĐƯỢC"))
+        assertEquals("the", Toneless.stripTones("the"))
+    }
+
+    @Test
+    fun findsToneMark() {
+        assertEquals(null, Toneless.toneOf("đươc"))
+        assertEquals(null, Toneless.toneOf("khong"))
+        assertEquals(Toneless.toneOf("cái"), Toneless.toneOf("kái"))
+        assertTrue(Toneless.toneOf("cái") != Toneless.toneOf("cài"))
+        assertTrue(Toneless.toneOf("được") != null)
+    }
+```
+
+Thêm vào `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/VietnameseTextTest.kt`:
+
+```kotlin
+    @Test
+    fun rejectsMisplacedTone() {
+        // Dấu phải nằm ở chỗ kiểu cũ hoặc kiểu mới đặt: qúy, hóan, muà là viết sai.
+        listOf("qúy", "hóan", "muà", "gía", "tóan").forEach { assertFalse(VietnameseText.isSyllable(it), "word=$it") }
+        listOf("hòa", "hoà", "khỏe", "khoẻ", "thủy", "thuỷ", "quý", "hoán", "của", "giá").forEach {
+            assertTrue(VietnameseText.isSyllable(it), "word=$it")
+        }
+    }
+
+    @Test
+    fun movesToneToRequestedStyle() {
+        assertEquals("hoà", VietnameseText.withToneStyle("hòa", newStyle = true))
+        assertEquals("hòa", VietnameseText.withToneStyle("hoà", newStyle = false))
+        assertEquals("khoẻ", VietnameseText.withToneStyle("khỏe", newStyle = true))
+        assertEquals("thủy", VietnameseText.withToneStyle("thuỷ", newStyle = false))
+        assertEquals("Hoà", VietnameseText.withToneStyle("Hòa", newStyle = true))
+        assertEquals("hoàn", VietnameseText.withToneStyle("hoàn", newStyle = true))
+        assertEquals("không", VietnameseText.withToneStyle("không", newStyle = true))
+        // Không phải âm tiết thì để nguyên, không dời dấu của chữ nước ngoài.
+        listOf("café", "qúy", "the", "", "hoa").forEach { assertEquals(it, VietnameseText.withToneStyle(it, newStyle = true)) }
+    }
+```
+
 - [ ] **Step 3: Chạy test, xác nhận fail**
 
-Run: `GW :core:suggest:test`
-Expected: FAIL, lỗi biên dịch `Unresolved reference 'Suggester'`.
+Run: `GW :core:vietnamese:test :core:suggest:test`
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'Suggester'`, `'strippedMatches'`, `'withToneStyle'`.
 
-- [ ] **Step 4: `Suggester.kt`**
+- [ ] **Step 4: `Toneless.kt`, `Dictionary.kt`, `VietnameseText.kt`, `Suggester.kt`**
+
+`Toneless.kt` (thay cả file):
+
+```kotlin
+package vn.projectb.suggest
+
+import java.text.Normalizer
+import java.util.Locale
+
+/** Khoá để khớp khi người dùng chưa gõ dấu: chữ thường, bỏ dấu thanh và dấu phụ, đ → d. */
+object Toneless {
+    fun key(word: String): String {
+        val decomposed = Normalizer.normalize(word.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        val out = StringBuilder(decomposed.length)
+        for (c in decomposed) {
+            when {
+                c in '̀'..'ͯ' -> Unit
+                c == 'đ' -> out.append('d')
+                else -> out.append(c)
+            }
+        }
+        return out.toString()
+    }
+
+    /** Bỏ dấu thanh, giữ dấu phụ (ơ, ư, â, ê, ô, ă, đ): người gõ Telex/VNI thường gõ dấu thanh sau cùng (đươ → được). */
+    fun stripTones(word: String): String {
+        var out: StringBuilder? = null
+        for (i in word.indices) {
+            val plain = TONED[word[i]]?.first ?: continue
+            if (out == null) out = StringBuilder(word)
+            out.setCharAt(i, plain)
+        }
+        return out?.toString() ?: word
+    }
+
+    /** Dấu thanh (dạng dấu kết hợp U+0300...) có trong [word], null nếu không có. Chữ phải ở dạng NFC. */
+    fun toneOf(word: String): Char? {
+        for (c in word) TONED[c]?.let { return it.second }
+        return null
+    }
+
+    // Chỉ năm dấu thanh; dấu phụ (U+0302 mũ, U+0306 trăng, U+031B móc) là một phần của chữ cái.
+    private val TONE_MARKS = charArrayOf('̀', '́', '̃', '̉', '̣')
+
+    /** Chữ có dấu thanh → (chữ đã bỏ dấu thanh, dấu thanh). Dựng một lần cho cả dải Latin mở rộng của tiếng Việt. */
+    private val TONED: Map<Char, Pair<Char, Char>> = buildMap {
+        for (code in 0x00C0..0x1EF9) {
+            val c = code.toChar()
+            val decomposed = Normalizer.normalize(c.toString(), Normalizer.Form.NFD)
+            val tone = decomposed.firstOrNull { it in TONE_MARKS } ?: continue
+            val rest = Normalizer.normalize(decomposed.filterNot { it in TONE_MARKS }, Normalizer.Form.NFC)
+            if (rest.length == 1) put(c, rest[0] to tone)
+        }
+    }
+}
+```
+
+`Dictionary.kt` (thay cả file; định dạng file không đổi, chỉ thêm hàm tra):
+
+```kotlin
+package vn.projectb.suggest
+
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.io.InputStream
+import kotlin.math.ln
+
+/** Từ điển chỉ đọc, nạp hết vào mảng. Đọc từ nhiều luồng được vì không đổi sau khi nạp. */
+class Dictionary private constructor(
+    private val words: Array<String>,
+    private val freqs: ByteArray,
+    private val keys: Array<String>,
+    private val keyIds: IntArray,
+    private val bigramStart: IntArray,
+    private val bigramNext: IntArray,
+    private val bigramScores: ByteArray,
+    private val lnMaxCount: Double,
+) {
+    val size: Int get() = words.size
+
+    private val keyById: Array<String> = Array(words.size) { "" }.also { byId -> keys.forEachIndexed { i, key -> byId[keyIds[i]] = key } }
+
+    /** Mọi ký tự có trong từ điển: bảng chữ để sinh ứng viên sửa lỗi gõ (tiếng Việt cần cả chữ có dấu). */
+    val alphabet: CharArray by lazy { words.flatMapTo(sortedSetOf()) { it.asIterable() }.toCharArray() }
+
+    fun word(id: Int): String = words[id]
+
+    /** 1..255 theo log của số lần xuất hiện. */
+    fun frequency(id: Int): Int = freqs[id].toInt() and 0xFF
+
+    /** Số lần xuất hiện gần đúng trong kho văn bản, dựng lại từ byte tần suất. */
+    fun approxCount(id: Int): Double = LogScale.toCount(frequency(id), lnMaxCount)
+
+    /** [count] (có thể đã nhân hệ số) đổi về thang 0..1 của [frequency]/255, để so với điểm của từ khác. */
+    fun scaledFrequency(count: Double): Double {
+        if (count <= 1.0 || lnMaxCount <= 0.0) return 1.0 / 255
+        return ((1 + 254 * ln(count) / lnMaxCount) / 255).coerceIn(1.0 / 255, 1.0)
+    }
+
+    fun idOf(word: String): Int {
+        val i = words.binarySearch(word)
+        return if (i >= 0) i else -1
+    }
+
+    /**
+     * Id các từ bắt đầu đúng bằng [prefix] (có dấu), tần suất giảm dần. [keepTies]: giữ thêm mọi từ cùng tần suất với
+     * từ cuối cùng lọt vào [limit], để chỗ cắt không chọn theo thứ tự chữ cái trước khi bigram và dữ liệu học được cộng.
+     */
+    fun completions(prefix: String, limit: Int, keepTies: Boolean = false): List<Int> {
+        val from = lowerBound(words, prefix)
+        var to = from
+        while (to < words.size && words[to].startsWith(prefix)) to++
+        return top(limit, keepTies, from, to, { it }, null)
+    }
+
+    /** Id các từ có khoá không dấu bắt đầu bằng [prefix] (khong → không, khống), tần suất giảm dần. */
+    fun tonelessMatches(prefix: String, limit: Int, keepTies: Boolean = false): List<Int> {
+        val (from, to) = keyRange(prefix)
+        return top(limit, keepTies, from, to, { keyIds[it] }, null)
+    }
+
+    /**
+     * Id các từ mà bỏ dấu thanh (giữ ơ, ư, â, ê, ô, ă, đ) thì bắt đầu bằng [prefix] (đươ → được, đường), tần suất giảm
+     * dần. [prefix] không được có dấu thanh.
+     */
+    fun strippedMatches(prefix: String, limit: Int, keepTies: Boolean = false): List<Int> {
+        val (from, to) = keyRange(Toneless.key(prefix))
+        return top(limit, keepTies, from, to, { keyIds[it] }) { Toneless.stripTones(words[it]).startsWith(prefix) }
+    }
+
+    /** Khoá không dấu của từ [id]. */
+    fun keyOf(id: Int): String = keyById[id]
+
+    /** Mọi id có khoá không dấu đúng bằng [key] (khong → không, khống). */
+    fun idsWithKey(key: String): List<Int> {
+        val out = ArrayList<Int>(4)
+        var i = lowerBound(keys, key)
+        while (i < keys.size && keys[i] == key) out += keyIds[i++]
+        return out
+    }
+
+    /** Gọi [action] với (id từ sau, điểm) của mọi bigram bắt đầu bằng [prevId]; không gọi gì nếu [prevId] không hợp lệ. */
+    fun forEachNext(prevId: Int, action: (nextId: Int, score: Int) -> Unit) {
+        if (prevId !in words.indices) return
+        for (i in bigramStart[prevId] until bigramStart[prevId + 1]) action(bigramNext[i], bigramScores[i].toInt() and 0xFF)
+    }
+
+    private fun keyRange(prefix: String): Pair<Int, Int> {
+        val from = lowerBound(keys, prefix)
+        var to = from
+        while (to < keys.size && keys[to].startsWith(prefix)) to++
+        return from to to
+    }
+
+    /** [limit] id tần suất cao nhất trong vị trí [from, to) (đổi ra id bằng [idAt], lọc bằng [accept]). */
+    private fun top(limit: Int, keepTies: Boolean, from: Int, to: Int, idAt: (Int) -> Int, accept: ((Int) -> Boolean)?): List<Int> {
+        val top = TopK(limit)
+        for (i in from until to) {
+            val id = idAt(i)
+            if (accept == null || accept(id)) top.offer(id, frequency(id))
+        }
+        val ids = top.ids()
+        if (!keepTies || ids.size < limit || ids.isEmpty()) return ids
+        val cutoff = frequency(ids.last())
+        val out = ArrayList(ids)
+        for (i in from until to) {
+            if (out.size >= limit * MAX_TIE_FACTOR) break
+            val id = idAt(i)
+            if (frequency(id) == cutoff && id !in ids && (accept == null || accept(id))) out += id
+        }
+        return out
+    }
+
+    /** Đúng nếu có từ mà khoá không dấu đúng bằng [key] (hoc → học). */
+    fun hasTonelessKey(key: String): Boolean {
+        val i = lowerBound(keys, key)
+        return i < keys.size && keys[i] == key
+    }
+
+    /** Điểm 1..255 của cặp ([prevId], [nextId]); 0 nếu không có hoặc [prevId] không phải id trong từ điển. */
+    fun bigramScore(prevId: Int, nextId: Int): Int {
+        if (prevId !in words.indices) return 0
+        val i = bigramNext.binarySearch(nextId, bigramStart[prevId], bigramStart[prevId + 1])
+        return if (i >= 0) bigramScores[i].toInt() and 0xFF else 0
+    }
+
+    /** (id từ sau, điểm) của những từ hay đi sau [prevId] nhất; rỗng nếu [prevId] không phải id trong từ điển. */
+    fun nextWords(prevId: Int, limit: Int): List<Pair<Int, Int>> {
+        if (prevId !in words.indices) return emptyList()
+        val top = TopK(limit)
+        for (i in bigramStart[prevId] until bigramStart[prevId + 1]) top.offer(bigramNext[i], bigramScores[i].toInt() and 0xFF)
+        return top.entries()
+    }
+
+    companion object {
+        /** Không đóng [input]. Đọc hết vào bộ nhớ để biết độ dài file trước khi tin các con số trong đó. */
+        fun load(input: InputStream): Dictionary = load(input.readBytes())
+
+        /**
+         * Ném [IOException] nếu không phải file `.dict`, file bị cắt, hoặc số liệu trong file sai. Mọi số đếm, vị trí
+         * và id đều được kiểm trước khi cấp mảng: IME chỉ bắt [IOException], file hỏng không được làm sập bàn phím
+         * (cấp mảng âm, hết bộ nhớ) hay để lại id sai gây lỗi lúc tra.
+         */
+        fun load(bytes: ByteArray): Dictionary {
+            val stream = ByteArrayInputStream(bytes)
+            val data = DataInputStream(stream)
+            if (data.readInt() != DictionaryWriter.MAGIC) throw IOException("Không phải file từ điển ProjectB")
+            val version = data.readShort().toInt()
+            if (version != DictionaryWriter.VERSION) throw IOException("Không hỗ trợ từ điển phiên bản $version")
+            val lnMax = data.readFloat().toDouble()
+            val n = data.readInt()
+            checkCount("n", n, stream.available(), WORD_MIN_BYTES)
+            val words = Array(n) { "" }
+            val freqs = ByteArray(n)
+            for (i in 0 until n) {
+                words[i] = data.readUTF()
+                freqs[i] = data.readByte()
+            }
+            val k = data.readInt()
+            if (k != n) throw IOException("Số khoá không dấu ($k) khác số từ ($n)")
+            checkCount("k", k, stream.available(), KEY_MIN_BYTES)
+            val keys = Array(k) { "" }
+            val keyIds = IntArray(k)
+            for (i in 0 until k) {
+                keys[i] = data.readUTF()
+                keyIds[i] = checkId(data.readInt(), n)
+            }
+            val m = data.readInt()
+            if (m < 0) throw IOException("Số bigram âm: $m")
+            // Còn (n + 1) vị trí bắt đầu, mỗi cái 4 byte, rồi m bigram.
+            val afterStarts = stream.available() - 4L * (n + 1L)
+            if (afterStarts < 0 || m > afterStarts / BIGRAM_BYTES) throw IOException("Số bigram $m vượt quá độ dài file")
+            val start = IntArray(n + 1) { data.readInt() }
+            if (start[0] != 0 || start[n] != m) throw IOException("Vị trí bigram phải bắt đầu ở 0 và kết thúc ở $m")
+            for (i in 1..n) if (start[i] < start[i - 1]) throw IOException("Vị trí bigram giảm ở id $i")
+            val next = IntArray(m)
+            val scores = ByteArray(m)
+            for (i in 0 until m) {
+                next[i] = checkId(data.readInt(), n)
+                scores[i] = data.readByte()
+            }
+            return Dictionary(words, freqs, keys, keyIds, start, next, scores, lnMax)
+        }
+
+        // Mỗi mục ít nhất: từ = 2 byte độ dài UTF + 1 byte tần suất; khoá = 2 byte độ dài + 4 byte id; bigram = 4 + 1.
+        private const val WORD_MIN_BYTES = 3
+        private const val KEY_MIN_BYTES = 6
+        private const val BIGRAM_BYTES = 5
+
+        // Trần cho số từ đồng hạng giữ thêm: tiền tố ngắn có thể có hàng trăm từ hiếm cùng tần suất.
+        private const val MAX_TIE_FACTOR = 4
+
+        private fun checkCount(name: String, count: Int, remaining: Int, minBytes: Int) {
+            if (count < 0 || count > remaining / minBytes) throw IOException("Số mục $name = $count không khớp độ dài file")
+        }
+
+        private fun checkId(id: Int, n: Int): Int {
+            if (id !in 0 until n) throw IOException("Id $id nằm ngoài [0, $n)")
+            return id
+        }
+
+        private fun lowerBound(sorted: Array<String>, key: String): Int {
+            var low = 0
+            var high = sorted.size
+            while (low < high) {
+                val mid = (low + high) ushr 1
+                if (sorted[mid] < key) low = mid + 1 else high = mid
+            }
+            return low
+        }
+    }
+}
+```
+
+`android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/VietnameseText.kt` (thay cả file):
+
+```kotlin
+package vn.projectb.vietnamese
+
+import java.text.Normalizer
+
+/** Tiện ích trên chữ đã viết (không phải phím đang gõ), cho module gợi ý và công cụ dựng từ điển. */
+object VietnameseText {
+    /** Đúng nếu [word] là một âm tiết tiếng Việt trọn vẹn, viết đúng chính tả, tối đa một dấu thanh. */
+    fun isSyllable(word: String): Boolean = parse(word) != null
+
+    /**
+     * [word] với dấu thanh đặt theo kiểu mới ([newStyle], hoà, khoẻ, thuý) hoặc kiểu cũ (hòa, khỏe, thúy). Chữ không
+     * phải âm tiết thì trả nguyên: dời dấu của chữ nước ngoài (café) sẽ làm hỏng chữ.
+     */
+    fun withToneStyle(word: String, newStyle: Boolean): String {
+        if (word.all { it < '' }) return word
+        val (letters, tone) = parse(word) ?: return word
+        return TonePlacement.render(letters, tone, newStyle)
+    }
+
+    /** Chữ cái và dấu thanh của [word] nếu đó là âm tiết trọn vẹn với dấu đặt đúng chỗ (kiểu cũ hoặc mới), không thì null. */
+    private fun parse(word: String): Pair<List<Letter>, Tone>? {
+        // Chữ dán vào hoặc từ kho văn bản có thể ở dạng tách dấu (NFD): ghép lại để mỗi chữ cái là một ký tự.
+        val text = Normalizer.normalize(word, Normalizer.Form.NFC)
+        if (text.isEmpty() || text.length > MAX_SYLLABLE_LENGTH) return null
+        var tone = Tone.NONE
+        var tonePosition = -1
+        val letters = ArrayList<Letter>(text.length)
+        for (c in text) {
+            val (letter, letterTone) = VietChars.decompose(c)
+            if (letter.base !in 'a'..'z') return null
+            if (letterTone != Tone.NONE) {
+                if (tone != Tone.NONE) return null
+                tone = letterTone
+                tonePosition = letters.size
+            }
+            letters += letter
+        }
+        if (!SyllableValidator.isComplete(letters, tone)) return null
+        if (tone != Tone.NONE) {
+            // qúy, hóan: kho văn bản có những lỗi đặt dấu này, không được lọt vào từ điển như một từ riêng.
+            val nucleus = Nucleus.find(letters) ?: return null
+            val old = TonePlacement.position(letters, nucleus, newStyle = false)
+            val new = TonePlacement.position(letters, nucleus, newStyle = true)
+            if (tonePosition != old && tonePosition != new) return null
+        }
+        return letters to tone
+    }
+
+    /** Chuỗi phím chuẩn để gõ ra [word] bằng [method] (Telex: đ → dd, ô → oo, dấu thanh ở cuối). */
+    fun encodeKeys(word: String, method: InputMethod): String = Encoder.encode(word, method).joinToString("")
+
+    // nghiêng, nghiệp: âm tiết dài nhất có 7 chữ cái.
+    private const val MAX_SYLLABLE_LENGTH = 7
+}
+```
+
+`Suggester.kt`:
 
 ```kotlin
 package vn.projectb.suggest
 
 import java.util.Locale
 import kotlin.math.ln
+import vn.projectb.vietnamese.VietnameseText
 
 /** Gợi ý từ và đoán từ tiếp theo. Gọi từ luồng chính; riêng hai từ điển được gán từ luồng nền khi nạp xong. */
 class Suggester(var user: UserStore = InMemoryUserStore()) {
@@ -1630,48 +2101,96 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
     var english: Dictionary? = null
 
     /**
+     * Kiểu đặt dấu của người dùng (mặc định kiểu cũ, như `KeyboardSettings.newToneStyle`). Từ điển lưu một kiểu duy
+     * nhất (kiểu cũ: hòa, khỏe, thủy); gợi ý và tự sửa được viết lại theo kiểu này (hoà, khoẻ, thuỷ).
+     */
+    @Volatile
+    var newToneStyle: Boolean = false
+
+    /**
      * Tối đa [MAX_SUGGESTIONS] gợi ý, tốt nhất đứng đầu. [composing] rỗng thì đoán từ sau [previousWord].
      * [includeEnglish]: đang gõ tiếng Việt mà chữ đang soạn không phải tiếng Việt thì gợi ý cả từ tiếng Anh.
      */
     fun suggest(previousWord: String?, composing: String, language: Language, includeEnglish: Boolean = false): List<Suggestion> {
-        val prev = previousWord?.lowercase(Locale.ROOT)
+        val prev = previousWord?.let { canonical(it.lowercase(Locale.ROOT)) }
         val dictionaries = dictionaries(language, includeEnglish)
         if (composing.isEmpty()) return predictNext(prev, dictionaries)
-        val typed = composing.lowercase(Locale.ROOT)
-        val pool = Pool()
-        val accentFree = Toneless.key(typed) == typed
+        val raw = composing.lowercase(Locale.ROOT)
+        val typed = canonical(raw)
+        // Người gõ kiểu mới đang ở "hoà" có thể sắp gõ "hoàn": tra cả chữ gõ nguyên văn lẫn dạng chuẩn của từ điển.
+        val prefixes = if (raw == typed) listOf(typed) else listOf(typed, raw)
+        val typedKey = Toneless.key(typed)
+        val match = when {
+            typedKey == typed -> Match.TONELESS
+            Toneless.toneOf(typed) == null -> Match.STRIPPED
+            else -> Match.EXACT
+        }
+        val pool = Pool(exactBonus(language, typed))
         for (dict in dictionaries) {
             val prevId = prev?.let(dict::idOf) ?: -1
-            for (id in dict.completions(typed, CANDIDATES)) {
-                pool.offer(dict.word(id), kindFor(dict.word(id), typed), score(dict, id, prevId, prev))
+            val offer = { id: Int -> pool.offer(canonical(dict.word(id)), typed, score(dict, id, prevId, prev)) }
+            for (prefix in prefixes) dict.completions(prefix, CANDIDATES, keepTies = true).forEach(offer)
+            when (match) {
+                // Chưa gõ dấu nào thì khớp cả từ có dấu (khong → không, khống).
+                Match.TONELESS -> dict.tonelessMatches(typed, CANDIDATES, keepTies = true).forEach(offer)
+                // Có dấu phụ mà chưa có dấu thanh: Telex/VNI gõ dấu thanh sau cùng (đươ → được, đường).
+                Match.STRIPPED -> dict.strippedMatches(typed, CANDIDATES, keepTies = true).forEach(offer)
+                Match.EXACT -> Unit
             }
-            // Chưa gõ dấu nào thì khớp cả từ có dấu (khong → không, khống).
-            if (accentFree) {
-                for (id in dict.tonelessMatches(typed, CANDIDATES)) {
-                    pool.offer(dict.word(id), kindFor(dict.word(id), typed), score(dict, id, prevId, prev))
-                }
-            }
+            // Từ hay đi sau từ trước có thể hiếm hơn mọi từ lọt vào CANDIDATES (chúng t → tôi): xét cả hàng bigram.
+            dict.forEachNext(prevId) { id, _ -> if (matches(dict, id, prefixes, typed, typedKey, match)) offer(id) }
         }
-        for (word in user.completions(typed, CANDIDATES)) pool.offer(word, kindFor(word, typed), USER_BASE + userBoost(prev, word))
-        val ranked = pool.ranked().take(MAX_SUGGESTIONS).map { it.copy(text = CasePattern.apply(composing, it.text)) }
+        for (word in user.completions(raw, CANDIDATES)) {
+            val key = canonical(word)
+            pool.offer(key, typed, USER_BASE + userBoost(prev, key))
+        }
+        val ranked = pool.ranked().take(MAX_SUGGESTIONS).map {
+            it.copy(text = if (it.kind == SuggestionKind.TYPED) composing else CasePattern.apply(composing, styled(it.text)))
+        }
         // Luôn có chính chữ đang gõ để người dùng giữ nguyên được, nhất là khi chữ đó sắp bị tự sửa.
         if (ranked.any { it.kind == SuggestionKind.TYPED }) return ranked
         return ranked.take(MAX_SUGGESTIONS - 1) + Suggestion(composing, SuggestionKind.TYPED, 0.0)
     }
 
+    private enum class Match { TONELESS, STRIPPED, EXACT }
+
     private fun predictNext(prev: String?, dictionaries: List<Dictionary>): List<Suggestion> {
         if (prev == null) return emptyList()
-        val pool = Pool()
+        val pool = Pool(0.0)
         for (dict in dictionaries) {
             val prevId = dict.idOf(prev)
             if (prevId < 0) continue
-            for ((id, bigram) in dict.nextWords(prevId, CANDIDATES)) {
-                val word = dict.word(id)
+            for ((id, bigram) in nextWords(dict, prevId)) {
+                val word = canonical(dict.word(id))
                 pool.offer(word, SuggestionKind.NEXT, W_BIGRAM * bigram / 255.0 + W_NEXT_FREQ * dict.frequency(id) / 255.0 + userBoost(prev, word))
             }
         }
-        for (word in user.nextWords(prev, CANDIDATES)) pool.offer(word, SuggestionKind.NEXT, USER_BASE + userBoost(prev, word))
-        return pool.ranked().take(MAX_SUGGESTIONS)
+        for (word in user.nextWords(styled(prev), CANDIDATES)) {
+            val key = canonical(word)
+            pool.offer(key, SuggestionKind.NEXT, USER_BASE + userBoost(prev, key))
+        }
+        return pool.ranked().take(MAX_SUGGESTIONS).map { it.copy(text = styled(it.text)) }
+    }
+
+    /** Bigram mạnh nhất sau [prevId], giữ cả các từ đồng hạng ở chỗ cắt để phần người dùng quyết định thứ tự. */
+    private fun nextWords(dict: Dictionary, prevId: Int): List<Pair<Int, Int>> {
+        val top = dict.nextWords(prevId, CANDIDATES)
+        if (top.size < CANDIDATES) return top
+        val cutoff = top.last().second
+        val out = ArrayList(top)
+        val seen = top.mapTo(HashSet()) { it.first }
+        dict.forEachNext(prevId) { id, score -> if (score == cutoff && id !in seen && out.size < CANDIDATES * MAX_TIE_FACTOR) out += id to score }
+        return out
+    }
+
+    private fun matches(dict: Dictionary, id: Int, prefixes: List<String>, typed: String, typedKey: String, match: Match): Boolean {
+        val word = dict.word(id)
+        if (prefixes.any { word.startsWith(it) }) return true
+        return when (match) {
+            Match.TONELESS -> dict.keyOf(id).startsWith(typed)
+            Match.STRIPPED -> dict.keyOf(id).startsWith(typedKey) && Toneless.stripTones(word).startsWith(typed)
+            Match.EXACT -> false
+        }
     }
 
     private fun dictionaries(language: Language, includeEnglish: Boolean): List<Dictionary> = when (language) {
@@ -1679,26 +2198,53 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         Language.EN -> listOfNotNull(english)
     }
 
+    /**
+     * Chữ không dấu trùng một từ trong từ điển (ban, cam) được cộng [EXACT_BONUS] để người dùng gõ đúng chữ đó không bị
+     * lấn. Trừ khi có từ cùng khoá thông dụng hơn hẳn (cam → cảm): khi đó chữ gõ vẫn có ô riêng ở cuối thanh gợi ý.
+     */
+    private fun exactBonus(language: Language, typed: String): Double {
+        if (language != Language.VI || Toneless.key(typed) != typed) return EXACT_BONUS
+        val dict = vietnamese ?: return EXACT_BONUS
+        val id = dict.idOf(typed)
+        if (id < 0) return EXACT_BONUS
+        val own = dict.approxCount(id)
+        return if (dict.idsWithKey(typed).any { it != id && dict.approxCount(it) >= ACCENTED_DOMINANCE * own }) 0.0 else EXACT_BONUS
+    }
+
     private fun score(dict: Dictionary, id: Int, prevId: Int, prev: String?): Double {
         val bigram = if (prevId >= 0) dict.bigramScore(prevId, id) else 0
-        return dict.frequency(id) / 255.0 + W_BIGRAM * bigram / 255.0 + userBoost(prev, dict.word(id))
+        return dict.frequency(id) / 255.0 + W_BIGRAM * bigram / 255.0 + userBoost(prev, canonical(dict.word(id)))
     }
 
+    /** Dữ liệu học lưu chữ đúng như người dùng gõ, tức theo kiểu dấu của họ. */
     private fun userBoost(prev: String?, word: String): Double {
-        val pair = prev?.let { user.bigramCount(it, word) } ?: 0
-        return W_USER * ln(1.0 + user.unigramCount(word)) + W_USER_BIGRAM * ln(1.0 + pair)
+        val styledWord = styled(word)
+        val pair = prev?.let { user.bigramCount(styled(it), styledWord) } ?: 0
+        return W_USER * ln(1.0 + user.unigramCount(styledWord)) + W_USER_BIGRAM * ln(1.0 + pair)
     }
 
-    private fun kindFor(word: String, typed: String) =
-        if (word == typed) SuggestionKind.TYPED else SuggestionKind.COMPLETION
+    private fun isBlocked(word: String): Boolean = user.isBlocked(word) || (newToneStyle && user.isBlocked(styled(word)))
 
-    /** Mỗi từ một mục, giữ điểm cao nhất trong các nguồn (từ điển VI, EN, dữ liệu người dùng). */
-    private inner class Pool {
+    /** Dạng lưu trong từ điển: dấu đặt kiểu cũ. */
+    private fun canonical(word: String): String = VietnameseText.withToneStyle(word, newStyle = false)
+
+    private fun styled(word: String): String = if (newToneStyle) VietnameseText.withToneStyle(word, newStyle = true) else word
+
+    /** Mỗi từ (dạng chuẩn) một mục, giữ điểm cao nhất trong các nguồn (từ điển VI, EN, dữ liệu người dùng). */
+    private inner class Pool(private val exactBonus: Double) {
         private val best = HashMap<String, Suggestion>()
 
+        /** Có ít nhất một từ khác chính chữ đang gõ. */
+        var hasCompletion = false
+            private set
+
+        fun offer(word: String, typed: String, score: Double) =
+            offer(word, if (word == typed) SuggestionKind.TYPED else SuggestionKind.COMPLETION, score)
+
         fun offer(word: String, kind: SuggestionKind, score: Double) {
-            if (user.isBlocked(word)) return
-            val adjusted = if (kind == SuggestionKind.TYPED) score + EXACT_BONUS else score
+            if (isBlocked(word)) return
+            if (kind == SuggestionKind.COMPLETION) hasCompletion = true
+            val adjusted = if (kind == SuggestionKind.TYPED) score + exactBonus else score
             val old = best[word]
             if (old == null || old.score < adjusted) best[word] = Suggestion(word, kind, adjusted)
         }
@@ -1709,12 +2255,14 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
     private companion object {
         const val MAX_SUGGESTIONS = 3
         const val CANDIDATES = 8
+        const val MAX_TIE_FACTOR = 4
         const val W_BIGRAM = 1.5
         const val W_NEXT_FREQ = 0.25
         const val W_USER = 0.3
         const val W_USER_BIGRAM = 0.6
         const val USER_BASE = 0.4
         const val EXACT_BONUS = 0.2
+        const val ACCENTED_DOMINANCE = 2.0
     }
 }
 ```
@@ -1722,12 +2270,13 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
 - [ ] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :core:suggest:test`
-Expected: PASS (10 test mới trong `SuggesterTest`).
+Run: `GW :core:vietnamese:test`
+Expected: PASS (15 test trong `SuggesterTest`, 3 test mới trong `DictionaryTest`, 2 trong `TonelessTest`, 2 trong `VietnameseTextTest`).
 
 - [ ] **Step 6: Commit**
 
 ```bash
-cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit -m "feat(suggest): gợi ý theo tần suất, ngữ cảnh bigram và từ đã học, đoán từ tiếp theo" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+cd "/e/Personal Project/ProjectB" && git add android/core/suggest android/core/vietnamese && git commit -m "feat(suggest): gợi ý theo tần suất, ngữ cảnh bigram và từ đã học, đoán từ tiếp theo" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---
@@ -1736,13 +2285,20 @@ cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit 
 
 **Files:**
 - Create: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Edits.kt`
-- Modify: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Suggester.kt` (thêm `autocorrect`, `corrections`, gợi ý loại `CORRECTION`)
+- Modify: `android/core/suggest/src/main/kotlin/vn/projectb/suggest/Suggester.kt` (thêm `autocorrect`, `corrections`, `isKnownWord`, gợi ý loại `CORRECTION`)
 - Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/EditsTest.kt`
 - Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/AutocorrectTest.kt`
 
 **Phụ thuộc:** Task 1, 6. Song song được với Task 12.
 
-Luật (chỉ áp khi chốt bằng dấu cách/dấu câu, do Task 17 gọi): chữ gõ dài 3..20, không có trong từ điển lẫn từ của người dùng, không phải âm tiết tiếng Việt trọn vẹn (ở chế độ tiếng Việt), không phải dạng thiếu dấu của một từ trong từ điển (`hoc` khi có `học`: không sửa gì cả, kể cả sang `hoa`); ứng viên cách một thao tác Damerau, không chỉ khác dấu (khác dấu là việc của gợi ý); trọng số ứng viên = số lần xuất hiện gần đúng × 2 nếu là thay bằng phím kề × (1 + bigram/128) nếu có từ trước; ứng viên tốt nhất phải ≥ 300 và ≥ 4 lần ứng viên kế. Chế độ tiếng Việt chỉ sửa theo từ điển tiếng Việt.
+Luật (chỉ áp khi chốt bằng dấu cách/dấu câu, do Task 17 gọi): chữ gõ dài 3..20, không có trong từ điển lẫn từ của người dùng, không phải dạng thiếu dấu của một từ trong từ điển (`hoc` khi có `học`: không sửa gì cả, kể cả sang `hoa`); ứng viên cách một thao tác Damerau, không chỉ khác dấu (khác dấu là việc của gợi ý), và **giữ đúng dấu thanh người dùng đã gõ** (`kái` → `cái`, không thành `khi`); trọng số ứng viên = số lần xuất hiện gần đúng × 2 nếu là thay bằng phím kề × 6 nếu là đảo hai chữ liền nhau (`wnat` → `want`) × 20 nếu là chèn dấu nháy (`youre` → `you're`, không thành `your`) × 4 nếu là thay chữ cùng âm k ↔ c, i ↔ y (chỉ từ điển tiếng Việt) × (1 + bigram/128) nếu có từ trước; ứng viên tốt nhất phải ≥ 300 và ≥ 4 lần ứng viên kế.
+
+Theo chế độ gõ:
+
+- **Tiếng Việt** chỉ sửa theo từ điển tiếng Việt, và không sửa: chữ toàn ASCII (bộ gõ để nguyên phím thô vì người dùng cố ý gõ `link`, `team`, `hok`, `ntn`), chữ có trong từ điển tiếng Anh, âm tiết tiếng Việt trọn vẹn.
+- **Tiếng Anh** không sửa chữ trùng khoá không dấu của một từ tiếng Việt (tên `Anh`, `Linh`, `Duc`, `Tuan`, `Phong`, `Thu`).
+
+Gợi ý sửa trên thanh gợi ý (`CORRECTION`, tối đa 2 mỗi từ điển): bỏ qua khi chữ gõ là khoá không dấu của một từ trong từ điển đang dùng (`hoc`, `mot`), hoặc, nếu chữ gõ toàn ASCII, là một từ tiếng Anh khi gõ tiếng Việt (`link`) hay khoá không dấu của từ tiếng Việt khi gõ tiếng Anh (`anh`). Điểm = hệ số × trọng số ứng viên đổi về thang tần suất (`Dictionary.scaledFrequency`); hệ số 0.9 nếu không có từ nào bắt đầu bằng chữ gõ, 0.5 nếu có (`wor` → `work`, `world` trước `for`).
 
 - [ ] **Step 1: Viết test**
 
@@ -1773,6 +2329,22 @@ class EditsTest {
         val edits = Edits.distanceOne("helo", alphabet)
         assertTrue(Edit("help", true) in edits)
         assertTrue(Edit("held", false) in edits)
+    }
+
+    @Test
+    fun marksTranspositionsAndApostropheInsertions() {
+        val edits = Edits.distanceOne("youre", "abcdefghijklmnopqrstuvwxyz'".toCharArray())
+        assertTrue(edits.any { it.text == "you're" && it.apostropheInsertion })
+        assertTrue(edits.any { it.text == "your" && !it.apostropheInsertion && !it.transposition })
+        assertTrue(Edits.distanceOne("wnat", alphabet).any { it.text == "want" && it.transposition })
+    }
+
+    @Test
+    fun marksSameSoundSubstitutions() {
+        val edits = Edits.distanceOne("kái", "abcghiklmyá".toCharArray())
+        assertTrue(edits.any { it.text == "cái" && it.sameSound })
+        assertTrue(edits.any { it.text == "gái" && !it.sameSound })
+        assertTrue(Edits.distanceOne("kí", "kyý".toCharArray()).any { it.text == "ký" && it.sameSound })
     }
 
     @Test
@@ -1852,6 +2424,38 @@ class AutocorrectTest {
     }
 
     @Test
+    fun rawAsciiKeysAreLeftAloneInVietnameseMode() {
+        val dict = dictOf(mapOf("linh" to 5_000L, "tham" to 4_000L, "cái" to 40_000L, "khi" to 60_000L, "gái" to 3_000L))
+        val s = Suggester().apply {
+            vietnamese = dict
+            english = dictOf(mapOf("link" to 100L))
+        }
+        assertNull(s.autocorrect(null, "link", Language.VI))
+        assertNull(s.autocorrect(null, "team", Language.VI))
+        // Dấu sắc người dùng đã gõ phải còn: kái → cái, không thành khi.
+        assertEquals("cái", s.autocorrect(null, "kái", Language.VI))
+    }
+
+    @Test
+    fun englishModeLeavesVietnameseNamesAlone() {
+        val s = Suggester().apply {
+            english = dictOf(mapOf("and" to 150_000L, "line" to 1_600L))
+            vietnamese = dictOf(mapOf("anh" to 20_000L, "linh" to 2_000L))
+        }
+        assertNull(s.autocorrect(null, "Anh", Language.EN))
+        assertNull(s.autocorrect(null, "linh", Language.EN))
+    }
+
+    @Test
+    fun missingApostropheAndSwappedLettersBeatCommonerWords() {
+        val s = Suggester().apply {
+            english = dictOf(mapOf("your" to 8_100L, "you're" to 1_800L, "what" to 9_000L, "want" to 3_600L))
+        }
+        assertEquals("you're", s.autocorrect(null, "youre", Language.EN))
+        assertEquals("want", s.suggest(null, "wnat", Language.EN).first().text)
+    }
+
+    @Test
     fun vietnameseModeDoesNotUseEnglish() {
         assertNull(suggester().autocorrect(null, "teh", Language.VI))
     }
@@ -1883,7 +2487,14 @@ package vn.projectb.suggest
 
 import kotlin.math.abs
 
-internal data class Edit(val text: String, val adjacentSubstitution: Boolean)
+internal data class Edit(
+    val text: String,
+    val adjacentSubstitution: Boolean,
+    val transposition: Boolean = false,
+    val apostropheInsertion: Boolean = false,
+    /** Thay bằng chữ cùng âm, chỉ khác chính tả tiếng Việt: k ↔ c, i ↔ y (kái → cái, kí → ký). */
+    val sameSound: Boolean = false,
+)
 
 internal object Edits {
     /** Mọi chuỗi cách [word] đúng một thao tác Damerau: xoá, đổi chỗ hai chữ liền nhau, thay, chèn. */
@@ -1891,15 +2502,21 @@ internal object Edits {
         val out = ArrayList<Edit>(word.length * alphabet.size * 2 + word.length * 2)
         for (i in word.indices) out += Edit(word.removeRange(i, i + 1), false)
         for (i in 0 until word.length - 1) {
-            if (word[i] != word[i + 1]) out += Edit(swap(word, i), false)
+            if (word[i] != word[i + 1]) out += Edit(swap(word, i), false, transposition = true)
         }
         for (i in word.indices) {
             for (c in alphabet) {
-                if (c != word[i]) out += Edit(word.replaceRange(i, i + 1, c.toString()), KeyboardAdjacency.isAdjacent(word[i], c))
+                if (c != word[i]) {
+                    out += Edit(
+                        word.replaceRange(i, i + 1, c.toString()),
+                        KeyboardAdjacency.isAdjacent(word[i], c),
+                        sameSound = SameSound.isPair(word[i], c),
+                    )
+                }
             }
         }
         for (i in 0..word.length) {
-            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false)
+            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == '\'')
         }
         return out
     }
@@ -1936,29 +2553,42 @@ internal object KeyboardAdjacency {
         return null
     }
 }
+
+internal object SameSound {
+    private val PAIRS = setOf("kc", "ck", "iy", "yi")
+
+    // Chữ → (chữ gốc, dấu thanh), chỉ cho k, c, i, y và i, y có dấu: hàm này chạy với mọi phép thay nên tra bảng.
+    private val SOUNDS: Map<Char, Pair<Char, Char?>> = "kciyíìỉĩịýỳỷỹỵ".associateWith { Toneless.key(it.toString())[0] to Toneless.toneOf(it.toString()) }
+
+    /** Cùng âm và cùng dấu thanh: kí → ký là cùng âm, kí → kỳ thì không. */
+    fun isPair(a: Char, b: Char): Boolean {
+        val sa = SOUNDS[a] ?: return false
+        val sb = SOUNDS[b] ?: return false
+        return sa.second == sb.second && "${sa.first}${sb.first}" in PAIRS
+    }
+}
 ```
 
 - [ ] **Step 4: Sửa `Suggester.kt`**
 
-4a. Thêm import ở đầu file (sau `import java.util.Locale`):
+4a. (`import vn.projectb.vietnamese.VietnameseText` đã có từ Task 6.)
+
+4b. Trong `suggest`, ngay trước vòng `for (word in user.completions(raw, CANDIDATES)) {`, thêm:
 
 ```kotlin
-import vn.projectb.vietnamese.VietnameseText
-```
-
-4b. Trong `suggest`, ngay trước dòng `for (word in user.completions(typed, CANDIDATES)) ...`, thêm:
-
-```kotlin
-        if (typed.length >= MIN_CORRECT_LENGTH && dictionaries.none { it.idOf(typed) >= 0 }) {
+        // Chữ đang gõ đã là một từ (có hoặc không dấu) thì không cần sửa: hoc → học chứ không → hoa.
+        if (typed.length >= MIN_CORRECT_LENGTH && dictionaries.none { it.idOf(typed) >= 0 } && !isKnownWord(typed, typedKey, language, dictionaries)) {
+            // Đang có từ bắt đầu bằng chữ gõ (wor → work, world) thì sửa một lỗi gõ (wor → for) ít khả năng hơn nhiều.
+            val factor = if (pool.hasCompletion) CORRECTION_FACTOR_WITH_COMPLETIONS else CORRECTION_FACTOR
             for (dict in dictionaries) {
                 for (candidate in corrections(typed, prev, dict).take(CORRECTIONS_SHOWN)) {
-                    pool.offer(candidate.word, SuggestionKind.CORRECTION, CORRECTION_FACTOR * dict.frequency(dict.idOf(candidate.word)) / 255.0)
+                    pool.offer(canonical(candidate.word), SuggestionKind.CORRECTION, factor * dict.scaledFrequency(candidate.weight))
                 }
             }
         }
 ```
 
-4c. Thêm vào trong lớp `Suggester`, ngay sau hàm `suggest`:
+4c. Thêm vào trong lớp `Suggester`: hàm `autocorrect` ngay sau hàm `suggest`, lớp `Candidate` và hàm `corrections` ngay sau `private enum class Match`, hàm `isKnownWord` ngay trước `exactBonus`:
 
 ```kotlin
     /**
@@ -1968,19 +2598,29 @@ import vn.projectb.vietnamese.VietnameseText
     fun autocorrect(previousWord: String?, typed: String, language: Language): String? {
         if (typed.length !in MIN_CORRECT_LENGTH..MAX_CORRECT_LENGTH) return null
         if (!typed.all { it.isLetter() || it == '\'' }) return null
-        val word = typed.lowercase(Locale.ROOT)
+        val lower = typed.lowercase(Locale.ROOT)
+        val word = canonical(lower)
         val dict = (if (language == Language.VI) vietnamese else english) ?: return null
-        if (dict.idOf(word) >= 0 || user.isKnown(word)) return null
-        // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
-        if (language == Language.VI && VietnameseText.isSyllable(word)) return null
+        if (dict.idOf(word) >= 0 || user.isKnown(lower) || user.isKnown(word)) return null
+        when (language) {
+            Language.VI -> {
+                // Bộ gõ để nguyên phím thô (link, team, hok, ntn): gõ toàn chữ không dấu khi bật Telex/VNI là cố ý.
+                if (word.all { it < '\u0080' }) return null
+                if ((english?.idOf(word) ?: -1) >= 0) return null
+                // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
+                if (VietnameseText.isSyllable(word)) return null
+            }
+            // Tên tiếng Việt gõ không dấu (Anh, Linh, Duc) không được thành And, Line, Due.
+            Language.EN -> if (vietnamese?.hasTonelessKey(word) == true) return null
+        }
         // Chỉ thiếu dấu so với một từ có trong từ điển (hoc → học): thêm dấu chỉ là gợi ý. Cũng không sửa sang từ
         // khác cách một lỗi gõ (hoc → hoa) vì người gõ gần như chắc muốn chính từ có dấu kia.
         if (dict.hasTonelessKey(Toneless.key(word))) return null
-        val ranked = corrections(word, previousWord?.lowercase(Locale.ROOT), dict)
+        val ranked = corrections(word, previousWord?.let { canonical(it.lowercase(Locale.ROOT)) }, dict)
         val best = ranked.firstOrNull() ?: return null
         val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
         if (best.weight < MIN_CORRECTION_COUNT || best.weight < DOMINANCE * runnerUp) return null
-        return CasePattern.apply(typed, best.word)
+        return CasePattern.apply(typed, styled(best.word))
     }
 
     private class Candidate(val word: String, val weight: Double)
@@ -1989,18 +2629,39 @@ import vn.projectb.vietnamese.VietnameseText
     private fun corrections(typed: String, prev: String?, dict: Dictionary): List<Candidate> {
         val prevId = prev?.let(dict::idOf) ?: -1
         val typedKey = Toneless.key(typed)
+        val typedTone = Toneless.toneOf(typed)
         val best = HashMap<String, Double>()
         for (edit in Edits.distanceOne(typed, dict.alphabet)) {
             val id = dict.idOf(edit.text)
-            if (id < 0 || user.isBlocked(edit.text)) continue
+            if (id < 0 || isBlocked(edit.text)) continue
             // Chỉ khác dấu (khong → không) thì chỉ gợi ý, không bao giờ tự sửa.
             if (Toneless.key(edit.text) == typedKey) continue
+            // Dấu thanh người dùng đã gõ là chủ ý: kái → cái được, kái → khi thì không.
+            if (typedTone != null && Toneless.toneOf(edit.text) != typedTone) continue
             var weight = dict.approxCount(id)
             if (edit.adjacentSubstitution) weight *= ADJACENT_BONUS
+            // Đảo hai chữ (wnat → want), thiếu dấu nháy (youre → you're) và viết k thay c (kái → cái) hay gặp hơn
+            // gõ sai hẳn một chữ.
+            if (edit.transposition) weight *= TRANSPOSE_BONUS
+            if (edit.apostropheInsertion) weight *= APOSTROPHE_BONUS
+            if (edit.sameSound && dict === vietnamese) weight *= SAME_SOUND_BONUS
             if (prevId >= 0) weight *= 1.0 + dict.bigramScore(prevId, id) / BIGRAM_DIVISOR
             if (weight > (best[edit.text] ?: 0.0)) best[edit.text] = weight
         }
-        return best.map { Candidate(it.key, it.value) }.sortedByDescending { it.weight }
+        return best.map { Candidate(it.key, it.value) }.sortedWith(compareByDescending<Candidate> { it.weight }.thenBy { it.word })
+    }
+
+    /**
+     * [typed] là một từ có thật, chỉ có thể thiếu dấu: hoc (học) trong từ điển đang dùng; link, team ở tiếng Anh khi gõ
+     * tiếng Việt; Anh, Linh ở tiếng Việt khi gõ tiếng Anh. Xét chéo ngôn ngữ chỉ khi chữ gõ toàn ASCII.
+     */
+    private fun isKnownWord(typed: String, typedKey: String, language: Language, dictionaries: List<Dictionary>): Boolean {
+        if (dictionaries.any { it.hasTonelessKey(typedKey) }) return true
+        if (typed.any { it >= '' }) return false
+        return when (language) {
+            Language.VI -> (english?.idOf(typed) ?: -1) >= 0
+            Language.EN -> vietnamese?.hasTonelessKey(typedKey) == true
+        }
     }
 ```
 
@@ -2012,15 +2673,19 @@ import vn.projectb.vietnamese.VietnameseText
         const val MIN_CORRECTION_COUNT = 300.0
         const val DOMINANCE = 4.0
         const val ADJACENT_BONUS = 2.0
+        const val TRANSPOSE_BONUS = 6.0
+        const val APOSTROPHE_BONUS = 20.0
+        const val SAME_SOUND_BONUS = 4.0
         const val BIGRAM_DIVISOR = 128.0
         const val CORRECTIONS_SHOWN = 2
         const val CORRECTION_FACTOR = 0.9
+        const val CORRECTION_FACTOR_WITH_COMPLETIONS = 0.5
 ```
 
 - [ ] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :core:suggest:test`
-Expected: PASS (3 test trong `EditsTest`, 9 test trong `AutocorrectTest`, `SuggesterTest` vẫn PASS).
+Expected: PASS (5 test trong `EditsTest`, 12 test trong `AutocorrectTest`, `SuggesterTest` vẫn PASS).
 
 - [ ] **Step 6: Commit**
 

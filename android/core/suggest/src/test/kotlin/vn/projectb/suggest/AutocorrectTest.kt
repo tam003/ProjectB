@@ -62,6 +62,38 @@ class AutocorrectTest {
     }
 
     @Test
+    fun rawAsciiKeysAreLeftAloneInVietnameseMode() {
+        val dict = dictOf(mapOf("linh" to 5_000L, "tham" to 4_000L, "cái" to 40_000L, "khi" to 60_000L, "gái" to 3_000L))
+        val s = Suggester().apply {
+            vietnamese = dict
+            english = dictOf(mapOf("link" to 100L))
+        }
+        assertNull(s.autocorrect(null, "link", Language.VI))
+        assertNull(s.autocorrect(null, "team", Language.VI))
+        // Dấu sắc người dùng đã gõ phải còn: kái → cái, không thành khi.
+        assertEquals("cái", s.autocorrect(null, "kái", Language.VI))
+    }
+
+    @Test
+    fun englishModeLeavesVietnameseNamesAlone() {
+        val s = Suggester().apply {
+            english = dictOf(mapOf("and" to 150_000L, "line" to 1_600L))
+            vietnamese = dictOf(mapOf("anh" to 20_000L, "linh" to 2_000L))
+        }
+        assertNull(s.autocorrect(null, "Anh", Language.EN))
+        assertNull(s.autocorrect(null, "linh", Language.EN))
+    }
+
+    @Test
+    fun missingApostropheAndSwappedLettersBeatCommonerWords() {
+        val s = Suggester().apply {
+            english = dictOf(mapOf("your" to 8_100L, "you're" to 1_800L, "what" to 9_000L, "want" to 3_600L))
+        }
+        assertEquals("you're", s.autocorrect(null, "youre", Language.EN))
+        assertEquals("want", s.suggest(null, "wnat", Language.EN).first().text)
+    }
+
+    @Test
     fun vietnameseModeDoesNotUseEnglish() {
         assertNull(suggester().autocorrect(null, "teh", Language.VI))
     }

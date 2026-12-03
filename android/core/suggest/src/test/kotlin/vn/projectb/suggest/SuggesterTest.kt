@@ -90,6 +90,50 @@ class SuggesterTest {
     }
 
     @Test
+    fun bigramSuccessorBeyondTheFrequencyCutIsKept() {
+        // "tôi" hiếm hơn 8 từ bắt đầu bằng t khác, nhưng là từ hay đi sau "chúng" nhất.
+        val common = listOf("trong", "thì", "theo", "tại", "từ", "thành", "tới", "trên").associateWith { 5000L }
+        val dict = dictOf(common + mapOf("chúng" to 900L, "tôi" to 300L), mapOf(("chúng" to "tôi") to 200L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertEquals("tôi", s.suggest("chúng", "t", Language.VI).first().text)
+    }
+
+    @Test
+    fun vowelMarksWithoutToneStillMatch() {
+        val dict = dictOf(mapOf("được" to 9000L, "đường" to 4000L, "đưa" to 3000L, "dương" to 2000L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertEquals(listOf("được", "đường", "đươ"), s.suggest(null, "đươ", Language.VI).map { it.text })
+        assertEquals("được", s.suggest(null, "đươc", Language.VI).first().text)
+    }
+
+    @Test
+    fun suggestionsFollowTheUserToneStyle() {
+        val dict = dictOf(mapOf("hòa" to 900L, "hoàn" to 800L, "khỏe" to 700L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertEquals("hòa", s.suggest(null, "hoa", Language.VI).first().text)
+        s.newToneStyle = true
+        assertEquals(listOf("hoà", "hoàn", "hoa"), s.suggest(null, "hoa", Language.VI).map { it.text })
+        // Gõ kiểu mới "hoà" vẫn khớp cả "hòa" (từ trọn vẹn) lẫn "hoàn" (đang gõ dở).
+        assertEquals(listOf("hoà", "hoàn"), s.suggest(null, "hoà", Language.VI).map { it.text })
+        assertEquals("khoẻ", s.suggest(null, "khoe", Language.VI).first().text)
+    }
+
+    @Test
+    fun exactMatchBonusYieldsToFarMoreCommonAccentedWord() {
+        val dict = dictOf(mapOf("cam" to 1500L, "cảm" to 6500L, "ban" to 7000L, "bạn" to 10000L))
+        val s = Suggester().apply { vietnamese = dict }
+        assertEquals(listOf("cảm", "cam"), s.suggest(null, "cam", Language.VI).map { it.text })
+        assertEquals(listOf("ban", "bạn"), s.suggest(null, "ban", Language.VI).map { it.text })
+    }
+
+    @Test
+    fun correctionsRankBelowRealCompletions() {
+        val dict = dictOf(mapOf("for" to 60_000L, "work" to 4_700L, "world" to 4_000L, "or" to 30_000L))
+        val s = Suggester().apply { english = dict }
+        assertEquals(listOf("work", "world", "wor"), s.suggest(null, "wor", Language.EN).map { it.text })
+    }
+
+    @Test
     fun noDictionaryStillOffersTypedWord() {
         assertEquals(listOf(Suggestion("abc", SuggestionKind.TYPED, 0.0)), Suggester().suggest(null, "abc", Language.VI))
     }

@@ -25,6 +25,22 @@ class EditsTest {
     }
 
     @Test
+    fun marksTranspositionsAndApostropheInsertions() {
+        val edits = Edits.distanceOne("youre", "abcdefghijklmnopqrstuvwxyz'".toCharArray())
+        assertTrue(edits.any { it.text == "you're" && it.apostropheInsertion })
+        assertTrue(edits.any { it.text == "your" && !it.apostropheInsertion && !it.transposition })
+        assertTrue(Edits.distanceOne("wnat", alphabet).any { it.text == "want" && it.transposition })
+    }
+
+    @Test
+    fun marksSameSoundSubstitutions() {
+        val edits = Edits.distanceOne("kái", "abcghiklmyá".toCharArray())
+        assertTrue(edits.any { it.text == "cái" && it.sameSound })
+        assertTrue(edits.any { it.text == "gái" && !it.sameSound })
+        assertTrue(Edits.distanceOne("kí", "kyý".toCharArray()).any { it.text == "ký" && it.sameSound })
+    }
+
+    @Test
     fun adjacencyIgnoresAccents() {
         assertTrue(KeyboardAdjacency.isAdjacent('ơ', 'p'))
         assertTrue(KeyboardAdjacency.isAdjacent('s', 'đ'))

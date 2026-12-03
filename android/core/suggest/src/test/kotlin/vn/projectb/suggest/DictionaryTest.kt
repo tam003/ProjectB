@@ -50,6 +50,33 @@ class DictionaryTest {
     }
 
     @Test
+    fun strippedPrefixKeepsVowelMarks() {
+        val dict = build(mapOf("được" to 900L, "đường" to 500L, "đuổi" to 300L, "dương" to 200L, "đưa" to 100L), emptyMap())
+        assertEquals(listOf("được", "đường"), dict.strippedMatches("đươ", 5).map(dict::word))
+        assertEquals(listOf("được"), dict.strippedMatches("đươc", 5).map(dict::word))
+        assertEquals(listOf("dương"), dict.strippedMatches("dươ", 5).map(dict::word))
+    }
+
+    @Test
+    fun keepTiesKeepsEveryCandidateAtTheCutoff() {
+        val dict = build(mapOf("ta" to 50L, "tb" to 50L, "tc" to 50L, "td" to 100L), emptyMap())
+        assertEquals(listOf("td", "ta"), dict.completions("t", 2).map(dict::word))
+        assertEquals(listOf("td", "ta", "tb", "tc"), dict.completions("t", 2, keepTies = true).map(dict::word))
+        assertEquals(4, dict.tonelessMatches("t", 2, keepTies = true).size)
+    }
+
+    @Test
+    fun exposesKeysAndBigramRows() {
+        val dict = sample()
+        assertEquals("khong", dict.keyOf(dict.idOf("không")))
+        val row = ArrayList<String>()
+        dict.forEachNext(dict.idOf("không")) { id, _ -> row += dict.word(id) }
+        assertEquals(setOf("có", "là"), row.toSet())
+        dict.forEachNext(-1) { _, _ -> error("không được gọi") }
+        assertEquals(setOf("không", "khống"), dict.idsWithKey("khong").map(dict::word).toSet())
+    }
+
+    @Test
     fun bigramsDropUnknownWordsAndRankByScore() {
         val dict = sample()
         val khong = dict.idOf("không")

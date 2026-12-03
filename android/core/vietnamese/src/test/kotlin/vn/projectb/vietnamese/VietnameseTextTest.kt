@@ -35,6 +35,28 @@ class VietnameseTextTest {
     }
 
     @Test
+    fun rejectsMisplacedTone() {
+        // Dấu phải nằm ở chỗ kiểu cũ hoặc kiểu mới đặt: qúy, hóan, muà là viết sai.
+        listOf("qúy", "hóan", "muà", "gía", "tóan").forEach { assertFalse(VietnameseText.isSyllable(it), "word=$it") }
+        listOf("hòa", "hoà", "khỏe", "khoẻ", "thủy", "thuỷ", "quý", "hoán", "của", "giá").forEach {
+            assertTrue(VietnameseText.isSyllable(it), "word=$it")
+        }
+    }
+
+    @Test
+    fun movesToneToRequestedStyle() {
+        assertEquals("hoà", VietnameseText.withToneStyle("hòa", newStyle = true))
+        assertEquals("hòa", VietnameseText.withToneStyle("hoà", newStyle = false))
+        assertEquals("khoẻ", VietnameseText.withToneStyle("khỏe", newStyle = true))
+        assertEquals("thủy", VietnameseText.withToneStyle("thuỷ", newStyle = false))
+        assertEquals("Hoà", VietnameseText.withToneStyle("Hòa", newStyle = true))
+        assertEquals("hoàn", VietnameseText.withToneStyle("hoàn", newStyle = true))
+        assertEquals("không", VietnameseText.withToneStyle("không", newStyle = true))
+        // Không phải âm tiết thì để nguyên, không dời dấu của chữ nước ngoài.
+        listOf("café", "qúy", "the", "", "hoa").forEach { assertEquals(it, VietnameseText.withToneStyle(it, newStyle = true)) }
+    }
+
+    @Test
     fun normalizesDecomposedInput() {
         assertTrue(VietnameseText.isSyllable("Việt"))
         assertTrue(VietnameseText.isSyllable("học"))

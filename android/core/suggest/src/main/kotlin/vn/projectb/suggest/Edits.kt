@@ -2,7 +2,14 @@ package vn.projectb.suggest
 
 import kotlin.math.abs
 
-internal data class Edit(val text: String, val adjacentSubstitution: Boolean)
+internal data class Edit(
+    val text: String,
+    val adjacentSubstitution: Boolean,
+    val transposition: Boolean = false,
+    val apostropheInsertion: Boolean = false,
+    /** Thay bằng chữ cùng âm, chỉ khác chính tả tiếng Việt: k ↔ c, i ↔ y (kái → cái, kí → ký). */
+    val sameSound: Boolean = false,
+)
 
 internal object Edits {
     /** Mọi chuỗi cách [word] đúng một thao tác Damerau: xoá, đổi chỗ hai chữ liền nhau, thay, chèn. */
@@ -10,15 +17,21 @@ internal object Edits {
         val out = ArrayList<Edit>(word.length * alphabet.size * 2 + word.length * 2)
         for (i in word.indices) out += Edit(word.removeRange(i, i + 1), false)
         for (i in 0 until word.length - 1) {
-            if (word[i] != word[i + 1]) out += Edit(swap(word, i), false)
+            if (word[i] != word[i + 1]) out += Edit(swap(word, i), false, transposition = true)
         }
         for (i in word.indices) {
             for (c in alphabet) {
-                if (c != word[i]) out += Edit(word.replaceRange(i, i + 1, c.toString()), KeyboardAdjacency.isAdjacent(word[i], c))
+                if (c != word[i]) {
+                    out += Edit(
+                        word.replaceRange(i, i + 1, c.toString()),
+                        KeyboardAdjacency.isAdjacent(word[i], c),
+                        sameSound = SameSound.isPair(word[i], c),
+                    )
+                }
             }
         }
         for (i in 0..word.length) {
-            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false)
+            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == '\'')
         }
         return out
     }
@@ -53,5 +66,19 @@ internal object KeyboardAdjacency {
             if (col >= 0) return row to col + OFFSETS[row]
         }
         return null
+    }
+}
+
+internal object SameSound {
+    private val PAIRS = setOf("kc", "ck", "iy", "yi")
+
+    // Chữ → (chữ gốc, dấu thanh), chỉ cho k, c, i, y và i, y có dấu: hàm này chạy với mọi phép thay nên tra bảng.
+    private val SOUNDS: Map<Char, Pair<Char, Char?>> = "kciyíìỉĩịýỳỷỹỵ".associateWith { Toneless.key(it.toString())[0] to Toneless.toneOf(it.toString()) }
+
+    /** Cùng âm và cùng dấu thanh: kí → ký là cùng âm, kí → kỳ thì không. */
+    fun isPair(a: Char, b: Char): Boolean {
+        val sa = SOUNDS[a] ?: return false
+        val sb = SOUNDS[b] ?: return false
+        return sa.second == sb.second && "${sa.first}${sb.first}" in PAIRS
     }
 }
