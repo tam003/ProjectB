@@ -1,0 +1,71 @@
+package vn.projectb.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStoreFile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import vn.projectb.vietnamese.InputMethod
+
+class SettingsRepository(private val store: DataStore<Preferences>) {
+    val settings: Flow<KeyboardSettings> = store.data.map { it.toSettings() }.distinctUntilChanged()
+
+    suspend fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
+        store.edit { prefs -> prefs.write(transform(prefs.toSettings())) }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: SettingsRepository? = null
+
+        /**
+         * Một instance cho cả tiến trình: DataStore cấm hai đối tượng cùng mở một file, mà IME và app cài đặt chạy chung tiến trình.
+         * File đặt ở vùng device-protected để bàn phím đọc được cả khi máy vừa khởi động và chưa mở khoá (Direct Boot).
+         */
+        fun get(context: Context): SettingsRepository = instance ?: synchronized(this) {
+            instance ?: SettingsRepository(
+                PreferenceDataStoreFactory.create {
+                    context.applicationContext.createDeviceProtectedStorageContext().preferencesDataStoreFile("keyboard_settings")
+                },
+            ).also { instance = it }
+        }
+    }
+}
+
+private object Keys {
+    val VIETNAMESE = booleanPreferencesKey("vietnamese_enabled")
+    val METHOD = stringPreferencesKey("input_method")
+    val NEW_TONE_STYLE = booleanPreferencesKey("new_tone_style")
+    val RESTORE_INVALID = booleanPreferencesKey("restore_invalid")
+    val TELEX_W_AS_U = booleanPreferencesKey("telex_w_as_u")
+    val TELEX_BRACKETS = booleanPreferencesKey("telex_brackets")
+}
+
+private fun Preferences.toSettings(): KeyboardSettings {
+    val defaults = KeyboardSettings()
+    return KeyboardSettings(
+        vietnameseEnabled = this[Keys.VIETNAMESE] ?: defaults.vietnameseEnabled,
+        inputMethod = this[Keys.METHOD]?.let { name -> InputMethod.entries.firstOrNull { it.name == name } }
+            ?: defaults.inputMethod,
+        newToneStyle = this[Keys.NEW_TONE_STYLE] ?: defaults.newToneStyle,
+        restoreInvalid = this[Keys.RESTORE_INVALID] ?: defaults.restoreInvalid,
+        telexWAsU = this[Keys.TELEX_W_AS_U] ?: defaults.telexWAsU,
+        telexBrackets = this[Keys.TELEX_BRACKETS] ?: defaults.telexBrackets,
+    )
+}
+
+private fun MutablePreferences.write(settings: KeyboardSettings) {
+    this[Keys.VIETNAMESE] = settings.vietnameseEnabled
+    this[Keys.METHOD] = settings.inputMethod.name
+    this[Keys.NEW_TONE_STYLE] = settings.newToneStyle
+    this[Keys.RESTORE_INVALID] = settings.restoreInvalid
+    this[Keys.TELEX_W_AS_U] = settings.telexWAsU
+    this[Keys.TELEX_BRACKETS] = settings.telexBrackets
+}
