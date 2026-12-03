@@ -2866,13 +2866,23 @@ cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit 
 - Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/Tokenizer.kt`
 - Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/CorpusCounter.kt`
 - Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/Main.kt`
+- Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/SeedBigrams.kt`
+- Create: `android/tools/dictbuilder/seed/vi-bigrams.tsv` (cặp từ hội thoại tự soạn)
 - Test: `android/tools/dictbuilder/src/test/kotlin/vn/projectb/dictbuilder/TokenizerTest.kt`
 - Test: `android/tools/dictbuilder/src/test/kotlin/vn/projectb/dictbuilder/CorpusCounterTest.kt`
 - Test: `android/tools/dictbuilder/src/test/kotlin/vn/projectb/dictbuilder/BuildDictionaryTest.kt`
 
 **Phụ thuộc:** Task 1, 4. Song song được với Task 6, 11.
 
-Tự đếm unigram/bigram từ file `*-sentences.txt` của Leipzig (mỗi dòng `<số>\t<câu>`), không dùng file `co_n`. Tách từ: chuẩn hoá NFC, chữ thường, cắt ở mọi ký tự không phải chữ cái (tiếng Anh giữ dấu nháy nằm giữa hai chữ cái, `’` coi như `'`). Tiếng Việt chỉ giữ từ là âm tiết trọn vẹn (`VietnameseText.isSyllable`). Dấu câu, chữ số và từ bị loại đều cắt chuỗi, nên bigram không vắt qua dấu phẩy hay qua từ nước ngoài. Giới hạn:
+Tự đếm unigram/bigram từ file `*-sentences.txt` của Leipzig (mỗi dòng `<số>\t<câu>`), không dùng file `co_n`. Tách từ: chuẩn hoá NFC, chữ thường, cắt ở mọi ký tự không phải chữ cái. Dấu câu, chữ số và từ bị loại đều cắt chuỗi, nên bigram không vắt qua dấu phẩy hay qua từ nước ngoài. Lọc rác (sửa sau lần soát từ điển thật, bản đầu có cả chữ cái a–z, `th/st/nd/rd/s` của `4th`/`1990s`, `www/com/https/html/org`):
+
+- `` ` `` `‘` `’` `‛` `´` `ʼ` coi như `'`; tiếng Anh giữ dấu nháy nằm giữa hai chữ cái.
+- Bỏ cả cụm (giữa hai khoảng trắng) có `://`, `www.`, `@` hoặc dạng chữ.chữ (tên miền `dailymail.com`, `index.html`).
+- Bỏ phần chữ dính vào chữ số (`4th`, `1990s`, `2024's`, `mp3`, `covid19`).
+- Tiếng Anh: chữ cái đơn lẻ chỉ giữ `a`, `i`; bỏ `th`, `st`, `nd`, `rd` đứng riêng (đuôi số thứ tự, viết tắt Rd., St.).
+- Tiếng Việt: chỉ giữ âm tiết trọn vẹn (`VietnameseText.isSyllable`, dấu phải đặt đúng chỗ kiểu cũ hoặc kiểu mới, nên `qúy` bị bỏ); âm tiết một chữ cái chỉ giữ các từ thật (`a à á ạ ả e ê ế o ô ồ ố ổ ơ ờ ở ợ u ủ ụ ừ ứ y ý ỷ`); mọi âm tiết được đưa về **dấu kiểu cũ** (`hoà` → `hòa`, `khoẻ` → `khỏe`, `thuỷ` → `thủy`) nên hai kiểu đặt dấu cộng chung số lần unigram và bigram. `Suggester` viết lại theo kiểu của người dùng (Task 6).
+
+Cặp từ hội thoại tự soạn (`seed/vi-bigrams.tsv`, ~100 cặp, tham số thứ tư của lệnh dựng): kho tin tức thiếu `xin chào`, `cảm ơn`, `dạ vâng`, `đi nhé`. Mỗi cặp được cộng thêm 3 lần số lần của cặp mạnh nhất cùng từ trước (ít nhất 100), nhưng không vượt cặp mạnh nhất của cả kho (để không kéo thang điểm bigram của mọi cặp khác xuống); từ chưa có được thêm với số lần tối thiểu. Một từ trước chỉ nên có ít cặp tự soạn: các cặp cùng từ trước có điểm bigram gần nhau và xếp theo tần suất từ sau (vì thế chỉ giữ `dạ vâng`, không thêm `dạ em`, `dạ anh`). Giới hạn:
 
 | | Số từ tối đa | Số lần tối thiểu của từ | Số bigram tối đa | Số lần tối thiểu của bigram |
 |---|---|---|---|---|
@@ -2962,7 +2972,55 @@ class TokenizerTest {
     @Test
     fun englishKeepsInnerApostrophes() {
         val runs = Tokenizer(Language.EN).runs("Don’t stop: it's 2024's best.")
-        assertEquals(listOf(listOf("don't", "stop"), listOf("it's"), listOf("s", "best")), runs)
+        assertEquals(listOf(listOf("don't", "stop"), listOf("it's"), listOf("best")), runs)
+    }
+
+    @Test
+    fun englishNormalizesApostropheLookalikes() {
+        val runs = Tokenizer(Language.EN).runs("I`m sure we‘re fine, it‛s ok, you´ll see, theyʼve gone")
+        assertEquals(
+            listOf(listOf("i'm", "sure", "we're", "fine"), listOf("it's", "ok"), listOf("you'll", "see"), listOf("they've", "gone")),
+            runs,
+        )
+    }
+
+    @Test
+    fun dropsTokensGluedToDigits() {
+        val runs = Tokenizer(Language.EN).runs("the 4th race in the 1990s used mp3 and covid19 data")
+        assertEquals(listOf(listOf("the"), listOf("race", "in", "the"), listOf("used"), listOf("and"), listOf("data")), runs)
+    }
+
+    @Test
+    fun dropsUrlsAndEmailChunks() {
+        val runs = Tokenizer(Language.EN).runs("see https://example.com/page.html or www.site.org and mail me@site.org now")
+        assertEquals(listOf(listOf("see"), listOf("or"), listOf("and", "mail"), listOf("now")), runs)
+        val vi = Tokenizer(Language.VI).runs("xem tại https://vnexpress.net/tin hoặc gửi về ban@toà.vn nhé")
+        assertEquals(listOf(listOf("xem", "tại"), listOf("hoặc", "gửi", "về"), listOf("nhé")), vi)
+    }
+
+    @Test
+    fun dropsBareDomainsAndOrdinalSuffixes() {
+        val runs = Tokenizer(Language.EN).runs("read it on DailyMail.com or index.html near Valley Rd and the 5 th st")
+        assertEquals(listOf(listOf("read", "it", "on"), listOf("or"), listOf("near", "valley"), listOf("and", "the")), runs)
+    }
+
+    @Test
+    fun englishSingleLettersOnlyAAndI() {
+        val runs = Tokenizer(Language.EN).runs("a b c and i x went to the u s")
+        assertEquals(listOf(listOf("a"), listOf("and", "i"), listOf("went", "to", "the")), runs)
+    }
+
+    @Test
+    fun vietnameseSingleLettersOnlyRealWords() {
+        // ạ, ở, ừ, ý là từ thật; ã, ĩ, ỡ chỉ là mảnh chữ hỏng hay ký hiệu.
+        val runs = Tokenizer(Language.VI).runs("dạ ạ ừ ở đây có ý ã ĩ ỡ vậy")
+        assertEquals(listOf(listOf("dạ", "ạ", "ừ", "ở", "đây", "có", "ý"), listOf("vậy")), runs)
+    }
+
+    @Test
+    fun vietnameseMergesToneStylesAndDropsMisplacedTones() {
+        val runs = Tokenizer(Language.VI).runs("hoà bình khoẻ mạnh thuỷ lợi qúy vị")
+        assertEquals(listOf(listOf("hòa", "bình", "khỏe", "mạnh", "thủy", "lợi"), listOf("vị")), runs)
     }
 }
 ```
@@ -3009,6 +3067,7 @@ import org.junit.rules.TemporaryFolder
 import vn.projectb.suggest.Dictionary
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class BuildDictionaryTest {
     @get:Rule
@@ -3024,6 +3083,41 @@ class BuildDictionaryTest {
         assertEquals(listOf("bạn", "chào", "em", "xin"), (0 until dict.size).map(dict::word))
         val chao = dict.idOf("chào")
         assertEquals(listOf("bạn", "em"), dict.nextWords(chao, 5).map { dict.word(it.first) })
+    }
+
+    @Test
+    fun seedPairsAreMergedWithABoost() {
+        val input = tmp.newFile("vie-sentences.txt")
+        val lines = (1..5).map { "Xin lỗi bạn." } + (1..2).map { "Cảm giác lạ." } + listOf("Cảm ơn.", "Chào bạn.")
+        input.writeText(lines.mapIndexed { i, line -> "${i + 1}\t$line" }.joinToString("\n"), Charsets.UTF_8)
+        val seed = tmp.newFile("seed.tsv")
+        seed.writeText("# cặp từ hội thoại\nxin\tchào\ncảm\tơn\ndạ\tvâng\n", Charsets.UTF_8)
+        val output = File(tmp.root, "out/vi.dict")
+        main(arrayOf("vi", input.path, output.path, seed.path))
+        val dict = output.inputStream().use { Dictionary.load(it) }
+        fun next(word: String) = dict.nextWords(dict.idOf(word), 5).map { dict.word(it.first) }
+        // Cặp tự soạn đứng ngang hoặc trên cặp mạnh nhất của từ trước trong kho văn bản.
+        assertEquals("chào", next("xin").first())
+        assertEquals("ơn", next("cảm").first())
+        // Từ chỉ có trong cặp tự soạn vẫn vào từ điển.
+        assertEquals(listOf("vâng"), next("dạ"))
+    }
+
+    @Test
+    fun seedFileRejectsNonSyllables() {
+        val seed = tmp.newFile("bad.tsv")
+        seed.writeText("xin\thello\n", Charsets.UTF_8)
+        val error = runCatching { SeedBigrams.read(seed) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException, error.toString())
+        assertTrue("dòng 1" in error.message.orEmpty(), error.message)
+    }
+
+    @Test
+    fun theBundledSeedFileIsValid() {
+        // Thư mục làm việc của test là android/tools/dictbuilder.
+        val pairs = SeedBigrams.read(File("seed/vi-bigrams.tsv"))
+        assertTrue(pairs.size in 50..150, "${pairs.size} cặp")
+        assertEquals(pairs.size, pairs.toSet().size)
     }
 }
 ```
@@ -3049,7 +3143,7 @@ import vn.projectb.vietnamese.VietnameseText
  */
 class Tokenizer(private val language: Language) {
     fun runs(sentence: String): List<List<String>> {
-        val text = Normalizer.normalize(sentence, Normalizer.Form.NFC).lowercase(Locale.ROOT).replace('’', '\'')
+        val text = normalize(sentence)
         val runs = mutableListOf<List<String>>()
         var current = mutableListOf<String>()
         fun breakRun() {
@@ -3065,8 +3159,8 @@ class Tokenizer(private val language: Language) {
                 c.isLetter() -> {
                     var j = i
                     while (j < text.length && (text[j].isLetter() || isInnerApostrophe(text, j))) j++
-                    val token = text.substring(i, j)
-                    if (keep(token)) current += token else breakRun()
+                    val token = if (gluedToDigit(text, i, j)) null else keep(text.substring(i, j))
+                    if (token != null) current += token else breakRun()
                     i = j
                 }
                 c.isWhitespace() -> i++
@@ -3080,16 +3174,53 @@ class Tokenizer(private val language: Language) {
         return runs
     }
 
+    private fun normalize(sentence: String): String {
+        var text = Normalizer.normalize(sentence, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+        for (c in APOSTROPHES) text = text.replace(c, '\'')
+        // Mảnh của địa chỉ web, tên miền và email (www, com, https, html) không phải từ; thay cả cụm bằng dấu cắt chuỗi.
+        return URL_CHUNK.replace(text, " | ")
+    }
+
     private fun isInnerApostrophe(text: String, j: Int): Boolean =
         language == Language.EN && text[j] == '\'' && j + 1 < text.length && text[j + 1].isLetter()
 
-    private fun keep(token: String): Boolean = when (language) {
-        Language.VI -> VietnameseText.isSyllable(token)
-        Language.EN -> token.length <= MAX_EN_LENGTH && token.all { it in 'a'..'z' || it == '\'' }
+    // 4th, 1990s, 2024's, mp3: phần chữ dính vào số là hậu tố hay mã, không phải từ.
+    private fun gluedToDigit(text: String, start: Int, end: Int): Boolean {
+        fun digitAt(k: Int) = k in text.indices && text[k].isDigit()
+        fun apostropheAt(k: Int) = k in text.indices && text[k] == '\''
+        return digitAt(start - 1) || (apostropheAt(start - 1) && digitAt(start - 2)) ||
+            digitAt(end) || (apostropheAt(end) && digitAt(end + 1))
+    }
+
+    /** Dạng ghi vào từ điển, hoặc null nếu bỏ. Tiếng Việt đưa về một kiểu đặt dấu (kiểu cũ) để hoà/hòa là một từ. */
+    private fun keep(token: String): String? = when (language) {
+        Language.VI -> when {
+            !VietnameseText.isSyllable(token) -> null
+            token.length == 1 && token !in VI_SINGLE_LETTERS -> null
+            else -> VietnameseText.withToneStyle(token, newStyle = false)
+        }
+        Language.EN -> when {
+            token.length > MAX_EN_LENGTH || !token.all { it in 'a'..'z' || it == '\'' } -> null
+            // Chữ cái đơn lẻ (b, c, x) là ký hiệu hay mảnh của U.S., chỉ "a" và "i" là từ.
+            token.length == 1 && token != "a" && token != "i" -> null
+            // Đuôi số thứ tự (5 th) và viết tắt Rd., St.: không phải từ để gợi ý.
+            token in EN_SUFFIXES -> null
+            else -> token
+        }
     }
 
     private companion object {
         const val MAX_EN_LENGTH = 24
+        val APOSTROPHES = charArrayOf('`', '‘', '’', '‛', '´', 'ʼ')
+        val URL_CHUNK = Regex("""\S*(?:://|www\.|@|[\p{L}\d]\.\p{L}{2,})\S*""")
+        val EN_SUFFIXES = setOf("th", "st", "nd", "rd")
+
+        // Âm tiết một chữ cái là từ thật (thán từ, đại từ, động từ); các chữ còn lại trong kho văn bản là ký hiệu
+        // (phương án A, B), viết tắt hay mảnh chữ hỏng.
+        val VI_SINGLE_LETTERS = setOf(
+            "a", "à", "á", "ạ", "ả", "e", "ê", "ế", "o", "ô", "ồ", "ố", "ổ", "ơ", "ờ", "ở", "ợ",
+            "u", "ủ", "ụ", "ừ", "ứ", "y", "ý", "ỷ",
+        )
     }
 }
 ```
@@ -3157,7 +3288,9 @@ class CorpusCounter {
 }
 ```
 
-- [ ] **Step 6: `Main.kt`**
+- [ ] **Step 6: `Main.kt`, `SeedBigrams.kt`, `seed/vi-bigrams.tsv`**
+
+`Main.kt`:
 
 ```kotlin
 package vn.projectb.dictbuilder
@@ -3168,8 +3301,8 @@ import vn.projectb.suggest.DictionaryWriter
 import vn.projectb.suggest.Language
 
 fun main(args: Array<String>) {
-    if (args.size != 3) {
-        System.err.println("Cách dùng: dictbuilder <vi|en> <file -sentences.txt> <file .dict đầu ra>")
+    if (args.size !in 3..4) {
+        System.err.println("Cách dùng: dictbuilder <vi|en> <file -sentences.txt> <file .dict đầu ra> [file cặp từ tự soạn .tsv]")
         exitProcess(2)
     }
     val language = when (args[0]) {
@@ -3182,6 +3315,7 @@ fun main(args: Array<String>) {
     }
     val input = File(args[1])
     val output = File(args[2])
+    val seed = args.getOrNull(3)?.let { SeedBigrams.read(File(it)) }.orEmpty()
     val tokenizer = Tokenizer(language)
     val counter = CorpusCounter()
     var lines = 0
@@ -3192,22 +3326,201 @@ fun main(args: Array<String>) {
             lines++
         }
     }
-    val counts = counter.prune(Limits.forLanguage(language))
+    val limits = Limits.forLanguage(language)
+    val counts = SeedBigrams.merge(counter.prune(limits), seed, limits)
     output.absoluteFile.parentFile?.mkdirs()
     output.outputStream().use { DictionaryWriter.write(counts.unigrams, counts.bigrams, it) }
-    println("Đã đọc $lines câu: ${counts.unigrams.size} từ, ${counts.bigrams.size} bigram, ${output.length()} byte -> ${output.path}")
+    println("Đã đọc $lines câu, ${seed.size} cặp tự soạn: ${counts.unigrams.size} từ, ${counts.bigrams.size} bigram, ${output.length()} byte -> ${output.path}")
 }
+```
+
+`SeedBigrams.kt`:
+
+```kotlin
+package vn.projectb.dictbuilder
+
+import java.io.File
+import vn.projectb.suggest.Language
+
+/**
+ * Cặp từ hội thoại tự soạn (`seed/vi-bigrams.tsv`, mỗi dòng `từ trước<TAB>từ sau`, `#` là chú thích). Kho văn bản là
+ * tin tức nên thiếu những cặp hay gõ khi nhắn tin (xin chào, cảm ơn, dạ vâng); các cặp này được cộng thêm lúc dựng.
+ */
+object SeedBigrams {
+    /** Ném [IllegalArgumentException] kèm số dòng nếu dòng sai dạng hoặc có chữ không phải âm tiết tiếng Việt. */
+    fun read(file: File): List<Pair<String, String>> {
+        val tokenizer = Tokenizer(Language.VI)
+        val pairs = ArrayList<Pair<String, String>>()
+        file.readLines(Charsets.UTF_8).forEachIndexed { index, line ->
+            val text = line.trim()
+            if (text.isEmpty() || text.startsWith("#")) return@forEachIndexed
+            val parts = text.split('\t')
+            require(parts.size == 2) { "${file.name} dòng ${index + 1}: cần đúng hai từ cách nhau bằng tab" }
+            val words = parts.map { part ->
+                // Qua chính bộ tách từ của kho văn bản để cặp tự soạn rơi đúng vào mục đã đếm (cùng kiểu đặt dấu).
+                tokenizer.runs(part).singleOrNull()?.singleOrNull()
+                    ?: throw IllegalArgumentException("${file.name} dòng ${index + 1}: \"$part\" không phải âm tiết tiếng Việt")
+            }
+            pairs += words[0] to words[1]
+        }
+        return pairs
+    }
+
+    /**
+     * Cộng [pairs] vào [counts]: mỗi cặp được thêm [BOOST] lần số lần của cặp mạnh nhất cùng từ trước (ít nhất
+     * [FLOOR]). Bigram lưu theo log nên gấp vài lần mới đủ thắng từ sau phổ biến hơn hẳn (cảm thấy so với cảm ơn) khi
+     * đoán từ tiếp theo. Không cặp nào vượt cặp mạnh nhất của cả kho văn bản: thang điểm bigram tính theo cặp lớn nhất,
+     * đẩy nó lên sẽ kéo điểm mọi cặp khác xuống. Từ chưa có trong từ điển được thêm với [Limits.minCount] lần.
+     */
+    fun merge(counts: Counts, pairs: List<Pair<String, String>>, limits: Limits): Counts {
+        val unigrams = counts.unigrams.toMutableMap()
+        for ((prev, next) in pairs) {
+            unigrams.putIfAbsent(prev, limits.minCount)
+            unigrams.putIfAbsent(next, limits.minCount)
+        }
+        val strongest = HashMap<String, Long>()
+        for ((pair, count) in counts.bigrams) strongest.merge(pair.first, count, ::maxOf)
+        val cap = maxOf(counts.bigrams.values.maxOrNull() ?: 0L, FLOOR)
+        val bigrams = counts.bigrams.toMutableMap()
+        for (pair in pairs) {
+            val existing = counts.bigrams[pair] ?: 0L
+            val boost = maxOf(BOOST * (strongest[pair.first] ?: 0L), FLOOR)
+            bigrams[pair] = maxOf(existing, minOf(existing + boost, cap))
+        }
+        return Counts(unigrams, bigrams)
+    }
+
+    private const val BOOST = 3L
+    private const val FLOOR = 100L
+}
+```
+
+`android/tools/dictbuilder/seed/vi-bigrams.tsv` (tự soạn, cột cách nhau bằng tab):
+
+```text
+# Cặp từ hội thoại tự soạn cho vi.dict (dữ liệu của ProjectB, không chép từ nguồn nào).
+# Kho Leipzig là tin tức nên thiếu các cặp hay gõ khi nhắn tin. Lúc dựng, mỗi cặp được cộng thêm số lần của
+# cặp mạnh nhất cùng từ trước (xem SeedBigrams.merge), nên đứng đầu hoặc gần đầu khi đoán từ tiếp theo.
+# Mỗi dòng: từ trước<TAB>từ sau. Dấu đặt kiểu cũ (hòa, khỏe), như từ điển.
+
+# Chào hỏi, cảm ơn, xin lỗi
+xin	chào
+xin	lỗi
+xin	phép
+chào	bạn
+chào	anh
+chào	chị
+chào	em
+chào	cả
+cả	nhà
+chào	buổi
+buổi	sáng
+cảm	ơn
+ơn	bạn
+ơn	anh
+ơn	chị
+ơn	em
+ơn	nhiều
+ơn	ạ
+không	sao
+không	có
+có	gì
+tạm	biệt
+hẹn	gặp
+gặp	lại
+chúc	mừng
+chúc	ngủ
+ngủ	ngon
+ngon	miệng
+
+# Dạ, vâng, ạ, nhé
+dạ	vâng
+vâng	ạ
+ừ	nhé
+đi	nhé
+nhé	bạn
+được	nhé
+mai	nhé
+nhớ	nhé
+rồi	nhé
+thôi	nhé
+nha	bạn
+em	ạ
+anh	ạ
+
+# Gọi nhau
+bạn	ơi
+anh	ơi
+em	ơi
+chị	ơi
+mẹ	ơi
+bố	ơi
+trời	ơi
+
+# Hỏi han
+khỏe	không
+có	khỏe
+ăn	cơm
+ăn	chưa
+đi	đâu
+ở	đâu
+làm	gì
+gì	thế
+gì	vậy
+gì	đấy
+sao	vậy
+thế	nào
+bao	giờ
+mấy	giờ
+lúc	nào
+được	không
+đúng	không
+phải	không
+biết	không
+thật	không
+có	thể
+thể	nào
+
+# Hẹn, chờ, báo tin
+đợi	chút
+chờ	chút
+một	chút
+tối	nay
+ngày	mai
+tuần	sau
+xong	rồi
+đến	rồi
+về	rồi
+đi	làm
+đi	học
+đi	chơi
+về	nhà
+nhắn	tin
+gọi	điện
+gọi	lại
+nhắn	lại
+giúp	mình
+giúp	em
+cố	lên
+yêu	em
+yêu	anh
+nhớ	em
+nhớ	anh
+mình	cũng
+cũng	được
+vui	vẻ
+vui	lòng
 ```
 
 - [ ] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :tools:dictbuilder:test`
-Expected: PASS (5 test `TokenizerTest`, 2 test `CorpusCounterTest`, 1 test `BuildDictionaryTest`).
+Expected: PASS (12 test `TokenizerTest`, 2 test `CorpusCounterTest`, 4 test `BuildDictionaryTest`).
 
 - [ ] **Step 8: Commit**
 
 ```bash
-cd "/e/Personal Project/ProjectB" && git add android/settings.gradle.kts android/tools/dictbuilder && git commit -m "feat(dictbuilder): công cụ đếm unigram/bigram từ câu Leipzig và ghi từ điển" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+cd "/e/Personal Project/ProjectB" && git add android/settings.gradle.kts android/tools/dictbuilder/build.gradle.kts android/tools/dictbuilder/src android/tools/dictbuilder/seed && git commit -m "feat(dictbuilder): công cụ đếm unigram/bigram từ câu Leipzig và ghi từ điển" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---
@@ -3219,6 +3532,7 @@ cd "/e/Personal Project/ProjectB" && git add android/settings.gradle.kts android
 - Create: `android/keyboard/src/main/assets/dict/vi.dict`, `android/keyboard/src/main/assets/dict/en.dict` (file sinh ra)
 - Create: `android/keyboard/src/main/assets/dict/NOTICE.txt`
 - Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/DictionaryBenchmarkTest.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/RealDictionarySuggestionTest.kt`
 
 **Phụ thuộc:** Task 6, 7, 9. Song song được với Task 16, 21. **Cần người dùng cho phép tải dữ liệu** (Step 2).
 
@@ -3258,7 +3572,7 @@ Expected: in ra `./vie_news_2022_300K/vie_news_2022_300K-sentences.txt` và `./e
 - [ ] **Step 5: Dựng từ điển**
 
 ```bash
-cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jdk-21.0.10" ./gradlew :tools:dictbuilder:run --args="vi corpus/vie_news_2022_300K/vie_news_2022_300K-sentences.txt ../../keyboard/src/main/assets/dict/vi.dict"
+cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jdk-21.0.10" ./gradlew :tools:dictbuilder:run --args="vi corpus/vie_news_2022_300K/vie_news_2022_300K-sentences.txt ../../keyboard/src/main/assets/dict/vi.dict seed/vi-bigrams.tsv"
 ```
 
 ```bash
@@ -3266,9 +3580,11 @@ cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jd
 ```
 
 (Đường dẫn trong `--args` tính từ `android/tools/dictbuilder`, thư mục làm việc của task `run`.)
-Expected: mỗi lệnh in `Đã đọc 300000 câu: N từ, M bigram, S byte -> ...` với VI khoảng N = 10000, M ≤ 300000; EN khoảng N = 50000, M ≤ 200000.
+Expected: mỗi lệnh in `Đã đọc 300000 câu, K cặp tự soạn: N từ, M bigram, S byte -> ...` với VI khoảng N = 10000, M ≤ 300000; EN khoảng N = 50000, M ≤ 200000.
 
 > Kết quả thực tế (đã chạy): VI 5320 từ, 298339 bigram, 1605275 byte; EN 49622 từ, 200000 bigram, 2359476 byte. VI ít từ hơn dự đoán (~5,3 nghìn thay vì ~10 nghìn) vì chỉ giữ âm tiết hợp lệ. Giấy phép: không đọc được trang usage (chặn bot), `NOTICE.txt` ghi "CC BY (theo trang điều khoản ...)" theo tóm tắt tìm kiếm; cần người dùng xác nhận. Chữ tiếng Việt có thể hiện lỗi font trong terminal, không sao.
+>
+> Dựng lại sau khi lọc rác, gộp hai kiểu đặt dấu và thêm cặp tự soạn (Task 9): VI 98 cặp tự soạn, 5262 từ, 297664 bigram, 1600774 byte; EN 49503 từ, 200000 bigram, 2357241 byte. Dựng hai lần cho ra file giống hệt từng byte (`cmp`). Trang download của Leipzig trả HTTP 503 khi kiểm lại giấy phép, nên dòng giấy phép trong `NOTICE.txt` giữ nguyên "CC BY", chỉ bỏ URL lặp.
 
 - [ ] **Step 6: Kiểm tra dung lượng**
 
@@ -3280,7 +3596,7 @@ Expected: `vi.dict` và `en.dict` mỗi file nhỏ hơn 4 194 304 byte (ước t
 
 - [ ] **Step 7: `NOTICE.txt`**
 
-`android/keyboard/src/main/assets/dict/NOTICE.txt` (thay `<GIẤY PHÉP>` bằng tên giấy phép đã ghi ở Step 3):
+`android/keyboard/src/main/assets/dict/NOTICE.txt` (dòng giấy phép ghi đúng tên giấy phép đã ghi ở Step 3; trang không đọc được thì giữ "CC BY" và báo người dùng):
 
 ```text
 Từ điển gợi ý vi.dict và en.dict được dựng từ dữ liệu của Leipzig Corpora Collection:
@@ -3288,12 +3604,17 @@ Từ điển gợi ý vi.dict và en.dict được dựng từ dữ liệu của
 - eng_news_2023_300K (tiếng Anh, tin tức 2023)
 
 Nguồn: https://wortschatz.uni-leipzig.de/en/download
-Giấy phép: <GIẤY PHÉP>, điều khoản tại https://wortschatz.uni-leipzig.de/en/usage
+Giấy phép: CC BY, điều khoản tại https://wortschatz.uni-leipzig.de/en/usage
 Trích dẫn: D. Goldhahn, T. Eckart, U. Quasthoff. Building Large Monolingual Dictionaries at the
 Leipzig Corpora Collection: From 100 to 200 Languages. Proceedings of LREC 2012.
 
 Dữ liệu đã được biến đổi: chỉ giữ số lần xuất hiện của từ và của cặp từ liền nhau (đã cắt bớt),
-không giữ câu gốc. Từ điển tiếng Việt chỉ gồm âm tiết viết đúng chính tả.
+không giữ câu gốc. Từ điển tiếng Việt chỉ gồm âm tiết viết đúng chính tả, dấu đặt theo một kiểu
+(kiểu cũ: hòa, khỏe); từ tiếng Anh bỏ mảnh địa chỉ web, chữ dính vào số và chữ cái đơn lẻ trừ "a", "i".
+
+Cặp từ hội thoại (xin chào, cảm ơn, dạ vâng...) trong vi.dict được cộng thêm từ danh sách do
+ProjectB tự soạn (android/tools/dictbuilder/seed/vi-bigrams.tsv), không chép từ nguồn nào; đó là
+dữ liệu của chúng tôi, không thuộc Leipzig Corpora Collection.
 ```
 
 - [ ] **Step 8: Viết benchmark và test trên từ điển thật**
@@ -3337,6 +3658,69 @@ class DictionaryBenchmarkTest {
     }
 
     @Test
+    fun englishHasNoLetterOrUrlJunk() {
+        assumeTrue(enFile.exists())
+        val en = load(enFile)
+        val singles = (0 until en.size).map(en::word).filter { it.length == 1 }
+        assertEquals(listOf("a", "i"), singles)
+        for (junk in listOf("th", "st", "nd", "rd", "s", "m", "www", "https")) {
+            assertEquals(-1, en.idOf(junk), junk)
+        }
+    }
+
+    @Test
+    fun vietnameseKeepsOneTonePlacement() {
+        assumeTrue(viFile.exists())
+        val vi = load(viFile)
+        for (word in listOf("hòa", "khỏe", "thủy", "quý")) assertTrue(vi.idOf(word) >= 0, word)
+        for (word in listOf("hoà", "khoẻ", "thuỷ", "qúy", "ã", "ĩ", "ỡ")) assertEquals(-1, vi.idOf(word), word)
+    }
+
+    @Test
+    fun conversationalSeedPairsRankWell() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        val suggester = Suggester().apply {
+            vietnamese = load(viFile)
+            english = load(enFile)
+        }
+        fun next(prev: String) = suggester.suggest(prev, "", Language.VI).map { it.text }
+        assertEquals("ơn", next("cảm").first())
+        assertTrue("chào" in next("xin"), next("xin").toString())
+        assertTrue("vâng" in next("dạ"), next("dạ").toString())
+        assertEquals("chào", suggester.suggest("xin", "ch", Language.VI).first().text)
+    }
+
+    @Test
+    fun longVietnameseWordStaysFast() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        val suggester = Suggester().apply {
+            vietnamese = load(viFile)
+            english = load(enFile)
+        }
+        // Từ dài nhất (7 chữ cái) sinh nhiều ứng viên sửa nhất: cả gợi ý lẫn tự sửa đều phải duyệt hết.
+        val inputs = listOf("nghiêng", "nguyễnn", "khuyếch", "ngườii", "trường", "nghieng")
+        fun once(input: String) {
+            suggester.suggest("của", input, Language.VI)
+            suggester.autocorrect("của", input, Language.VI)
+        }
+        repeat(WARMUP_ROUNDS) { inputs.forEach(::once) }
+        val times = LongArray(ROUNDS * inputs.size)
+        var n = 0
+        repeat(ROUNDS) {
+            inputs.forEach { input ->
+                val start = System.nanoTime()
+                once(input)
+                times[n++] = System.nanoTime() - start
+            }
+        }
+        times.sort()
+        val meanMs = times.average() / 1e6
+        val p99Ms = times[times.size * 99 / 100] / 1e6
+        println("Từ tiếng Việt dài, gợi ý + tự sửa: trung bình %.3f ms, p99 %.3f ms".format(meanMs, p99Ms))
+        assertTrue(meanMs < 10.0, "trung bình $meanMs ms")
+    }
+
+    @Test
     fun suggestionTakesUnderFiveMilliseconds() {
         assumeTrue(viFile.exists() && enFile.exists())
         val suggester = Suggester().apply {
@@ -3375,15 +3759,121 @@ class DictionaryBenchmarkTest {
 }
 ```
 
+`RealDictionarySuggestionTest.kt` (các ca lấy từ lần soát trên từ điển thật; `xin` + `ch` → `chào` nằm ở `DictionaryBenchmarkTest.conversationalSeedPairsRankWell` vì cần cặp tự soạn):
+
+```kotlin
+package vn.projectb.suggest
+
+import java.io.File
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** Các ca lấy từ lần soát trên từ điển thật; bỏ qua khi máy chưa dựng từ điển. */
+class RealDictionarySuggestionTest {
+    // Thư mục làm việc của test là android/core/suggest.
+    private val viFile = File("../../keyboard/src/main/assets/dict/vi.dict")
+    private val enFile = File("../../keyboard/src/main/assets/dict/en.dict")
+    private lateinit var suggester: Suggester
+
+    @Before
+    fun load() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        suggester = Suggester().apply {
+            vietnamese = viFile.inputStream().use { Dictionary.load(it) }
+            english = enFile.inputStream().use { Dictionary.load(it) }
+        }
+    }
+
+    private fun top(prev: String?, typed: String, language: Language = Language.VI) =
+        suggester.suggest(prev, typed, language).map { it.text }
+
+    @Test
+    fun bigramSuccessorsSurviveTheFrequencyCut() {
+        assertEquals("tôi", top("chúng", "t").first())
+        assertEquals("đá", top("bóng", "d").first())
+    }
+
+    @Test
+    fun toneLastTypingStillFindsTheWord() {
+        assertEquals("được", top(null, "đươ").first())
+        assertEquals("người", top(null, "ngươ").first())
+        assertTrue("việt" in top(null, "viê"))
+        assertEquals("trường", top(null, "trươ").first())
+        assertEquals("đường", top(null, "đươn").first())
+        assertEquals("được", top(null, "đươc").first())
+    }
+
+    @Test
+    fun asciiWordsAreNotRewrittenInVietnameseMode() {
+        for (word in listOf("link", "team", "mail", "win", "baby", "hok", "thik", "lol", "omg", "nma", "adn", "ntn")) {
+            assertNull(suggester.autocorrect(null, word, Language.VI), word)
+        }
+        assertEquals("cái", suggester.autocorrect(null, "kái", Language.VI))
+        assertEquals("không", suggester.autocorrect(null, "khôg", Language.VI))
+        assertEquals("tôi", suggester.autocorrect(null, "tôii", Language.VI))
+        assertEquals("cảm", suggester.autocorrect(null, "cảmm", Language.VI))
+        assertEquals("việt", suggester.autocorrect(null, "việtt", Language.VI))
+        assertEquals("vậy", suggester.autocorrect(null, "zậy", Language.VI))
+    }
+
+    @Test
+    fun completionsOutrankOneTypoCorrections() {
+        assertNotEquals("for", top(null, "wor", Language.EN).first())
+        assertNotEquals("he", top(null, "hel", Language.EN).first())
+        assertNotEquals("the", top(null, "whe", Language.EN).first())
+        assertNotEquals("cho", top(null, "cuo").first())
+        assertNotEquals("đưa", top(null, "đươ").first())
+        assertTrue("hoa" !in top(null, "hoc"))
+        assertTrue("mặt" !in top(null, "mot"))
+        assertEquals("the", top(null, "teh", Language.EN).first())
+    }
+
+    @Test
+    fun englishModeLeavesVietnameseNamesAlone() {
+        for (name in listOf("Anh", "Linh", "Duc", "Tuan", "Phong", "Thu")) {
+            assertNull(suggester.autocorrect(null, name, Language.EN), name)
+        }
+        assertTrue(suggester.autocorrect(null, "youre", Language.EN) in setOf(null, "you're"))
+        assertEquals("want", top(null, "wnat", Language.EN).first())
+        assertNotEquals("what", suggester.autocorrect(null, "wnat", Language.EN))
+        assertEquals("the", suggester.autocorrect(null, "teh", Language.EN))
+    }
+
+    @Test
+    fun exactMatchLosesItsBonusToAFarMoreCommonAccentedWord() {
+        // cảm gấp hơn 4 lần cam; năm chỉ gấp 1,4 lần nam nên nam vẫn đứng đầu.
+        assertEquals("cảm", top(null, "cam").first())
+        assertEquals("nam", top(null, "nam").first())
+        assertTrue("cam" in top(null, "cam"))
+    }
+
+    @Test
+    fun rendersInTheUserToneStyle() {
+        assertEquals("khỏe", top(null, "khoe").first())
+        suggester.newToneStyle = true
+        val styled = top(null, "khoe")
+        assertEquals("khoẻ", styled.first())
+        assertTrue("khỏe" !in styled, styled.toString())
+        assertEquals("hoà", top(null, "hoà").first())
+        assertNull(suggester.autocorrect(null, "hoà", Language.VI))
+    }
+}
+```
+
 - [ ] **Step 9: Chạy test**
 
-Run: `GW :core:suggest:test --tests "vn.projectb.suggest.DictionaryBenchmarkTest" -i`
-Expected: PASS (3 test, không bị bỏ qua), log có dòng `Gợi ý + tự sửa: trung bình ... ms, p99 ... ms` với trung bình dưới 5. Nếu `realDictionariesGiveSensibleSuggestions` fail vì dữ liệu thật khác dự đoán (ví dụ từ đứng đầu sau `việt` không phải `nam`), in 3 gợi ý thật ra, báo người dùng và chỉ sửa test khi kết quả thật vẫn hợp lý.
+Run: `GW :core:suggest:test --tests "vn.projectb.suggest.DictionaryBenchmarkTest" --tests "vn.projectb.suggest.RealDictionarySuggestionTest" -i`
+Expected: PASS (7 test `DictionaryBenchmarkTest`, 7 test `RealDictionarySuggestionTest`, không bị bỏ qua), log có dòng `Gợi ý + tự sửa: trung bình ... ms, p99 ... ms` với trung bình dưới 5 và dòng `Từ tiếng Việt dài, gợi ý + tự sửa: ...` (đã chạy: 0,057 ms / p99 0,378 ms và 0,151 ms / p99 0,434 ms). Nếu `realDictionariesGiveSensibleSuggestions` fail vì dữ liệu thật khác dự đoán (ví dụ từ đứng đầu sau `việt` không phải `nam`), in 3 gợi ý thật ra, báo người dùng và chỉ sửa test khi kết quả thật vẫn hợp lý.
 
 - [ ] **Step 10: Commit**
 
 ```bash
-cd "/e/Personal Project/ProjectB" && git add .gitignore android/keyboard/src/main/assets/dict android/core/suggest/src/test/kotlin/vn/projectb/suggest/DictionaryBenchmarkTest.kt && git status --short && git commit -m "feat(suggest): từ điển VI/EN dựng từ Leipzig Corpora, kèm ghi nguồn và benchmark" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+cd "/e/Personal Project/ProjectB" && git add .gitignore android/keyboard/src/main/assets/dict android/core/suggest/src/test/kotlin/vn/projectb/suggest/DictionaryBenchmarkTest.kt android/core/suggest/src/test/kotlin/vn/projectb/suggest/RealDictionarySuggestionTest.kt && git status --short && git commit -m "feat(suggest): từ điển VI/EN dựng từ Leipzig Corpora, kèm ghi nguồn và benchmark" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 Trước khi commit, `git status --short` không được có file nào dưới `android/tools/dictbuilder/corpus/`.

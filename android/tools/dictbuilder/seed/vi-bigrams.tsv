@@ -1,0 +1,112 @@
+# Cặp từ hội thoại tự soạn cho vi.dict (dữ liệu của ProjectB, không chép từ nguồn nào).
+# Kho Leipzig là tin tức nên thiếu các cặp hay gõ khi nhắn tin. Lúc dựng, mỗi cặp được cộng thêm số lần của
+# cặp mạnh nhất cùng từ trước (xem SeedBigrams.merge), nên đứng đầu hoặc gần đầu khi đoán từ tiếp theo.
+# Mỗi dòng: từ trước<TAB>từ sau. Dấu đặt kiểu cũ (hòa, khỏe), như từ điển.
+
+# Chào hỏi, cảm ơn, xin lỗi
+xin	chào
+xin	lỗi
+xin	phép
+chào	bạn
+chào	anh
+chào	chị
+chào	em
+chào	cả
+cả	nhà
+chào	buổi
+buổi	sáng
+cảm	ơn
+ơn	bạn
+ơn	anh
+ơn	chị
+ơn	em
+ơn	nhiều
+ơn	ạ
+không	sao
+không	có
+có	gì
+tạm	biệt
+hẹn	gặp
+gặp	lại
+chúc	mừng
+chúc	ngủ
+ngủ	ngon
+ngon	miệng
+
+# Dạ, vâng, ạ, nhé
+dạ	vâng
+vâng	ạ
+ừ	nhé
+đi	nhé
+nhé	bạn
+được	nhé
+mai	nhé
+nhớ	nhé
+rồi	nhé
+thôi	nhé
+nha	bạn
+em	ạ
+anh	ạ
+
+# Gọi nhau
+bạn	ơi
+anh	ơi
+em	ơi
+chị	ơi
+mẹ	ơi
+bố	ơi
+trời	ơi
+
+# Hỏi han
+khỏe	không
+có	khỏe
+ăn	cơm
+ăn	chưa
+đi	đâu
+ở	đâu
+làm	gì
+gì	thế
+gì	vậy
+gì	đấy
+sao	vậy
+thế	nào
+bao	giờ
+mấy	giờ
+lúc	nào
+được	không
+đúng	không
+phải	không
+biết	không
+thật	không
+có	thể
+thể	nào
+
+# Hẹn, chờ, báo tin
+đợi	chút
+chờ	chút
+một	chút
+tối	nay
+ngày	mai
+tuần	sau
+xong	rồi
+đến	rồi
+về	rồi
+đi	làm
+đi	học
+đi	chơi
+về	nhà
+nhắn	tin
+gọi	điện
+gọi	lại
+nhắn	lại
+giúp	mình
+giúp	em
+cố	lên
+yêu	em
+yêu	anh
+nhớ	em
+nhớ	anh
+mình	cũng
+cũng	được
+vui	vẻ
+vui	lòng

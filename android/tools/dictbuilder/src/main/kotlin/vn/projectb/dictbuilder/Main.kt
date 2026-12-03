@@ -6,8 +6,8 @@ import vn.projectb.suggest.DictionaryWriter
 import vn.projectb.suggest.Language
 
 fun main(args: Array<String>) {
-    if (args.size != 3) {
-        System.err.println("Cách dùng: dictbuilder <vi|en> <file -sentences.txt> <file .dict đầu ra>")
+    if (args.size !in 3..4) {
+        System.err.println("Cách dùng: dictbuilder <vi|en> <file -sentences.txt> <file .dict đầu ra> [file cặp từ tự soạn .tsv]")
         exitProcess(2)
     }
     val language = when (args[0]) {
@@ -20,6 +20,7 @@ fun main(args: Array<String>) {
     }
     val input = File(args[1])
     val output = File(args[2])
+    val seed = args.getOrNull(3)?.let { SeedBigrams.read(File(it)) }.orEmpty()
     val tokenizer = Tokenizer(language)
     val counter = CorpusCounter()
     var lines = 0
@@ -30,8 +31,9 @@ fun main(args: Array<String>) {
             lines++
         }
     }
-    val counts = counter.prune(Limits.forLanguage(language))
+    val limits = Limits.forLanguage(language)
+    val counts = SeedBigrams.merge(counter.prune(limits), seed, limits)
     output.absoluteFile.parentFile?.mkdirs()
     output.outputStream().use { DictionaryWriter.write(counts.unigrams, counts.bigrams, it) }
-    println("Đã đọc $lines câu: ${counts.unigrams.size} từ, ${counts.bigrams.size} bigram, ${output.length()} byte -> ${output.path}")
+    println("Đã đọc $lines câu, ${seed.size} cặp tự soạn: ${counts.unigrams.size} từ, ${counts.bigrams.size} bigram, ${output.length()} byte -> ${output.path}")
 }

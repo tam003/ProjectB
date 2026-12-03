@@ -34,6 +34,69 @@ class DictionaryBenchmarkTest {
     }
 
     @Test
+    fun englishHasNoLetterOrUrlJunk() {
+        assumeTrue(enFile.exists())
+        val en = load(enFile)
+        val singles = (0 until en.size).map(en::word).filter { it.length == 1 }
+        assertEquals(listOf("a", "i"), singles)
+        for (junk in listOf("th", "st", "nd", "rd", "s", "m", "www", "https")) {
+            assertEquals(-1, en.idOf(junk), junk)
+        }
+    }
+
+    @Test
+    fun vietnameseKeepsOneTonePlacement() {
+        assumeTrue(viFile.exists())
+        val vi = load(viFile)
+        for (word in listOf("hòa", "khỏe", "thủy", "quý")) assertTrue(vi.idOf(word) >= 0, word)
+        for (word in listOf("hoà", "khoẻ", "thuỷ", "qúy", "ã", "ĩ", "ỡ")) assertEquals(-1, vi.idOf(word), word)
+    }
+
+    @Test
+    fun conversationalSeedPairsRankWell() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        val suggester = Suggester().apply {
+            vietnamese = load(viFile)
+            english = load(enFile)
+        }
+        fun next(prev: String) = suggester.suggest(prev, "", Language.VI).map { it.text }
+        assertEquals("ơn", next("cảm").first())
+        assertTrue("chào" in next("xin"), next("xin").toString())
+        assertTrue("vâng" in next("dạ"), next("dạ").toString())
+        assertEquals("chào", suggester.suggest("xin", "ch", Language.VI).first().text)
+    }
+
+    @Test
+    fun longVietnameseWordStaysFast() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        val suggester = Suggester().apply {
+            vietnamese = load(viFile)
+            english = load(enFile)
+        }
+        // Từ dài nhất (7 chữ cái) sinh nhiều ứng viên sửa nhất: cả gợi ý lẫn tự sửa đều phải duyệt hết.
+        val inputs = listOf("nghiêng", "nguyễnn", "khuyếch", "ngườii", "trường", "nghieng")
+        fun once(input: String) {
+            suggester.suggest("của", input, Language.VI)
+            suggester.autocorrect("của", input, Language.VI)
+        }
+        repeat(WARMUP_ROUNDS) { inputs.forEach(::once) }
+        val times = LongArray(ROUNDS * inputs.size)
+        var n = 0
+        repeat(ROUNDS) {
+            inputs.forEach { input ->
+                val start = System.nanoTime()
+                once(input)
+                times[n++] = System.nanoTime() - start
+            }
+        }
+        times.sort()
+        val meanMs = times.average() / 1e6
+        val p99Ms = times[times.size * 99 / 100] / 1e6
+        println("Từ tiếng Việt dài, gợi ý + tự sửa: trung bình %.3f ms, p99 %.3f ms".format(meanMs, p99Ms))
+        assertTrue(meanMs < 10.0, "trung bình $meanMs ms")
+    }
+
+    @Test
     fun suggestionTakesUnderFiveMilliseconds() {
         assumeTrue(viFile.exists() && enFile.exists())
         val suggester = Suggester().apply {
