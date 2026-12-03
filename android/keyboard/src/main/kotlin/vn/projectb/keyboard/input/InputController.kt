@@ -42,8 +42,21 @@ class InputController(private val engine: VietnameseEngine, private val editor: 
         editor.performEnter()
     }
 
-    /** Chốt từ đang soạn, giữ nguyên chữ đã hiện trong ô nhập. */
+    /** Chốt từ đang soạn. Chữ chốt có thể khác chữ đang hiện (two hiện tuơ, chốt thành two). */
     fun commitPending() {
+        if (!isComposing) return
+        val shown = engine.composing
+        val final = engine.finishWord()
+        // Thay qua vùng soạn chứ không commit thẳng để CursorTracker ghi nhận đúng thao tác ô nhập sẽ báo lại.
+        if (final != shown) editor.setComposing(final)
+        editor.finishComposing()
+    }
+
+    /**
+     * Chốt từ đang soạn nguyên chữ đang hiện, không sửa ô nhập. Dùng khi người dùng/app đã dời con trỏ:
+     * lúc đó setComposing sẽ kéo con trỏ về từ cũ, hoặc chèn lại chữ vào ô nhập app vừa xoá.
+     */
+    fun commitAsShown() {
         if (!isComposing) return
         editor.finishComposing()
         engine.reset()

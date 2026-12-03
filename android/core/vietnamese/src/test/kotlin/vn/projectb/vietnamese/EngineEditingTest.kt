@@ -60,6 +60,14 @@ class EngineEditingTest {
     }
 
     @Test
+    fun finishAfterBackspaceKeepsVisibleWord() {
+        // Phím sau khi xoá lùi là phím mã hoá lại, không phải phím người dùng gõ: chốt đúng chữ đang hiện.
+        val engine = VietnameseEngine()
+        "duwowng<<".forEach { if (it == '<') engine.backspace() else engine.type(it) }
+        assertEquals("dươ", engine.finishWord())
+    }
+
+    @Test
     fun backspaceFreezesWhenWordCannotBeReencoded() {
         val engine = engineWith("aaan")
         assertEquals("aan", engine.composing)

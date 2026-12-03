@@ -2328,6 +2328,27 @@ class InputControllerTest {
     }
 
     @Test
+    fun commitChecksWordAsComplete() {
+        val (editor, controller) = setup()
+        controller.typeAll("two ")
+        assertEquals("two ", editor.text)
+        controller.typeAll("thuowr ")
+        assertEquals("two thuở ", editor.text)
+        controller.typeAll("wow")
+        controller.onEnter()
+        assertEquals("two thuở wow", editor.committed.toString())
+    }
+
+    @Test
+    fun commitAsShownKeepsVisibleWord() {
+        val (editor, controller) = setup()
+        controller.typeAll("two")
+        controller.commitAsShown()
+        assertEquals("tuơ", editor.committed.toString())
+        assertFalse(controller.isComposing)
+    }
+
+    @Test
     fun uppercaseInputComposesUppercase() {
         val (editor, controller) = setup()
         controller.typeAll("VIEETJ ")
@@ -2456,8 +2477,21 @@ class InputController(private val engine: VietnameseEngine, private val editor: 
         editor.performEnter()
     }
 
-    /** Chốt từ đang soạn, giữ nguyên chữ đã hiện trong ô nhập. */
+    /** Chốt từ đang soạn. Chữ chốt có thể khác chữ đang hiện (two hiện tuơ, chốt thành two). */
     fun commitPending() {
+        if (!isComposing) return
+        val shown = engine.composing
+        val final = engine.finishWord()
+        // Thay qua vùng soạn chứ không commit thẳng để CursorTracker ghi nhận đúng thao tác ô nhập sẽ báo lại.
+        if (final != shown) editor.setComposing(final)
+        editor.finishComposing()
+    }
+
+    /**
+     * Chốt từ đang soạn nguyên chữ đang hiện, không sửa ô nhập. Dùng khi người dùng/app đã dời con trỏ:
+     * lúc đó setComposing sẽ kéo con trỏ về từ cũ, hoặc chèn lại chữ vào ô nhập app vừa xoá.
+     */
+    fun commitAsShown() {
         if (!isComposing) return
         editor.finishComposing()
         engine.reset()
@@ -3287,7 +3321,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         // Người dùng/app dời con trỏ (chạm chỗ khác, chọn chữ, app xoá ô nhập sau khi Gửi): chốt từ đang soạn tại chỗ cũ.
         // Phải hỏi tracker cả khi không soạn để nó bỏ các vị trí đã được báo.
         val external = cursor.isExternalMove(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        if (external && controller.isComposing) controller.commitPending()
+        if (external && controller.isComposing) controller.commitAsShown()
         if (!controller.isComposing && updateAutoCaps()) render()
     }
 

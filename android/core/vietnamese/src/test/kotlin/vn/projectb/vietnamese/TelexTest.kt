@@ -70,10 +70,45 @@ class TelexTest {
         assertEquals(listOf("d", "đ", "đu", "đuo", "đuon", "đuong", "đương", "đường"), shown)
     }
 
+    private fun finish(keys: String, config: EngineConfig = EngineConfig()): String {
+        val engine = VietnameseEngine(config)
+        keys.forEach { engine.type(it) }
+        return engine.finishWord()
+    }
+
     @Test
-    fun openUoOnlyAfterHThKhQu() {
-        assertTyping(mapOf("huow" to "huơ", "khuow" to "khuơ", "thuowr" to "thuở", "quowr" to "quở"))
-        assertTyping(mapOf("two" to "two", "wow" to "wow"))
+    fun openUoOnlyAfterHThKhQuWhenFinished() {
+        val cases = mapOf(
+            "huow" to "huơ", "khuow" to "khuơ", "thuowr" to "thuở", "quowr" to "quở", "two" to "two", "wow" to "wow",
+        )
+        cases.forEach { (keys, expected) -> assertEquals(expected, finish(keys), "keys=$keys") }
+        assertEquals("tuơ", finish("two", EngineConfig(restoreInvalid = false)))
+    }
+
+    @Test
+    fun finishWordReturnsComposingOtherwise() {
+        val cases = mapOf("nguwowif" to "người", "thuowng" to "thương", "class" to "class", "ass" to "as", "tuo" to "tuo")
+        cases.forEach { (keys, expected) -> assertEquals(expected, finish(keys), "keys=$keys") }
+    }
+
+    @Test
+    fun finishWordResetsEngine() {
+        val engine = VietnameseEngine()
+        "two".forEach { engine.type(it) }
+        engine.finishWord()
+        assertEquals("", engine.composing)
+        assertEquals("", engine.finishWord())
+        "ddi".forEach { engine.type(it) }
+        assertEquals("đi", engine.composing)
+    }
+
+    @Test
+    fun noRestoreWhileTypingWordsThatPassThroughOpenUo() {
+        val engine = VietnameseEngine()
+        val shown = "nguwowif".map { engine.type(it) }
+        assertEquals(listOf("n", "ng", "ngu", "ngư", "nguơ", "nguơ", "ngươi", "người"), shown)
+        val tuong = VietnameseEngine()
+        assertEquals(listOf("t", "tu", "tư", "tuơ", "tuơ", "tươn", "tương"), "tuwowng".map { tuong.type(it) })
     }
 
     @Test

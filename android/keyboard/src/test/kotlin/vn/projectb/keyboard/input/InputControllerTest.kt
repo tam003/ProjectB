@@ -152,6 +152,27 @@ class InputControllerTest {
     }
 
     @Test
+    fun commitChecksWordAsComplete() {
+        val (editor, controller) = setup()
+        controller.typeAll("two ")
+        assertEquals("two ", editor.text)
+        controller.typeAll("thuowr ")
+        assertEquals("two thuở ", editor.text)
+        controller.typeAll("wow")
+        controller.onEnter()
+        assertEquals("two thuở wow", editor.committed.toString())
+    }
+
+    @Test
+    fun commitAsShownKeepsVisibleWord() {
+        val (editor, controller) = setup()
+        controller.typeAll("two")
+        controller.commitAsShown()
+        assertEquals("tuơ", editor.committed.toString())
+        assertFalse(controller.isComposing)
+    }
+
+    @Test
     fun uppercaseInputComposesUppercase() {
         val (editor, controller) = setup()
         controller.typeAll("VIEETJ ")

@@ -53,6 +53,22 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         return composing
     }
 
+    /**
+     * Chốt từ đang soạn: trả về chữ cần ghi vào ô nhập rồi [reset] để bắt đầu từ mới.
+     * Thường là [composing]; riêng từ đã biến đổi mà không đứng được thành từ hoàn chỉnh (two → tuơ) thì trả về
+     * phím thô nếu bật [EngineConfig.restoreInvalid].
+     */
+    fun finishWord(): String {
+        val shown = composing
+        val result = Composer.compose(keys, config)
+        // Chỉ khôi phục khi chữ đang hiện đúng là chữ dựng từ [keys]: sau xoá lùi, [keys] là phím mã hoá lại chứ
+        // không phải phím người dùng gõ, và chữ hiện có thể khác (dươ thay vì duơ).
+        val restore = !frozen && config.restoreInvalid && result.transformed && !result.complete && result.text == shown
+        val final = if (restore) keys.joinToString("") else shown
+        reset()
+        return final
+    }
+
     fun reset() {
         keys.clear()
         frozen = false

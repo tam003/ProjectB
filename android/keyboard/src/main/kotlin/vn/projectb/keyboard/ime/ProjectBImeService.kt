@@ -109,7 +109,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         // Người dùng/app dời con trỏ (chạm chỗ khác, chọn chữ, app xoá ô nhập sau khi Gửi): chốt từ đang soạn tại chỗ cũ.
         // Phải hỏi tracker cả khi không soạn để nó bỏ các vị trí đã được báo.
         val external = cursor.isExternalMove(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        if (external && controller.isComposing) controller.commitPending()
+        if (external && controller.isComposing) controller.commitAsShown()
         if (!controller.isComposing && updateAutoCaps()) render()
     }
 

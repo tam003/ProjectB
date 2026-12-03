@@ -1,6 +1,6 @@
 package vn.projectb.vietnamese
 
-internal data class ComposeResult(val text: String, val transformed: Boolean, val valid: Boolean)
+internal data class ComposeResult(val text: String, val transformed: Boolean, val valid: Boolean, val complete: Boolean)
 
 /** Dựng một từ từ chuỗi phím thô. Luôn dựng lại từ đầu nên bỏ dấu ở vị trí nào cũng ra cùng kết quả. */
 internal class Composer private constructor(private val config: EngineConfig) {
@@ -176,7 +176,12 @@ internal class Composer private constructor(private val config: EngineConfig) {
         // Chữ huỷ dấu là người dùng chủ ý gõ thẳng nên không tính khi soát chính tả: "ass" ra "as" như Unikey,
         // còn "class", "staff" vẫn sai chính tả ở phần còn lại nên vẫn được khôi phục.
         val spelled = letters.filterIndexed { i, _ -> i !in undoLiterals }
-        return ComposeResult(text, transformed, SyllableValidator.isValidPrefix(spelled, tone))
+        return ComposeResult(
+            text,
+            transformed,
+            SyllableValidator.isValidPrefix(spelled, tone),
+            SyllableValidator.isValidComplete(spelled, tone),
+        )
     }
 
     /**
