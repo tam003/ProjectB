@@ -2041,7 +2041,8 @@ import kotlin.test.assertFalse
 /** Mô phỏng ô nhập: `commit` thay vùng đang soạn như `InputConnection.commitText` thật. */
 private class FakeEditor : EditorPort {
     val committed = StringBuilder()
-    var composing = ""
+    // @JvmField tránh trùng chữ ký JVM giữa setter của `composing` và `setComposing`
+    @JvmField var composing = ""
     var enterCount = 0
     val text: String get() = committed.toString() + composing
 
