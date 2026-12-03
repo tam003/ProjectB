@@ -71,4 +71,25 @@ class EngineRestoreTest {
         engine.reset()
         assertFalse(engine.looksForeign)
     }
+
+    @Test
+    fun restoreRefusesWordThatFinishWouldRewrite() {
+        val engine = VietnameseEngine()
+        // Chốt sẽ viết lại ươ cuối từ sau h/th/kh thành uơ: không nhận để từ mở lại không bị đổi mà không ai sửa.
+        assertFalse(engine.restore("hươ"))
+        assertFalse(engine.restore("thươ"))
+        assertEquals("", engine.composing)
+        assertTrue(engine.restore("tươ"))
+        assertEquals("tươ", engine.finishWord())
+    }
+
+    @Test
+    fun restoredPlainLetterWordKeepsRawKeyFallback() {
+        val engine = VietnameseEngine()
+        assertTrue(engine.restore("t"))
+        engine.type('w')
+        engine.type('o')
+        // Phím mã hoá lại của "t" chưa biến đổi gì, nên "two" vẫn khôi phục được về phím thô.
+        assertEquals("two", engine.finishWord())
+    }
 }

@@ -71,10 +71,14 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         if (word.isEmpty() || !word.all { it.isLetter() }) return false
         val encoded = Encoder.encode(word, config.method)
         if (display(encoded).first != word) return false
+        val composed = Composer.compose(encoded, config)
+        // Chốt sẽ viết lại từ này (hươ → huơ) mà người dùng chưa sửa gì: không nhận, để từ mở lại giữ đúng chữ đã thấy.
+        if (composed.finished != null && composed.finished != word) return false
         reset()
         keys += encoded
-        // Như sau xoá lùi: phím là phím mã hoá lại nên chốt từ không được khôi phục về phím thô.
-        edited = true
+        // Như sau xoá lùi, phím là phím mã hoá lại nên không khôi phục về phím thô được. Riêng từ toàn chữ thường
+        // (encoded chưa biến đổi gì) thì phím mã hoá lại chính là phím người dùng gõ, vẫn khôi phục được.
+        edited = composed.transformed
         recompute()
         return true
     }

@@ -331,6 +331,27 @@ class EngineRestoreTest {
     }
 
     @Test
+    fun restoreRefusesWordThatFinishWouldRewrite() {
+        val engine = VietnameseEngine()
+        // Chốt sẽ viết lại ươ cuối từ sau h/th/kh thành uơ: không nhận để từ mở lại không bị đổi mà không ai sửa.
+        assertFalse(engine.restore("hươ"))
+        assertFalse(engine.restore("thươ"))
+        assertEquals("", engine.composing)
+        assertTrue(engine.restore("tươ"))
+        assertEquals("tươ", engine.finishWord())
+    }
+
+    @Test
+    fun restoredPlainLetterWordKeepsRawKeyFallback() {
+        val engine = VietnameseEngine()
+        assertTrue(engine.restore("t"))
+        engine.type('w')
+        engine.type('o')
+        // Phím mã hoá lại của "t" chưa biến đổi gì, nên "two" vẫn khôi phục được về phím thô.
+        assertEquals("two", engine.finishWord())
+    }
+
+    @Test
     fun restoredForeignWordStaysAsIs() {
         val engine = VietnameseEngine()
         assertTrue(engine.restore("windows"))
@@ -437,10 +458,14 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         if (word.isEmpty() || !word.all { it.isLetter() }) return false
         val encoded = Encoder.encode(word, config.method)
         if (display(encoded).first != word) return false
+        val composed = Composer.compose(encoded, config)
+        // Chốt sẽ viết lại từ này (hươ → huơ) mà người dùng chưa sửa gì: không nhận, để từ mở lại giữ đúng chữ đã thấy.
+        if (composed.finished != null && composed.finished != word) return false
         reset()
         keys += encoded
-        // Như sau xoá lùi: phím là phím mã hoá lại nên chốt từ không được khôi phục về phím thô.
-        edited = true
+        // Như sau xoá lùi, phím là phím mã hoá lại nên không khôi phục về phím thô được. Riêng từ toàn chữ thường
+        // (encoded chưa biến đổi gì) thì phím mã hoá lại chính là phím người dùng gõ, vẫn khôi phục được.
+        edited = composed.transformed
         recompute()
         return true
     }
