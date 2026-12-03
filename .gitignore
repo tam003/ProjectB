@@ -1,0 +1,13 @@
+# Bản cài đặt Laban Key chỉ để tham khảo tính năng, không đưa vào repo
+*.apk
+*.apkm
+*.xapk
+
+# Android/Gradle
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+.DS_Store

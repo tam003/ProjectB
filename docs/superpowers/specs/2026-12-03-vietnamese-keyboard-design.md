@@ -1,0 +1,227 @@
+# Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
+
+- Ngày: 2026-12-03
+- Trạng thái: đã duyệt thiết kế, chờ kế hoạch M1
+- Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
+
+## 1. Mục tiêu
+
+Một bàn phím Android tương tự Laban Key: gõ tiếng Việt tốt, tuỳ chỉnh cấu hình, layout, giao diện và hiệu ứng. Thêm thứ Laban Key không có: **kho sticker/GIF cá nhân**, gồm phần **offline** (đã tải về hoặc nhập từ máy) và phần **online** (đánh dấu nội dung trên server riêng hoặc trên Giphy/Klipy mà không tải về).
+
+Laban Key chỉ là nguồn tham khảo về tính năng và trải nghiệm qua việc dùng thử. Không dịch ngược APK, không dùng lại code, hình ảnh, âm thanh hay từ điển của họ. File `.apkm` trong thư mục bị loại khỏi git.
+
+### Ngoài phạm vi bản đầu
+
+- Vuốt để gõ (gesture typing).
+- Tài khoản, đăng nhập, đồng bộ giữa các máy, người dùng tự upload lên server.
+- Sao lưu hoặc khôi phục kho sticker ra file.
+- Trình sửa từng phím kiểu kéo thả.
+- Bảng mã cũ (TCVN3, VNI-Windows). Chỉ xuất Unicode NFC.
+- iOS.
+
+## 2. Kiến trúc
+
+### 2.1 App Android
+
+Kotlin native, minSdk 26, `InputMethodService`. Project Gradle nằm ở `ProjectB/android/`.
+
+| Module | Nhiệm vụ | Phụ thuộc |
+|---|---|---|
+| `:core:vietnamese` | Bộ máy gõ Telex/VNI/VIQR, đặt dấu, kiểm tra âm tiết, tự khôi phục | Kotlin thuần (JVM) |
+| `:core:suggest` | Từ điển VI/EN, gợi ý, đoán từ tiếp theo, tự sửa, học từ người dùng, gõ tắt | Kotlin thuần; lưu trữ qua interface |
+| `:core:data` | Room + DataStore: cài đặt, từ đã học, gõ tắt, clipboard, kho sticker/GIF, theme | Android |
+| `:core:network` | Client gọi `/api/keyboard/v1/*` | Ktor client |
+| `:keyboard` | IME service, giao diện phím vẽ bằng Canvas, layout JSON, popup, hiệu ứng, âm thanh và rung, bảng emoji, clipboard, sticker/GIF | các module core |
+| `:app` | App cài đặt (Compose): hướng dẫn bật bàn phím, cài đặt, chỉnh layout, tạo và tải theme, kho sticker/GIF, cửa hàng | tất cả |
+
+Hai module `:core:vietnamese` và `:core:suggest` không phụ thuộc Android để test nhanh trên JVM.
+
+### 2.2 Server
+
+Module mới `keyboard` trong tam003 (MaybeFramework: Hono + Drizzle + PostgreSQL), subdomain `keyboard.<host>`, bảng đặt trong schema `tools`. Tuân theo `tam003/CLAUDE.md`: comment chỉ để giải thích *tại sao*, không dùng workaround, menu/quyền/cấu hình mới phải đi kèm migration `INSERT`.
+
+### 2.3 Gửi sticker/GIF
+
+Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn MIME khớp với `EditorInfo.contentMimeTypes`. Ô nhập không nhận thì chép ảnh vào clipboard hoặc mở bảng chia sẻ, kèm thông báo ngắn.
+
+## 3. Bộ gõ tiếng Việt (`:core:vietnamese`)
+
+- **Bộ đệm theo từ:** giữ chuỗi phím thô đã bấm. Mỗi lần bấm phím thì dựng lại toàn bộ từ từ các phím thô, nhờ đó bỏ dấu tự do (`tieesng` và `tiengs` đều ra `tiếng`) và xoá lùi chính xác.
+- **Telex:** `aa aw ee oo ow uw dd` ra `â ă ê ô ơ ư đ`. Dấu thanh `s f r x j`, `z` để xoá dấu. Bấm lặp phím thì huỷ dấu (`ass` ra `as`). Tuỳ chọn thêm: `w` đứng riêng ra `ư`, `[` `]` ra `ơ` `ư`.
+- **VNI:** `6` (mũ), `7` (móc), `8` (trăng), `9` (đ), `1` đến `5` (dấu thanh), `0` để xoá dấu.
+- **VIQR:** `^` (mũ), `+` (móc), `(` (trăng), `dd` (đ). Dấu thanh `'` `` ` `` `?` `~` `.`.
+- **Đặt dấu:** theo luật nhóm nguyên âm, có hai kiểu: cũ (`hoà`, `thuý`) và mới (`hòa`, `thúy`).
+- **Kiểm tra âm tiết:** tách thành phụ âm đầu, âm đệm, nguyên âm chính, âm cuối. Không hợp lệ thì trả về chuỗi phím thô (giữ nguyên `windows`, `test`). Tắt được.
+- **Hiển thị:** từ đang gõ là composing text. Có tuỳ chọn chế độ thay chữ trực tiếp cho các ô nhập xử lý composing kém.
+- **Đầu ra:** Unicode NFC.
+
+**Giao diện công khai (dự kiến):** `VietnameseEngine(config).process(keystroke): EngineResult` (gồm chữ đang soạn, chữ cần commit, đã khôi phục hay chưa), `backspace()`, `reset()`. `config` gồm kiểu gõ, kiểu đặt dấu, bật/tắt kiểm tra âm tiết và các tuỳ chọn Telex.
+
+## 4. Gợi ý từ (`:core:suggest`)
+
+- **Từ điển:** VI (âm tiết, từ ghép, tần suất, bigram) và EN (danh sách từ theo tần suất) lấy từ nguồn mở có giấy phép tương thích. Nguồn cụ thể chốt trong kế hoạch M2. Dữ liệu được dựng thành trie nhị phân lúc build và đóng gói trong `assets`.
+- **Gợi ý:** khớp tiền tố có dấu, khớp không dấu (`khong` gợi ý `không`, `khống`), đoán từ tiếp theo bằng bigram sau dấu cách.
+- **Tự sửa:** chỉ khi gõ dấu cách và độ tin cậy cao (ví dụ khoảng cách chỉnh sửa bằng 1 và tần suất vượt trội). Bấm xoá lùi ngay sau đó thì hoàn tác.
+- **Học từ người dùng:** đếm unigram/bigram trong Room. Có nút xoá dữ liệu học và từ điển cá nhân (thêm, xoá từ).
+- **Gõ tắt:** bung khi gõ dấu cách hoặc dấu câu. Có danh sách mặc định, người dùng sửa được.
+- **Hiệu năng:** mỗi lần tính gợi ý dưới 5ms trên máy tầm trung.
+
+### Quyền riêng tư
+
+- Không bao giờ gửi nội dung gõ lên mạng. Chỉ từ khoá do người dùng tự nhập vào ô tìm GIF mới được gửi lên server.
+- Không học và không lưu clipboard khi ô nhập là mật khẩu hoặc có `IME_FLAG_NO_PERSONALIZED_LEARNING`.
+
+## 5. Bàn phím, layout và cài đặt
+
+### 5.1 Layout
+
+- Layout định nghĩa bằng JSON: các hàng, mỗi phím có mã, nhãn, độ rộng tương đối, ký tự khi nhấn giữ, gợi ý ở góc phím.
+- Có sẵn: QWERTY (Telex), QWERTY có hàng số, VNI (luôn có hàng số), ký hiệu 1 và 2, bàn phím số, bàn phím điện thoại.
+- Người dùng chỉnh được:
+  - bật/tắt hàng số;
+  - chiều cao phím;
+  - chế độ một tay (trái/phải);
+  - hiện ký tự phụ trên phím;
+  - ký tự cho các phím cạnh dấu cách;
+  - vị trí phím emoji và phím đổi ngôn ngữ.
+
+### 5.2 Giao diện phím và thao tác
+
+- Một View vẽ bằng Canvas, nền phím cache theo theme, mỗi khung hình dưới 16ms. Chạm chọn phím gần nhất với vùng chạm nới rộng, hỗ trợ đa chạm.
+- Cử chỉ:
+  - giữ phím xoá thì xoá liên tục và nhanh dần;
+  - vuốt trái từ phím xoá để xoá cả từ;
+  - vuốt trên dấu cách để di con trỏ;
+  - giữ dấu cách để đổi bàn phím;
+  - thời gian nhấn giữ chỉnh được.
+- **Thanh trên cùng:** hiện gợi ý khi đang gõ. Khi không gõ thì hiện công cụ: emoji, clipboard, sticker/GIF, theme, bảng chỉnh sửa (mũi tên, chọn hết, sao chép, dán), một tay, cài đặt.
+- **Emoji:** chia nhóm, mục gần đây, chọn màu da, tìm theo tiếng Việt/Anh (chú thích CLDR, giấy phép Unicode). Có bảng kaomoji.
+- **Clipboard:** lưu tối đa 50 mục (chỉnh được), ghim được, mục không ghim tự hết hạn (thời gian chỉnh được). Bỏ qua clip có `ClipDescription.EXTRA_IS_SENSITIVE`.
+
+### 5.3 Cài đặt
+
+Các nhóm:
+- Kiểu gõ
+- Gợi ý và tự sửa
+- Gõ tắt
+- Bố cục
+- Giao diện
+- Âm thanh và rung
+- Phím và cử chỉ
+- Clipboard
+- Sticker/GIF
+- Quyền riêng tư
+
+Cài đặt lưu bằng DataStore. IME theo dõi qua Flow nên thay đổi có hiệu lực ngay.
+
+## 6. Theme, hiệu ứng, âm thanh
+
+- **Một theme gồm:**
+  - nền: màu, gradient, hoặc ảnh có làm mờ và chỉnh độ tối;
+  - phím: màu, độ trong, bo góc, viền, bóng;
+  - màu chữ, màu phím chức năng, màu popup;
+  - font (đóng gói vài font giấy phép mở);
+  - hiệu ứng bấm phím và bộ âm thanh.
+- **Theme có sẵn:** Sáng, Tối, Material You (Android 12+, lấy màu từ hình nền), vài theme màu. Có tuỳ chọn ghép cặp theme sáng/tối theo chế độ hệ thống.
+- **`.kbtheme`:** file zip gồm `theme.json` (có `formatVersion`) và ảnh. Một định dạng dùng chung cho theme tải từ server, theme tự tạo, và xuất/nhập để chia sẻ.
+- **Trình tạo theme:** có xem trước bàn phím cập nhật trực tiếp.
+- **Hiệu ứng:** popup phím, gợn sóng, hạt bay (sao, tim, tuyết), phím sáng lên, viền RGB chạy màu. Nền động (GIF/WebP) có cảnh báo tốn pin. Vẽ trên lớp phủ, dùng object pool.
+- **Âm thanh:** vài bộ âm gõ phím (tự làm hoặc CC0) cùng âm của hệ thống, chỉnh âm lượng.
+- **Rung:** chỉnh độ mạnh và thời gian (`VibrationEffect`) hoặc dùng kiểu rung mặc định của hệ thống.
+
+## 7. Sticker/GIF trên máy
+
+### 7.1 Dữ liệu (Room)
+
+- `media_item`:
+  - `id`, `kind` (`STICKER` | `GIF`), `source` (`SERVER` | `GIPHY` | `KLIPY` | `LOCAL_IMPORT`);
+  - `remoteId`, `previewUrl`, `fullUrl`;
+  - **`localPath`**: null nghĩa là chỉ đánh dấu (online), có giá trị nghĩa là đã tải (offline);
+  - `mime`, `width`, `height`, `sizeBytes`, `sha256`;
+  - `isFavorite`, `useCount`, `lastUsedAt`, `addedAt`.
+- `pack` (`id`, `name`, `coverItemId`, `source` server/người dùng, `serverSlug`, `serverVersion`, `sortOrder`) và `pack_item` (`packId`, `itemId`, `sortOrder`). Một mục có thể nằm trong nhiều bộ.
+- `tag`, `item_tag`.
+
+### 7.2 Hành vi
+
+- Chuyển trạng thái tự do: đánh dấu → tải về → xoá file (vẫn giữ đánh dấu). Ảnh xem trước của mục online được cache trên đĩa bằng Coil.
+- **Nhập từ máy:** dùng Photo Picker (không cần quyền), chép vào bộ nhớ riêng của app. Ảnh tĩnh thu về WebP 512px, GIF/WebP động giữ nguyên.
+- **Tải về:** chạy qua WorkManager, tự thử lại, có tuỳ chọn chỉ tải khi có Wi-Fi, kiểm tra `sha256`.
+- Màn hình dung lượng: tổng, theo bộ, nút dọn.
+- **Bảng trên bàn phím:**
+  - tab Gần đây, Yêu thích, từng bộ, Tìm GIF;
+  - tìm theo tên hoặc tag;
+  - chạm để gửi (mục online được tải vào bộ nhớ đệm rồi mới gửi);
+  - nhấn giữ để mở menu: yêu thích, thêm vào bộ, gắn tag, tải về hoặc xoá file.
+- **Trong app:** "Cửa hàng" để duyệt theme và bộ sticker từ server, tìm GIF, đánh dấu và tải về. "Kho của tôi" có chọn nhiều mục, kéo để sắp xếp, sửa tag, chuyển bộ, xoá.
+- **Giphy/Klipy:** hiện ghi nguồn đúng yêu cầu. Trước M6 phải đọc điều khoản API. Nếu nhà cung cấp cấm lưu lâu dài thì mục của họ chỉ cho đánh dấu, không cho tải về.
+
+## 8. Server: module `keyboard` trong tam003
+
+### 8.1 Bảng (schema `tools`, có cột audit chuẩn, soft-delete)
+
+- `keyboard_themes`: `slug` (unique), `name`, `description`, `preview_file_id`, `package_file_id`, `package_sha256`, `version`, `min_app_version`, `status` (`draft`/`published`/`hidden`), `sort_order`, `download_count`.
+- `keyboard_packs`: `slug` (unique), `name`, `description`, `cover_file_id`, `kind` (`sticker`/`gif`), `version`, `status`, `sort_order`, `download_count`.
+- `keyboard_pack_items`: `pack_id`, `file_id`, `mime`, `width`, `height`, `size_bytes`, `sha256`, `sort_order`.
+- **Tag:** `core.tags` và `core.tag_maps` với `type_code='keyboard_tag'`. Mọi truy vấn đều lọc theo `type_code`.
+- **File:** `core.files` với `module_code='keyboard'`, lưu bằng `Storage` của framework, phục vụ qua `/storage/...` (giống `NovelCoverService`).
+
+### 8.2 API công khai `/api/keyboard/v1`
+
+Đặt ngoài nhóm `api` (nhóm này có CSRF bằng cookie), giống `/localization/v1`. Không cần đăng nhập, có giới hạn tần suất, có ETag.
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/themes`, `/themes/:slug` | Danh mục theme `published`, kèm URL file và `sha256` |
+| GET | `/packs?kind=`, `/packs/:slug` | Bộ sticker/GIF kèm danh sách mục |
+| GET | `/gifs/search?q=&provider=`, `/gifs/trending` | Proxy Giphy/Klipy. API key lấy từ cấu hình kiểu `secret`. Cache ngắn trong bộ nhớ |
+| POST | `/themes/:slug/download`, `/packs/:slug/download` | Đếm lượt tải, chống spam theo IP |
+
+Trả lỗi theo `ApiResponse` của tam003, thông báo bằng tiếng Việt. Nhà cung cấp lỗi thì trả 502. Chưa đặt API key thì trả 503 ("Chưa cấu hình nhà cung cấp GIF").
+
+### 8.3 Quản trị (`keyboard.<host>/quan-tri`)
+
+- CRUD theme và bộ sticker/GIF, upload nhiều file, sắp xếp, ẩn/hiện.
+- Kiểm tra `.kbtheme` khi upload: đúng cấu trúc zip, có `theme.json` hợp lệ, giới hạn dung lượng, nhận dạng định dạng theo nội dung file.
+- Bốn trang hệ thống chuẩn (người dùng, vai trò, cấu hình, menu).
+- Cấu hình: nhà cung cấp GIF (`enum`), API key Giphy/Klipy (`secret`), giới hạn dung lượng upload.
+- Mọi menu, quyền và cấu hình mới đều có migration `INSERT`. Thêm module vào `MODULE_ADMIN_PERMISSIONS` và `LIVE_MODULES`.
+
+## 9. Xử lý lỗi
+
+- IME không được sập. Lỗi của bộ máy gõ ở mỗi lần bấm phím được bắt lại, khi đó gửi ký tự thô và ghi log. Lỗi của một bảng chỉ đóng bảng đó.
+- Luôn kiểm tra `InputConnection` null hoặc đã cũ.
+- Cache ảnh dùng LRU, giải phóng trong `onTrimMemory`, giới hạn độ phân giải ảnh nền.
+- Direct Boot: chỉ dùng vùng nhớ device-protected cho cài đặt tối thiểu. Tắt học từ, clipboard và sticker cho tới khi máy được mở khoá.
+- Mất mạng: hiện danh mục đã cache kèm thông báo. File tải về sai `sha256` thì xoá và đánh dấu lỗi.
+- `.kbtheme` sai cấu trúc thì từ chối kèm lý do. Thiếu thuộc tính thì dùng giá trị mặc định.
+
+## 10. Kiểm thử
+
+- `:core:vietnamese`: viết test trước (TDD), bảng test lớn cho Telex/VNI/VIQR, cả hai kiểu đặt dấu, xoá lùi, bỏ dấu tự do, danh sách từ tiếng Anh phải được giữ nguyên.
+- `:core:suggest`: test thứ tự gợi ý, benchmark dưới 5ms.
+- `:core:data`: test Room. `:keyboard`: Robolectric cho logic, Roborazzi chụp ảnh giao diện theo theme.
+- Thủ công trên emulator: Zalo, Messenger, Chrome (composing, `commitContent`).
+- Server: `tsx --test` cho hàm thuần (kiểm tra `.kbtheme`, chuyển đổi dữ liệu nhà cung cấp GIF), test controller, Playwright cho trang quản trị.
+
+## 11. Lộ trình
+
+Mỗi mốc có kế hoạch, code và kiểm tra riêng.
+
+| Mốc | Nội dung |
+|---|---|
+| M1 | Bộ máy gõ Telex/VNI/VIQR, bàn phím QWERTY và ký hiệu, gõ được trong mọi app, màn hình hướng dẫn bật bàn phím |
+| M2 | Gợi ý và tự sửa, gõ tắt, nhấn giữ ra ký tự phụ, cử chỉ, emoji, clipboard |
+| M3 | App cài đặt đầy đủ, chỉnh layout, âm thanh và rung |
+| M4 | Theme có sẵn, trình tạo theme, `.kbtheme`, hiệu ứng |
+| M5 | Module `keyboard` trong tam003 (làm song song với M1–M4 được) |
+| M6 | Sticker/GIF trên app: kho cá nhân, nhập ảnh, tải về, bảng trên bàn phím, cửa hàng |
+
+## 12. Cấu trúc repo
+
+```
+ProjectB/            # git: app Android + tài liệu
+  android/           # project Gradle (các module ở mục 2.1)
+  docs/superpowers/specs/, docs/superpowers/plans/
+tam003/              # repo riêng: module keyboard (server)
+```
