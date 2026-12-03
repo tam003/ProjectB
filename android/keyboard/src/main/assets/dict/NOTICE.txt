@@ -1,0 +1,11 @@
+Từ điển gợi ý vi.dict và en.dict được dựng từ dữ liệu của Leipzig Corpora Collection:
+- vie_news_2022_300K (tiếng Việt, tin tức 2022)
+- eng_news_2023_300K (tiếng Anh, tin tức 2023)
+
+Nguồn: https://wortschatz.uni-leipzig.de/en/download
+Giấy phép: CC BY (theo trang điều khoản https://wortschatz.uni-leipzig.de/en/usage), điều khoản tại https://wortschatz.uni-leipzig.de/en/usage
+Trích dẫn: D. Goldhahn, T. Eckart, U. Quasthoff. Building Large Monolingual Dictionaries at the
+Leipzig Corpora Collection: From 100 to 200 Languages. Proceedings of LREC 2012.
+
+Dữ liệu đã được biến đổi: chỉ giữ số lần xuất hiện của từ và của cặp từ liền nhau (đã cắt bớt),
+không giữ câu gốc. Từ điển tiếng Việt chỉ gồm âm tiết viết đúng chính tả.

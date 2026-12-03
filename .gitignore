@@ -11,3 +11,6 @@ local.properties
 *.iml
 .kotlin/
 .DS_Store
+
+# Dữ liệu Leipzig tải về để dựng từ điển (lớn, dựng lại được)
+android/tools/dictbuilder/corpus/
