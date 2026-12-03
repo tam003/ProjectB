@@ -2,7 +2,6 @@ package vn.projectb.keyboard.view
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -38,15 +37,6 @@ class KeyboardView(context: Context) : View(context) {
         val enterLabel: String,
     )
 
-    private data class Palette(
-        val background: Int,
-        val key: Int,
-        val functionKey: Int,
-        val pressed: Int,
-        val text: Int,
-        val accent: Int,
-    )
-
     var listener: Listener? = null
 
     private var state: State? = null
@@ -60,7 +50,7 @@ class KeyboardView(context: Context) : View(context) {
     private val rowHeight = 54f * density
     private val gap = 3f * density
     private val radius = 6f * density
-    private val palette = if (isNightMode()) DARK else LIGHT
+    private val palette = KeyboardPalette.of(context)
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
@@ -240,28 +230,7 @@ class KeyboardView(context: Context) : View(context) {
         longPressConsumed = listener?.onKeyLongPress(key.spec) == true
     }
 
-    private fun isNightMode(): Boolean =
-        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-
     private companion object {
         const val LONG_PRESS_MS = 400L
-
-        val LIGHT = Palette(
-            background = 0xFFE8EAED.toInt(),
-            key = 0xFFFFFFFF.toInt(),
-            functionKey = 0xFFC7CBD1.toInt(),
-            pressed = 0xFFB0B5BC.toInt(),
-            text = 0xFF202124.toInt(),
-            accent = 0xFF8AB4F8.toInt(),
-        )
-
-        val DARK = Palette(
-            background = 0xFF202124.toInt(),
-            key = 0xFF3C4043.toInt(),
-            functionKey = 0xFF2D2F31.toInt(),
-            pressed = 0xFF5F6368.toInt(),
-            text = 0xFFE8EAED.toInt(),
-            accent = 0xFF1A73E8.toInt(),
-        )
     }
 }
