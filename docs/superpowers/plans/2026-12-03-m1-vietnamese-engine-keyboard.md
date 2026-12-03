@@ -1961,6 +1961,81 @@ class ShiftStateTest {
         shift.setAutoCaps(false)
         assertEquals(ShiftState.Mode.LOCKED, shift.mode)
     }
+
+    @Test
+    fun autoCapsOffKeepsManualOneShot() {
+        val shift = ShiftState()
+        shift.onShiftTap(now = 0)
+        shift.setAutoCaps(false)
+        assertEquals(ShiftState.Mode.ONCE, shift.mode)
+    }
+
+    @Test
+    fun autoCapsOffBetweenTapsStillAllowsDoubleTapLock() {
+        val shift = ShiftState()
+        shift.onShiftTap(now = 0)
+        shift.setAutoCaps(false)
+        shift.onShiftTap(now = 100)
+        assertEquals(ShiftState.Mode.LOCKED, shift.mode)
+    }
+
+    @Test
+    fun userCancelOfAutoCapsSticksUntilNextCharacter() {
+        val shift = ShiftState()
+        shift.setAutoCaps(true)
+        shift.onShiftTap(now = 0)
+        assertEquals(ShiftState.Mode.OFF, shift.mode)
+        shift.setAutoCaps(true)
+        assertEquals(ShiftState.Mode.OFF, shift.mode)
+        shift.onCharacterTyped()
+        shift.setAutoCaps(true)
+        assertEquals(ShiftState.Mode.ONCE, shift.mode)
+    }
+
+    @Test
+    fun staleTapDoesNotLockAfterAutoCaps() {
+        val shift = ShiftState()
+        shift.onShiftTap(now = 0)
+        shift.onShiftTap(now = 100)
+        shift.onShiftTap(now = 1_000)
+        assertEquals(ShiftState.Mode.OFF, shift.mode)
+        shift.setAutoCaps(true)
+        shift.onShiftTap(now = 1_200)
+        assertEquals(ShiftState.Mode.OFF, shift.mode)
+    }
+
+    @Test
+    fun staleTapDoesNotLockAfterCharacter() {
+        val shift = ShiftState()
+        shift.onShiftTap(now = 0)
+        shift.onCharacterTyped()
+        shift.onShiftTap(now = 100)
+        assertEquals(ShiftState.Mode.ONCE, shift.mode)
+    }
+
+    @Test
+    fun autoOneShotThenTwoQuickTapsFromOffLocks() {
+        val shift = ShiftState()
+        shift.setAutoCaps(true)
+        shift.onShiftTap(now = 0)
+        assertEquals(ShiftState.Mode.OFF, shift.mode)
+        shift.onShiftTap(now = 100)
+        assertEquals(ShiftState.Mode.ONCE, shift.mode)
+        shift.onShiftTap(now = 200)
+        assertEquals(ShiftState.Mode.LOCKED, shift.mode)
+    }
+
+    @Test
+    fun lockSetsLockedAndTapUnlocks() {
+        val shift = ShiftState()
+        shift.lock()
+        assertEquals(ShiftState.Mode.LOCKED, shift.mode)
+        shift.onCharacterTyped()
+        shift.setAutoCaps(false)
+        assertEquals(ShiftState.Mode.LOCKED, shift.mode)
+        shift.onShiftTap(now = 0)
+        assertEquals(ShiftState.Mode.OFF, shift.mode)
+    }
 }
 ```
 
@@ -1984,22 +2059,64 @@ class ShiftState(private val doubleTapMs: Long = 300) {
 
     private var lastTapAt: Long? = null
 
+    // ONCE do tự viết hoa đầu câu (không phải do người dùng nhấn Shift).
+    private var onceFromAutoCaps = false
+
+    // Người dùng đã huỷ viết hoa tự động; giữ đến ký tự kế tiếp để service gọi lại setAutoCaps(true) không bật lại.
+    private var autoCapsCancelled = false
+
+    /** [now] phải là đồng hồ đơn điệu (`SystemClock.uptimeMillis()`); đồng hồ lùi sẽ bị tính là nhấn nhanh. */
     fun onShiftTap(now: Long) {
         val quick = lastTapAt?.let { now - it <= doubleTapMs } == true
-        mode = when (mode) {
-            Mode.OFF -> Mode.ONCE
-            Mode.ONCE -> if (quick) Mode.LOCKED else Mode.OFF
-            Mode.LOCKED -> Mode.OFF
+        when (mode) {
+            Mode.OFF -> {
+                mode = Mode.ONCE
+                onceFromAutoCaps = false
+            }
+            Mode.ONCE -> {
+                // ONCE tự động: một lần nhấn là huỷ, không xét nhấn đôi.
+                if (quick && !onceFromAutoCaps) {
+                    mode = Mode.LOCKED
+                } else {
+                    mode = Mode.OFF
+                    autoCapsCancelled = true
+                }
+                onceFromAutoCaps = false
+            }
+            Mode.LOCKED -> mode = Mode.OFF
         }
         lastTapAt = now
     }
 
+    /** Nhấn giữ Shift: khoá chữ hoa. */
+    fun lock() {
+        mode = Mode.LOCKED
+        onceFromAutoCaps = false
+        lastTapAt = null
+    }
+
     fun onCharacterTyped() {
         if (mode == Mode.ONCE) mode = Mode.OFF
+        onceFromAutoCaps = false
+        autoCapsCancelled = false
+        lastTapAt = null
     }
 
     fun setAutoCaps(enabled: Boolean) {
-        if (mode != Mode.LOCKED) mode = if (enabled) Mode.ONCE else Mode.OFF
+        if (mode == Mode.LOCKED) return
+        if (enabled) {
+            if (mode == Mode.OFF && !autoCapsCancelled) {
+                mode = Mode.ONCE
+                onceFromAutoCaps = true
+                lastTapAt = null
+            }
+        } else if (mode == Mode.ONCE && onceFromAutoCaps) {
+            // Chỉ gỡ ONCE do tự viết hoa; ONCE do người dùng nhấn Shift thì giữ nguyên.
+            mode = Mode.OFF
+            onceFromAutoCaps = false
+            lastTapAt = null
+        }
+        // Không đổi gì thì không reset lastTapAt, để nhấn đôi vẫn tính được khi service gọi xen giữa hai lần nhấn.
     }
 }
 ```
@@ -2007,7 +2124,7 @@ class ShiftState(private val doubleTapMs: Long = 300) {
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.ShiftStateTest"`
-Expected: PASS (4 test).
+Expected: PASS (11 test).
 
 - [ ] **Step 5: Commit**
 
