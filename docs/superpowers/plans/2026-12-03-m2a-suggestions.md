@@ -3917,6 +3917,8 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "
 
 Hành vi:
 - Chốt từ bằng dấu cách hoặc dấu câu thì xét theo thứ tự: gõ tắt trước (nếu bật), không khớp thì tới tự sửa (nếu bật). Gõ tắt so cả phím thô để bắt được `ddc`, `sdt` (Task 8).
+- Gõ tắt chỉ chạy khi đang gõ tiếng Việt: chữ tắt mặc định (`dc`, `vs`, `mn`, `bn`) là tiếng Việt, bung ra trong câu tiếng Anh là phá chữ.
+- Trước `replaceBeforeCursor` luôn chốt vùng soạn: `ImeEditor` ghi phần xoá qua `CursorTracker.onDeleteBackward`, vốn coi như không còn vùng soạn.
 - Xoá lùi **ngay sau** lần thay đó thì trả lại chữ gốc và bỏ luôn dấu cách/dấu câu vừa gõ: `ko␣` → `không␣` → ⌫ → `ko`. Bất kỳ phím nào khác, chọn gợi ý, con trỏ bị dời, hay sang ô nhập khác đều làm mất quyền hoàn tác.
 - Chỉ hoàn tác khi chữ ngay trước con trỏ đúng là chữ đã ghi, vì app có thể đã sửa ô nhập từ lúc đó.
 - Hoàn tác một lần tự sửa thì từ gốc được thêm vào từ cá nhân (nếu đang cho học), để lần sau không bị sửa nữa. Hoàn tác gõ tắt thì không.
@@ -3988,10 +3990,11 @@ class InputControllerReplaceTest {
     }
 
     @Test
-    fun shortcutWorksInEnglishMode() {
+    fun noShortcutInEnglishMode() {
+        // Chữ tắt mặc định là tiếng Việt: dc, vs trong câu tiếng Anh không được bung ra.
         controller.vietnameseEnabled = false
-        typeAll("ntn ")
-        assertEquals("như thế nào ", editor.text)
+        typeAll("dc vs ntn ")
+        assertEquals("dc vs ntn ", editor.text)
     }
 
     @Test
@@ -4043,6 +4046,30 @@ class InputControllerReplaceTest {
         assertEquals("không ", editor.text)
         controller.onBackspace()
         assertEquals("khôg", editor.text)
+    }
+
+    @Test
+    fun revertReplacesOnlyAfterComposingIsFinished() {
+        val checked = ComposeCheckingEditor(editor)
+        val controller = InputController(VietnameseEngine(), checked, suggester, ShortcutExpander()).apply {
+            flags = SuggestionFlags(shortcuts = true)
+        }
+        "ko ".forEach { controller.onCharacter(it.toString()) }
+        controller.onBackspace()
+        assertEquals("ko", editor.text)
+        assertEquals(1, checked.replaceCount)
+    }
+
+    /** replaceBeforeCursor của IME ghi phần xoá qua CursorTracker.onDeleteBackward, vốn coi như không còn vùng soạn. */
+    private class ComposeCheckingEditor(private val inner: FakeEditor) : EditorPort by inner {
+        var replaceCount = 0
+            private set
+
+        override fun replaceBeforeCursor(length: Int, text: String) {
+            check(inner.composing.isEmpty()) { "replaceBeforeCursor khi còn vùng soạn '${inner.composing}'" }
+            replaceCount++
+            inner.replaceBeforeCursor(length, text)
+        }
     }
 }
 ```
@@ -4272,7 +4299,12 @@ class InputController(
         val method = if (plain.isEmpty()) engine.config.method else null
         val raw = if (plain.isNotEmpty()) plain.toString() else engine.rawKeys
         val final = takeFinalWord()
-        val expansion = if (flags.shortcuts) guarded(null) { shortcuts.expand(final, raw, method) } else null
+        // Chữ tắt là tiếng Việt: bung ra khi đang gõ tiếng Anh sẽ biến dc, vs trong câu tiếng Anh thành được, với.
+        val expansion = if (flags.shortcuts && isVietnameseActive) {
+            guarded(null) { shortcuts.expand(final, raw, method) }
+        } else {
+            null
+        }
         val correction = if (expansion == null && flags.autocorrect) {
             guarded(null) { suggester.autocorrect(prev, final, language) }
         } else {
@@ -4295,6 +4327,8 @@ class InputController(
         val written = revert.replacement + revert.separator
         // App có thể đã sửa ô nhập từ lúc đó: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi.
         if (editor.textBeforeCursor(written.length) != written) return false
+        // replaceBeforeCursor ghi phần xoá qua CursorTracker.onDeleteBackward, vốn coi như không còn vùng soạn.
+        editor.finishComposing()
         editor.replaceBeforeCursor(written.length, revert.original)
         if (revert.learnOriginal && flags.learning) guarded(Unit) { suggester.user.addPersonal(revert.original) }
         previousWord = null
@@ -4330,12 +4364,12 @@ class InputController(
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
-Expected: PASS (12 test mới trong `InputControllerReplaceTest`; `InputControllerSuggestionTest`, `InputControllerTest` vẫn PASS).
+Expected: PASS (13 test mới trong `InputControllerReplaceTest`; `InputControllerSuggestionTest`, `InputControllerTest` vẫn PASS).
 
 - [ ] **Step 5: Commit**
 
 ```bash
-cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): gõ tắt và tự sửa khi chốt từ, xoá lùi ngay sau đó để hoàn tác" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+cd "/e/Personal Project/ProjectB" && git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/InputController.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/InputControllerReplaceTest.kt && git commit -m "feat(keyboard): gõ tắt và tự sửa khi chốt từ, xoá lùi ngay sau đó để hoàn tác" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---

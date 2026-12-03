@@ -1,6 +1,7 @@
 package vn.projectb.keyboard.input
 
 import vn.projectb.suggest.Language
+import vn.projectb.suggest.ShortcutExpander
 import vn.projectb.suggest.Suggester
 import vn.projectb.suggest.Suggestion
 import vn.projectb.vietnamese.EngineConfig
@@ -24,7 +25,16 @@ class InputController(
     private val engine: VietnameseEngine,
     private val editor: EditorPort,
     private val suggester: Suggester = Suggester(),
+    private val shortcuts: ShortcutExpander = ShortcutExpander(emptyMap()),
 ) {
+    /** Lần thay chữ khi chốt (gõ tắt, tự sửa) còn hoàn tác được bằng một lần xoá lùi. */
+    private data class Revert(
+        val original: String,
+        val replacement: String,
+        val separator: String,
+        val learnOriginal: Boolean,
+    )
+
     var vietnameseEnabled: Boolean = true
         set(value) {
             if (field == value) return
@@ -57,11 +67,14 @@ class InputController(
     /** Từ vừa chốt bằng dấu cách: ngữ cảnh để gợi ý và đoán từ tiếp theo. Null khi không chắc từ trước là gì. */
     private var previousWord: String? = null
 
+    private var pendingRevert: Revert? = null
+
     private val composingText: String get() = if (plain.isNotEmpty()) plain.toString() else engine.composing
 
     private val language: Language get() = if (isVietnameseActive) Language.VI else Language.EN
 
     fun onCharacter(text: String) {
+        pendingRevert = null
         val c = text.singleOrNull()
         when {
             c != null && isVietnameseActive && engine.accepts(c) -> {
@@ -84,6 +97,10 @@ class InputController(
     }
 
     fun onBackspace() {
+        if (revertReplacement()) {
+            refreshSuggestions()
+            return
+        }
         if (!isComposing) {
             editor.deleteBackward()
             previousWord = null
@@ -102,6 +119,7 @@ class InputController(
     }
 
     fun onEnter() {
+        pendingRevert = null
         commitPending()
         editor.performEnter()
         previousWord = null
@@ -110,6 +128,7 @@ class InputController(
 
     /** Chọn gợi ý: thay từ đang soạn (nếu có) bằng gợi ý, thêm dấu cách rồi đoán từ tiếp theo. */
     fun onSuggestionPicked(suggestion: Suggestion) {
+        pendingRevert = null
         val prev = previousWord
         if (isComposing) {
             editor.setComposing(suggestion.text)
@@ -140,6 +159,7 @@ class InputController(
      * lúc đó setComposing sẽ kéo con trỏ về từ cũ, hoặc chèn lại chữ vào ô nhập app vừa xoá.
      */
     fun commitAsShown() {
+        pendingRevert = null
         if (isComposing) {
             editor.finishComposing()
             engine.reset()
@@ -151,6 +171,7 @@ class InputController(
 
     /** Sang ô nhập mới: bỏ trạng thái của từ cũ mà không đụng tới ô nhập. */
     fun resetForNewField() {
+        pendingRevert = null
         engine.reset()
         plain.clear()
         previousWord = null
@@ -178,7 +199,7 @@ class InputController(
         listener.onSuggestions(suggestions)
     }
 
-    /** Chốt từ bằng dấu cách hoặc dấu câu: chỗ duy nhất học từ. */
+    /** Chốt từ bằng dấu cách hoặc dấu câu: chỗ duy nhất áp gõ tắt, tự sửa và học từ. */
     private fun commitWord(separator: String) {
         val prev = previousWord
         if (!isComposing) {
@@ -188,13 +209,44 @@ class InputController(
             return
         }
         val shown = composingText
-        val word = takeFinalWord()
+        // Đọc phím thô và kiểu gõ trước khi chốt: chốt xong bộ gõ đã reset.
+        val method = if (plain.isEmpty()) engine.config.method else null
+        val raw = if (plain.isNotEmpty()) plain.toString() else engine.rawKeys
+        val final = takeFinalWord()
+        // Chữ tắt là tiếng Việt: bung ra khi đang gõ tiếng Anh sẽ biến dc, vs trong câu tiếng Anh thành được, với.
+        val expansion = if (flags.shortcuts && isVietnameseActive) {
+            guarded(null) { shortcuts.expand(final, raw, method) }
+        } else {
+            null
+        }
+        val correction = if (expansion == null && flags.autocorrect) {
+            guarded(null) { suggester.autocorrect(prev, final, language) }
+        } else {
+            null
+        }
+        val word = expansion ?: correction ?: final
         if (word != shown) editor.setComposing(word)
         editor.finishComposing()
         editor.commit(separator)
+        if (word != final) pendingRevert = Revert(final, word, separator, learnOriginal = correction != null)
         learn(prev, word)
-        previousWord = if (separator == " ") word else null
+        previousWord = if (separator == " ") word.substringAfterLast(' ') else null
         refreshSuggestions()
+    }
+
+    /** Xoá lùi ngay sau lần thay chữ: trả lại chữ gốc, bỏ cả dấu cách/dấu câu. Trả về true nếu đã hoàn tác. */
+    private fun revertReplacement(): Boolean {
+        val revert = pendingRevert ?: return false
+        pendingRevert = null
+        val written = revert.replacement + revert.separator
+        // App có thể đã sửa ô nhập từ lúc đó: chỉ hoàn tác khi chữ trước con trỏ đúng là chữ đã ghi.
+        if (editor.textBeforeCursor(written.length) != written) return false
+        // replaceBeforeCursor ghi phần xoá qua CursorTracker.onDeleteBackward, vốn coi như không còn vùng soạn.
+        editor.finishComposing()
+        editor.replaceBeforeCursor(written.length, revert.original)
+        if (revert.learnOriginal && flags.learning) guarded(Unit) { suggester.user.addPersonal(revert.original) }
+        previousWord = null
+        return true
     }
 
     /** Lấy chữ chốt của từ đang soạn và bỏ trạng thái soạn, chưa ghi gì vào ô nhập. */
@@ -204,6 +256,7 @@ class InputController(
     private fun composesPlain(c: Char): Boolean =
         !isVietnameseActive && flags.any && (c.isLetter() || (c == '\'' && plain.isNotEmpty()))
 
+    // Cụm từ của gõ tắt (như thế nào) có dấu cách nên tự bị bỏ qua: chỉ học từ đơn.
     private fun learn(prev: String?, word: String) {
         if (!flags.learning || word.isEmpty() || !word.all { it.isLetter() || it == '\'' }) return
         guarded(Unit) { suggester.user.record(prev, word) }
