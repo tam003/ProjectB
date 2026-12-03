@@ -1,0 +1,8 @@
+{
+  "rows": [
+    { "keys": [ {"label":"q"},{"label":"w"},{"label":"e"},{"label":"r"},{"label":"t"},{"label":"y"},{"label":"u"},{"label":"i"},{"label":"o"},{"label":"p"} ] },
+    { "indent": 0.5, "keys": [ {"label":"a"},{"label":"s"},{"label":"d"},{"label":"f"},{"label":"g"},{"label":"h"},{"label":"j"},{"label":"k"},{"label":"l"} ] },
+    { "keys": [ {"code":"shift","width":1.5},{"label":"z"},{"label":"x"},{"label":"c"},{"label":"v"},{"label":"b"},{"label":"n"},{"label":"m"},{"code":"backspace","width":1.5} ] },
+    { "keys": [ {"code":"symbols","width":1.5},{"code":"language"},{"label":","},{"code":"space","width":4},{"label":"."},{"code":"enter","width":1.5} ] }
+  ]
+}

@@ -1,0 +1,43 @@
+package vn.projectb.keyboard.layout
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+enum class KeyCode {
+    @SerialName("char") CHAR,
+    @SerialName("shift") SHIFT,
+    @SerialName("backspace") BACKSPACE,
+    @SerialName("enter") ENTER,
+    @SerialName("space") SPACE,
+    @SerialName("symbols") SYMBOLS,
+    @SerialName("symbols_shift") SYMBOLS_SHIFT,
+    @SerialName("alphabet") ALPHABET,
+    @SerialName("language") LANGUAGE,
+}
+
+@Serializable
+data class KeySpec(
+    val label: String? = null,
+    val code: KeyCode = KeyCode.CHAR,
+    val width: Float = 1f,
+)
+
+@Serializable
+data class RowSpec(
+    val keys: List<KeySpec>,
+    val indent: Float = 0f,
+) {
+    /** Bề rộng của hàng tính theo đơn vị phím, gồm cả phần thụt hai bên. */
+    val units: Float get() = indent * 2 + keys.fold(0f) { sum, key -> sum + key.width }
+}
+
+@Serializable
+data class LayoutSpec(val rows: List<RowSpec>)
+
+object LayoutParser {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun parse(text: String): LayoutSpec = json.decodeFromString(LayoutSpec.serializer(), text)
+}
