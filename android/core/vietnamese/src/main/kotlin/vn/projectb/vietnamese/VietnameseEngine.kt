@@ -13,11 +13,20 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
     /** Từ đã bị xoá lùi tới trạng thái không mã hoá ngược được: phím sau chỉ nối thẳng, không biến đổi. */
     private var frozen = false
 
-    /** Từ đã bị xoá lùi: [keys] là phím mã hoá lại chứ không phải phím người dùng gõ, nên không khôi phục được. */
+    /** Từ đã bị xoá lùi hoặc mở lại: [keys] là phím mã hoá lại chứ không phải phím người dùng gõ, nên không khôi phục được. */
     private var edited = false
+
+    /** Lần dựng gần nhất có ra (phần đầu của) một âm tiết tiếng Việt không. */
+    private var composedValid = true
 
     var composing: String = ""
         private set
+
+    /** Phím của từ đang soạn. Sau xoá lùi hoặc [restore] là phím mã hoá lại, không phải phím người dùng bấm. */
+    val rawKeys: String get() = keys.joinToString("")
+
+    /** Chữ đang hiện không phải (phần đầu của) âm tiết tiếng Việt: đã khôi phục phím thô (win) hoặc chưa từng hợp lệ (teh). */
+    val looksForeign: Boolean get() = composing.isNotEmpty() && (frozen || !composedValid)
 
     /** Phím [c] có thuộc về từ đang soạn không. Nếu không, IME phải chốt từ rồi gõ thẳng [c]. */
     fun accepts(c: Char): Boolean = when {
@@ -41,16 +50,33 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         composing = target
         if (target.isEmpty()) return composing
         val encoded = Encoder.encode(target, config.method)
-        val text = display(encoded)
+        val (text, valid) = display(encoded)
         // Xoá chữ mang dấu thanh có thể làm dấu đổi chỗ (toán → toá → tóa): vẫn là cùng từ, dấu về đúng chỗ.
         if (sameWord(text, target)) {
             keys += encoded
             composing = text
+            composedValid = valid
         } else {
             keys += target.toList()
             frozen = true
         }
         return composing
+    }
+
+    /**
+     * Soạn tiếp [word] đã có trong ô nhập (mở lại từ đã chốt). Trả về false và không đổi gì nếu [word] có ký tự không
+     * phải chữ cái, hoặc gõ lại phím mã hoá của nó không ra đúng [word] (thuở mã hoá thành thưở).
+     */
+    fun restore(word: String): Boolean {
+        if (word.isEmpty() || !word.all { it.isLetter() }) return false
+        val encoded = Encoder.encode(word, config.method)
+        if (display(encoded).first != word) return false
+        reset()
+        keys += encoded
+        // Như sau xoá lùi: phím là phím mã hoá lại nên chốt từ không được khôi phục về phím thô.
+        edited = true
+        recompute()
+        return true
     }
 
     /**
@@ -75,11 +101,18 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         keys.clear()
         frozen = false
         edited = false
+        composedValid = true
         composing = ""
     }
 
     private fun recompute() {
-        composing = if (frozen) keys.joinToString("") else display(keys)
+        if (frozen) {
+            composing = keys.joinToString("")
+            return
+        }
+        val (text, valid) = display(keys)
+        composing = text
+        composedValid = valid
     }
 
     /** Hai chữ là một từ nếu cùng chữ cái và dấu thanh, chỉ có thể khác chỗ đặt dấu thanh. */
@@ -91,9 +124,10 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         return skeleton(a) == skeleton(b)
     }
 
-    private fun display(input: List<Char>): String {
+    /** Chữ hiện ra cho chuỗi phím [input], kèm cho biết chữ dựng được có là (phần đầu của) âm tiết hợp lệ không. */
+    private fun display(input: List<Char>): Pair<String, Boolean> {
         val result = Composer.compose(input, config)
         val restore = result.transformed && !result.valid && config.restoreInvalid
-        return if (restore) input.joinToString("") else result.text
+        return (if (restore) input.joinToString("") else result.text) to result.valid
     }
 }
