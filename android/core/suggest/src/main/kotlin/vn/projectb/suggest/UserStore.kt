@@ -1,0 +1,41 @@
+package vn.projectb.suggest
+
+/** Dữ liệu học từ người dùng. Từ được đưa về chữ thường trước khi lưu và tra. Chỉ gọi từ luồng chính của IME. */
+interface UserStore {
+    fun unigramCount(word: String): Int
+
+    fun bigramCount(prev: String, word: String): Int
+
+    /** Từ người dùng hay gõ sau [prev], nhiều trước. */
+    fun nextWords(prev: String, limit: Int): List<String>
+
+    /** Từ cá nhân và từ đã gõ ít nhất [LEARNED_MIN] lần, bắt đầu bằng [prefix], nhiều trước. */
+    fun completions(prefix: String, limit: Int): List<String>
+
+    /** Từ cá nhân hoặc đã gõ ít nhất [LEARNED_MIN] lần: không bao giờ bị tự sửa. */
+    fun isKnown(word: String): Boolean
+
+    fun isBlocked(word: String): Boolean
+
+    fun record(prev: String?, word: String)
+
+    fun addPersonal(word: String)
+
+    /** Bỏ từ khỏi dữ liệu học và không gợi ý nó nữa. */
+    fun removeWord(word: String)
+
+    /** Xoá mọi thứ đã học: đếm từ, cặp từ, từ cá nhân, từ bị chặn. Gõ tắt không thuộc dữ liệu học. */
+    fun clearLearned()
+
+    companion object {
+        // Gõ một lần có thể là lỗi gõ; từ lần thứ hai mới coi là từ của người dùng.
+        const val LEARNED_MIN = 2
+    }
+}
+
+data class UserSnapshot(
+    val unigrams: Map<String, Int> = emptyMap(),
+    val bigrams: Map<Pair<String, String>, Int> = emptyMap(),
+    val personal: Set<String> = emptySet(),
+    val blocked: Set<String> = emptySet(),
+)

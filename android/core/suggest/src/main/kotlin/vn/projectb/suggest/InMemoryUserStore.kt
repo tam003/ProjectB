@@ -1,0 +1,79 @@
+package vn.projectb.suggest
+
+import java.util.Locale
+import java.util.TreeMap
+import java.util.TreeSet
+
+class InMemoryUserStore : UserStore {
+    private val unigrams = TreeMap<String, Int>()
+    private val bigrams = HashMap<String, HashMap<String, Int>>()
+    private val personal = TreeSet<String>()
+    private val blocked = HashSet<String>()
+
+    fun load(snapshot: UserSnapshot) {
+        clearLearned()
+        snapshot.unigrams.forEach { (word, count) -> unigrams[norm(word)] = count }
+        snapshot.bigrams.forEach { (pair, count) -> bigrams.getOrPut(norm(pair.first)) { HashMap() }[norm(pair.second)] = count }
+        snapshot.personal.mapTo(personal, ::norm)
+        snapshot.blocked.mapTo(blocked, ::norm)
+    }
+
+    override fun unigramCount(word: String): Int = unigrams[norm(word)] ?: 0
+
+    override fun bigramCount(prev: String, word: String): Int = bigrams[norm(prev)]?.get(norm(word)) ?: 0
+
+    override fun nextWords(prev: String, limit: Int): List<String> =
+        bigrams[norm(prev)].orEmpty().entries
+            .filter { it.key !in blocked }
+            .sortedByDescending { it.value }
+            .take(limit)
+            .map { it.key }
+
+    override fun completions(prefix: String, limit: Int): List<String> {
+        val start = norm(prefix)
+        if (start.isEmpty()) return emptyList()
+        val end = start + Char.MAX_VALUE
+        val learned = unigrams.subMap(start, end).filterValues { it >= UserStore.LEARNED_MIN }.keys
+        return (learned + personal.subSet(start, end))
+            .filter { it !in blocked }
+            .sortedByDescending { unigrams[it] ?: 0 }
+            .take(limit)
+    }
+
+    override fun isKnown(word: String): Boolean {
+        val w = norm(word)
+        return w in personal || (unigrams[w] ?: 0) >= UserStore.LEARNED_MIN
+    }
+
+    override fun isBlocked(word: String): Boolean = norm(word) in blocked
+
+    override fun record(prev: String?, word: String) {
+        val w = norm(word)
+        unigrams.merge(w, 1, Int::plus)
+        if (prev != null) bigrams.getOrPut(norm(prev)) { HashMap() }.merge(w, 1, Int::plus)
+    }
+
+    override fun addPersonal(word: String) {
+        val w = norm(word)
+        personal += w
+        blocked -= w
+    }
+
+    override fun removeWord(word: String) {
+        val w = norm(word)
+        personal -= w
+        unigrams.remove(w)
+        bigrams.remove(w)
+        bigrams.values.forEach { it.remove(w) }
+        blocked += w
+    }
+
+    override fun clearLearned() {
+        unigrams.clear()
+        bigrams.clear()
+        personal.clear()
+        blocked.clear()
+    }
+
+    private fun norm(word: String) = word.lowercase(Locale.ROOT)
+}
