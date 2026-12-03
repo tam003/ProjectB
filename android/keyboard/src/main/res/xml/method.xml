@@ -2,8 +2,12 @@
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
     android:settingsActivity="vn.projectb.app.MainActivity"
     android:supportsSwitchingToNextInputMethod="true">
+    <!-- subtypeId cố định: hệ thống lưu kiểu gõ đã bật theo id này, đổi id là người dùng mất lựa chọn. -->
     <subtype
         android:imeSubtypeLocale="vi_VN"
+        android:languageTag="vi-VN"
         android:imeSubtypeMode="keyboard"
+        android:isAsciiCapable="true"
+        android:subtypeId="0x7669564e"
         android:label="@string/subtype_vi" />
 </input-method>

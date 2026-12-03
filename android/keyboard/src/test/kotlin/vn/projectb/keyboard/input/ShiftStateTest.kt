@@ -122,4 +122,24 @@ class ShiftStateTest {
         shift.onShiftTap(now = 0)
         assertEquals(ShiftState.Mode.OFF, shift.mode)
     }
+
+    @Test
+    fun resetClearsModeCancelAndPendingTap() {
+        val shift = ShiftState()
+        shift.lock()
+        shift.reset()
+        assertEquals(ShiftState.Mode.OFF, shift.mode)
+
+        shift.setAutoCaps(true)
+        shift.onShiftTap(now = 0)
+        shift.reset()
+        shift.setAutoCaps(true)
+        assertEquals(ShiftState.Mode.ONCE, shift.mode)
+
+        shift.reset()
+        shift.onShiftTap(now = 1_000)
+        shift.reset()
+        shift.onShiftTap(now = 1_100)
+        assertEquals(ShiftState.Mode.ONCE, shift.mode)
+    }
 }

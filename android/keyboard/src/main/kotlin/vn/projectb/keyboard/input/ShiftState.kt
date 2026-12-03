@@ -46,6 +46,14 @@ class ShiftState(private val doubleTapMs: Long = 300) {
         lastTapAt = null
     }
 
+    /** Sang ô nhập mới: không mang Shift/Caps Lock của ô cũ sang. */
+    fun reset() {
+        mode = Mode.OFF
+        onceFromAutoCaps = false
+        autoCapsCancelled = false
+        lastTapAt = null
+    }
+
     fun onCharacterTyped() {
         if (mode == Mode.ONCE) mode = Mode.OFF
         onceFromAutoCaps = false

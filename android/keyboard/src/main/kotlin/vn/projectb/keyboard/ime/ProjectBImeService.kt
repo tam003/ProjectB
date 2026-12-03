@@ -8,14 +8,18 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import java.io.IOException
 import java.util.Locale
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
+import vn.projectb.keyboard.input.CursorTracker
 import vn.projectb.keyboard.input.EditorPort
 import vn.projectb.keyboard.input.FieldPolicy
 import vn.projectb.keyboard.input.InputController
@@ -30,8 +34,14 @@ import vn.projectb.vietnamese.VietnameseEngine
 class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     private enum class Page { ALPHABET, SYMBOLS, SYMBOLS_SHIFT }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val controller = InputController(VietnameseEngine(), ImeEditor())
+    // Lỗi lọt khỏi coroutine (đọc/ghi cài đặt) chỉ được ghi log: để nó lên luồng chính là sập cả bàn phím.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            CoroutineExceptionHandler { _, e -> Log.e(TAG, "Lỗi trong coroutine của bàn phím", e) },
+    )
+    private val cursor = CursorTracker()
+    private val editor = ImeEditor()
+    private val controller = InputController(VietnameseEngine(), editor)
     private val shift = ShiftState()
     private lateinit var repository: SettingsRepository
     private lateinit var layouts: LayoutRepository
@@ -43,7 +53,14 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         super.onCreate()
         repository = SettingsRepository.get(this)
         layouts = LayoutRepository(assets)
-        scope.launch { repository.settings.collect(::applySettings) }
+        scope.launch {
+            repository.settings
+                .catch { e ->
+                    Log.w(TAG, "Không đọc được cài đặt, dùng mặc định", e)
+                    emit(KeyboardSettings())
+                }
+                .collect(::applySettings)
+        }
     }
 
     override fun onDestroy() {
@@ -61,9 +78,16 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        // Khởi động lại giữa chừng (xoay màn hình ở Chrome...) thì từ đang soạn vẫn là vùng soạn trong ô nhập:
+        // không chốt lại thì lần setComposingText kế tiếp sẽ ghi đè mất từ đó.
+        if (controller.isComposing) editor.finishComposing()
         controller.resetForNewField()
+        cursor.reset(info.initialSelStart, info.initialSelEnd)
         controller.fieldAllowsVietnamese = FieldPolicy.allowsVietnamese(info.inputType)
-        page = if (FieldPolicy.prefersSymbols(info.inputType)) Page.SYMBOLS else Page.ALPHABET
+        if (!restarting) {
+            shift.reset()
+            page = if (FieldPolicy.prefersSymbols(info.inputType)) Page.SYMBOLS else Page.ALPHABET
+        }
         updateAutoCaps()
         render()
     }
@@ -82,11 +106,10 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        // Người dùng chạm sang chỗ khác trong ô nhập: chốt từ đang soạn tại chỗ cũ, không soạn tiếp ở vị trí mới.
-        // Cũng bắt được trường hợp app tự xoá ô nhập (vd. app chat sau khi bấm Gửi): candidatesEnd thành -1 nên từ cũ bị bỏ.
-        if (controller.isComposing && (newSelStart != candidatesEnd || newSelEnd != candidatesEnd)) {
-            controller.commitPending()
-        }
+        // Người dùng/app dời con trỏ (chạm chỗ khác, chọn chữ, app xoá ô nhập sau khi Gửi): chốt từ đang soạn tại chỗ cũ.
+        // Phải hỏi tracker cả khi không soạn để nó bỏ các vị trí đã được báo.
+        val external = cursor.isExternalMove(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (external && controller.isComposing) controller.commitPending()
         if (!controller.isComposing && updateAutoCaps()) render()
     }
 
@@ -97,8 +120,13 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             // Bàn phím không được sập giữa chừng: bỏ từ đang soạn và gõ thẳng ký tự của phím vừa bấm.
             Log.e(TAG, "Lỗi khi xử lý phím $key", e)
             controller.resetForNewField()
-            currentInputConnection?.finishComposingText()
-            if (key.code == KeyCode.CHAR) key.label?.let { currentInputConnection?.commitText(it, 1) }
+            editor.finishComposing()
+            if (key.code == KeyCode.CHAR) {
+                key.label?.let {
+                    editor.commit(withShift(it))
+                    shift.onCharacterTyped()
+                }
+            }
         }
         render()
     }
@@ -122,8 +150,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
         when (key.code) {
             KeyCode.CHAR -> {
                 val label = key.label ?: return
-                // Locale.ROOT: tránh lỗi 'i' thành 'İ' khi máy đặt ngôn ngữ Thổ Nhĩ Kỳ
-                controller.onCharacter(if (page == Page.ALPHABET && shift.isUpper) label.uppercase(Locale.ROOT) else label)
+                controller.onCharacter(withShift(label))
                 shift.onCharacterTyped()
             }
             KeyCode.SPACE -> controller.onCharacter(" ")
@@ -134,11 +161,19 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             KeyCode.SYMBOLS_SHIFT -> page = Page.SYMBOLS_SHIFT
             KeyCode.ALPHABET -> page = Page.ALPHABET
             KeyCode.LANGUAGE -> scope.launch {
-                repository.update { it.copy(vietnameseEnabled = !it.vietnameseEnabled) }
+                try {
+                    repository.update { it.copy(vietnameseEnabled = !it.vietnameseEnabled) }
+                } catch (e: IOException) {
+                    Log.w(TAG, "Không lưu được chế độ tiếng Việt", e)
+                }
             }
         }
         if (key.code != KeyCode.SHIFT && !controller.isComposing) updateAutoCaps()
     }
+
+    // Locale.ROOT: tránh lỗi 'i' thành 'İ' khi máy đặt ngôn ngữ Thổ Nhĩ Kỳ
+    private fun withShift(label: String): String =
+        if (page == Page.ALPHABET && shift.isUpper) label.uppercase(Locale.ROOT) else label
 
     private fun applySettings(newSettings: KeyboardSettings) {
         settings = newSettings
@@ -151,8 +186,9 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     private fun updateAutoCaps(): Boolean {
         val before = shift.mode
         val info = currentInputEditorInfo
+        // getCursorCapsMode đã xét cờ nào (từng ký tự, đầu từ, đầu câu) đang áp dụng tại con trỏ.
         val wantsCaps = info != null &&
-            (info.inputType and InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) != 0 &&
+            (info.inputType and CAP_FLAGS) != 0 &&
             (currentInputConnection?.getCursorCapsMode(info.inputType) ?: 0) != 0
         shift.setAutoCaps(wantsCaps)
         return shift.mode != before
@@ -160,21 +196,27 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
 
     private fun render() {
         val view = keyboardView ?: return
-        val layout = when (page) {
-            Page.ALPHABET -> if (settings.inputMethod == InputMethod.VNI) layouts.qwertyNumberRow else layouts.qwerty
-            Page.SYMBOLS -> layouts.symbols
-            Page.SYMBOLS_SHIFT -> layouts.symbolsShift
+        try {
+            val layout = when (page) {
+                Page.ALPHABET -> if (settings.inputMethod == InputMethod.VNI) layouts.qwertyNumberRow else layouts.qwerty
+                Page.SYMBOLS -> layouts.symbols
+                Page.SYMBOLS_SHIFT -> layouts.symbolsShift
+            }
+            val info = currentInputEditorInfo
+            view.setState(
+                KeyboardView.State(
+                    layout = layout,
+                    uppercase = page == Page.ALPHABET && shift.isUpper,
+                    shiftMode = shift.mode,
+                    spaceLabel = if (controller.isVietnameseActive) "Tiếng Việt · ${methodName()}" else "English",
+                    enterLabel = FieldPolicy.enterLabel(info?.imeOptions ?: 0, info?.inputType ?: 0),
+                ),
+            )
+        } catch (e: IOException) {
+            Log.e(TAG, "Không đọc được bố cục phím", e)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Không dựng được bàn phím", e)
         }
-        val info = currentInputEditorInfo
-        view.setState(
-            KeyboardView.State(
-                layout = layout,
-                uppercase = page == Page.ALPHABET && shift.isUpper,
-                shiftMode = shift.mode,
-                spaceLabel = if (controller.isVietnameseActive) "Tiếng Việt · ${methodName()}" else "English",
-                enterLabel = FieldPolicy.enterLabel(info?.imeOptions ?: 0, info?.inputType ?: 0),
-            ),
-        )
     }
 
     private fun methodName(): String = when (settings.inputMethod) {
@@ -185,20 +227,27 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
 
     private inner class ImeEditor : EditorPort {
         override fun setComposing(text: String) {
-            currentInputConnection?.setComposingText(text, 1)
+            val ic = currentInputConnection ?: return
+            ic.setComposingText(text, 1)
+            cursor.onSetComposing(text)
         }
 
         override fun finishComposing() {
-            currentInputConnection?.finishComposingText()
+            val ic = currentInputConnection ?: return
+            ic.finishComposingText()
+            cursor.onFinishComposing()
         }
 
         override fun commit(text: String) {
-            currentInputConnection?.commitText(text, 1)
+            val ic = currentInputConnection ?: return
+            ic.commitText(text, 1)
+            cursor.onCommit(text)
         }
 
         // Gửi phím DEL thay vì deleteSurroundingText(1, 0) để xoá đúng cả emoji (cặp surrogate) và vùng đang chọn.
         override fun deleteBackward() {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            cursor.onUnknownEdit()
         }
 
         override fun performEnter() {
@@ -208,10 +257,14 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             } else {
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
             }
+            cursor.onUnknownEdit()
         }
     }
 
     private companion object {
         const val TAG = "ProjectBIme"
+        const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+            InputType.TYPE_TEXT_FLAG_CAP_WORDS or
+            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     }
 }
