@@ -1,0 +1,117 @@
+package vn.projectb.keyboard.input
+
+import vn.projectb.suggest.InMemoryUserStore
+import vn.projectb.suggest.Suggester
+import vn.projectb.suggest.Suggestion
+import vn.projectb.suggest.SuggestionKind
+import vn.projectb.suggest.UserStore
+import vn.projectb.vietnamese.VietnameseEngine
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class InputControllerSuggestionTest {
+    private val user = InMemoryUserStore()
+    private val suggester = Suggester(user).apply {
+        vietnamese = dict(
+            mapOf("không" to 5000L, "khống" to 40L, "có" to 4000L, "là" to 3000L, "chào" to 800L, "bạn" to 1500L, "xin" to 900L),
+            mapOf(("không" to "có") to 900L, ("không" to "là") to 300L, ("xin" to "chào") to 500L, ("chào" to "bạn") to 400L),
+        )
+        english = dict(mapOf("the" to 90_000L, "they" to 5_000L, "window" to 400L, "windows" to 300L, "hello" to 3_000L))
+    }
+    private val editor = FakeEditor()
+    private val shown = mutableListOf<List<Suggestion>>()
+    private val controller = InputController(VietnameseEngine(), editor, suggester).apply {
+        flags = SuggestionFlags(suggestions = true, learning = true)
+        suggestionListener = SuggestionListener { shown += it }
+    }
+
+    private fun typeAll(text: String) = text.forEach { controller.onCharacter(it.toString()) }
+
+    private val latest: List<String> get() = shown.last().map { it.text }
+
+    @Test
+    fun suggestsWhileComposing() {
+        typeAll("khong")
+        assertEquals(listOf("không", "khống", "khong"), latest)
+    }
+
+    @Test
+    fun spaceCommitsAndPredictsNextWord() {
+        typeAll("khoong ")
+        assertEquals("không ", editor.text)
+        assertEquals(listOf("có", "là"), latest)
+        assertTrue(shown.last().all { it.kind == SuggestionKind.NEXT })
+    }
+
+    @Test
+    fun pickingSuggestionReplacesWordAddsSpaceAndPredicts() {
+        typeAll("khong")
+        controller.onSuggestionPicked(shown.last().first())
+        assertEquals("không ", editor.text)
+        assertEquals("", editor.composing)
+        assertEquals(listOf("có", "là"), latest)
+        controller.onSuggestionPicked(shown.last().first())
+        assertEquals("không có ", editor.text)
+    }
+
+    @Test
+    fun learningRecordsCommittedWordsWithPreviousWord() {
+        typeAll("xin chaof ")
+        assertEquals(1, user.unigramCount("chào"))
+        assertEquals(1, user.bigramCount("xin", "chào"))
+    }
+
+    @Test
+    fun noLearningWhenFlagOff() {
+        controller.flags = SuggestionFlags(suggestions = true, learning = false)
+        typeAll("xin chaof ")
+        assertEquals(0, user.unigramCount("chào"))
+    }
+
+    @Test
+    fun englishModeComposesPlainWordsForSuggestions() {
+        controller.vietnameseEnabled = false
+        typeAll("win")
+        assertEquals("win", editor.composing)
+        assertEquals(listOf("window", "windows", "win"), latest)
+        controller.onBackspace()
+        assertEquals("wi", editor.composing)
+        typeAll("n ")
+        assertEquals("win ", editor.text)
+    }
+
+    @Test
+    fun foreignWordInVietnameseModeAlsoGetsEnglish() {
+        typeAll("win")
+        assertEquals("win", editor.composing)
+        assertTrue("window" in latest)
+    }
+
+    @Test
+    fun noSuggestionsWhenDisabled() {
+        controller.flags = SuggestionFlags()
+        typeAll("khong")
+        assertEquals(emptyList(), shown.last())
+    }
+
+    @Test
+    fun enterClearsPrediction() {
+        typeAll("khoong ")
+        controller.onEnter()
+        assertEquals(emptyList(), shown.last())
+    }
+
+    @Test
+    fun suggestionErrorsAreSwallowed() {
+        suggester.user = object : UserStore by InMemoryUserStore() {
+            override fun isBlocked(word: String): Boolean = throw IllegalStateException("hỏng")
+        }
+        val errors = mutableListOf<RuntimeException>()
+        controller.onSuggestionError = { errors += it }
+        typeAll("kh")
+        assertEquals("kh", editor.composing)
+        assertEquals(emptyList(), shown.last())
+        assertEquals(2, errors.size)
+    }
+}

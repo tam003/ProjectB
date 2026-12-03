@@ -1,52 +1,135 @@
 package vn.projectb.keyboard.input
 
+import vn.projectb.suggest.Language
+import vn.projectb.suggest.Suggester
+import vn.projectb.suggest.Suggestion
 import vn.projectb.vietnamese.EngineConfig
 import vn.projectb.vietnamese.VietnameseEngine
 
-class InputController(private val engine: VietnameseEngine, private val editor: EditorPort) {
+/** Những gì được bật ở ô nhập hiện tại: đã gộp cài đặt, chính sách ô nhập và trạng thái khoá máy. */
+data class SuggestionFlags(
+    val suggestions: Boolean = false,
+    val autocorrect: Boolean = false,
+    val shortcuts: Boolean = false,
+    val learning: Boolean = false,
+) {
+    val any: Boolean get() = suggestions || autocorrect || shortcuts || learning
+}
+
+fun interface SuggestionListener {
+    fun onSuggestions(suggestions: List<Suggestion>)
+}
+
+class InputController(
+    private val engine: VietnameseEngine,
+    private val editor: EditorPort,
+    private val suggester: Suggester = Suggester(),
+) {
     var vietnameseEnabled: Boolean = true
         set(value) {
             if (field == value) return
             commitPending()
             field = value
+            refreshSuggestions()
         }
 
     var fieldAllowsVietnamese: Boolean = true
 
+    var flags: SuggestionFlags = SuggestionFlags()
+        set(value) {
+            if (field == value) return
+            field = value
+            refreshSuggestions()
+        }
+
+    var suggestionListener: SuggestionListener? = null
+
+    /** Lỗi khi tính gợi ý chỉ làm mất gợi ý của lần đó, không được làm hỏng chữ đang gõ. */
+    var onSuggestionError: (RuntimeException) -> Unit = {}
+
     val isVietnameseActive: Boolean get() = vietnameseEnabled && fieldAllowsVietnamese
 
-    val isComposing: Boolean get() = engine.composing.isNotEmpty()
+    val isComposing: Boolean get() = engine.composing.isNotEmpty() || plain.isNotEmpty()
+
+    // Từ đang soạn khi không gõ tiếng Việt: chữ giữ nguyên như phím bấm, soạn chỉ để có gợi ý và tự sửa.
+    private val plain = StringBuilder()
+
+    /** Từ vừa chốt bằng dấu cách: ngữ cảnh để gợi ý và đoán từ tiếp theo. Null khi không chắc từ trước là gì. */
+    private var previousWord: String? = null
+
+    private val composingText: String get() = if (plain.isNotEmpty()) plain.toString() else engine.composing
+
+    private val language: Language get() = if (isVietnameseActive) Language.VI else Language.EN
 
     fun onCharacter(text: String) {
         val c = text.singleOrNull()
-        if (c != null && isVietnameseActive && engine.accepts(c)) {
-            editor.setComposing(engine.type(c))
-        } else {
-            commitPending()
-            editor.commit(text)
+        when {
+            c != null && isVietnameseActive && engine.accepts(c) -> {
+                editor.setComposing(engine.type(c))
+                refreshSuggestions()
+            }
+            c != null && composesPlain(c) -> {
+                plain.append(c)
+                editor.setComposing(plain.toString())
+                refreshSuggestions()
+            }
+            c != null && (c == ' ' || c in SEPARATORS) -> commitWord(text)
+            else -> {
+                commitPending()
+                editor.commit(text)
+                previousWord = null
+                refreshSuggestions()
+            }
         }
     }
 
     fun onBackspace() {
         if (!isComposing) {
             editor.deleteBackward()
+            previousWord = null
+            refreshSuggestions()
             return
         }
-        val rest = engine.backspace()
+        val rest = if (plain.isNotEmpty()) {
+            plain.setLength(plain.length - 1)
+            plain.toString()
+        } else {
+            engine.backspace()
+        }
         editor.setComposing(rest)
         if (rest.isEmpty()) editor.finishComposing()
+        refreshSuggestions()
     }
 
     fun onEnter() {
         commitPending()
         editor.performEnter()
+        previousWord = null
+        refreshSuggestions()
+    }
+
+    /** Chọn gợi ý: thay từ đang soạn (nếu có) bằng gợi ý, thêm dấu cách rồi đoán từ tiếp theo. */
+    fun onSuggestionPicked(suggestion: Suggestion) {
+        val prev = previousWord
+        if (isComposing) {
+            editor.setComposing(suggestion.text)
+            editor.finishComposing()
+            engine.reset()
+            plain.clear()
+        } else {
+            editor.commit(suggestion.text)
+        }
+        editor.commit(" ")
+        learn(prev, suggestion.text)
+        previousWord = suggestion.text
+        refreshSuggestions()
     }
 
     /** Chốt từ đang soạn. Chữ chốt có thể khác chữ đang hiện (two hiện tươ, chốt thành two). */
     fun commitPending() {
         if (!isComposing) return
-        val shown = engine.composing
-        val final = engine.finishWord()
+        val shown = composingText
+        val final = takeFinalWord()
         // Thay qua vùng soạn chứ không commit thẳng để CursorTracker ghi nhận đúng thao tác ô nhập sẽ báo lại.
         if (final != shown) editor.setComposing(final)
         editor.finishComposing()
@@ -57,14 +140,21 @@ class InputController(private val engine: VietnameseEngine, private val editor: 
      * lúc đó setComposing sẽ kéo con trỏ về từ cũ, hoặc chèn lại chữ vào ô nhập app vừa xoá.
      */
     fun commitAsShown() {
-        if (!isComposing) return
-        editor.finishComposing()
-        engine.reset()
+        if (isComposing) {
+            editor.finishComposing()
+            engine.reset()
+            plain.clear()
+        }
+        previousWord = null
+        refreshSuggestions()
     }
 
     /** Sang ô nhập mới: bỏ trạng thái của từ cũ mà không đụng tới ô nhập. */
     fun resetForNewField() {
         engine.reset()
+        plain.clear()
+        previousWord = null
+        refreshSuggestions()
     }
 
     fun updateConfig(config: EngineConfig) {
@@ -72,5 +162,61 @@ class InputController(private val engine: VietnameseEngine, private val editor: 
         // Chốt từ cũ nguyên trạng: dựng lại từ đang soạn bằng kiểu gõ khác sẽ ra chữ sai (phím Telex thành VNI).
         commitPending()
         engine.config = config
+    }
+
+    /** Tính lại gợi ý cho trạng thái hiện tại và báo cho thanh gợi ý (cả khi từ điển vừa nạp xong). */
+    fun refreshSuggestions() {
+        val listener = suggestionListener ?: return
+        val suggestions = if (!flags.suggestions) {
+            emptyList()
+        } else {
+            guarded(emptyList()) {
+                val includeEnglish = isVietnameseActive && engine.looksForeign
+                suggester.suggest(previousWord, if (isComposing) composingText else "", language, includeEnglish)
+            }
+        }
+        listener.onSuggestions(suggestions)
+    }
+
+    /** Chốt từ bằng dấu cách hoặc dấu câu: chỗ duy nhất học từ. */
+    private fun commitWord(separator: String) {
+        val prev = previousWord
+        if (!isComposing) {
+            editor.commit(separator)
+            previousWord = null
+            refreshSuggestions()
+            return
+        }
+        val shown = composingText
+        val word = takeFinalWord()
+        if (word != shown) editor.setComposing(word)
+        editor.finishComposing()
+        editor.commit(separator)
+        learn(prev, word)
+        previousWord = if (separator == " ") word else null
+        refreshSuggestions()
+    }
+
+    /** Lấy chữ chốt của từ đang soạn và bỏ trạng thái soạn, chưa ghi gì vào ô nhập. */
+    private fun takeFinalWord(): String =
+        if (plain.isNotEmpty()) plain.toString().also { plain.clear() } else engine.finishWord()
+
+    private fun composesPlain(c: Char): Boolean =
+        !isVietnameseActive && flags.any && (c.isLetter() || (c == '\'' && plain.isNotEmpty()))
+
+    private fun learn(prev: String?, word: String) {
+        if (!flags.learning || word.isEmpty() || !word.all { it.isLetter() || it == '\'' }) return
+        guarded(Unit) { suggester.user.record(prev, word) }
+    }
+
+    private fun <T> guarded(fallback: T, block: () -> T): T = try {
+        block()
+    } catch (e: RuntimeException) {
+        onSuggestionError(e)
+        fallback
+    }
+
+    private companion object {
+        const val SEPARATORS = ".,!?;:"
     }
 }
