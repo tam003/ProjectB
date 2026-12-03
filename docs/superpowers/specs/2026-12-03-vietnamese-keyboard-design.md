@@ -50,7 +50,7 @@ Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn
 - **Telex:** `aa aw ee oo ow uw dd` ra `â ă ê ô ơ ư đ`. Dấu thanh `s f r x j`, `z` để xoá dấu. Bấm lặp phím thì huỷ dấu (`ass` ra `as`). Tuỳ chọn thêm: `w` đứng riêng ra `ư`, `[` `]` ra `ơ` `ư`.
 - **VNI:** `6` (mũ), `7` (móc), `8` (trăng), `9` (đ), `1` đến `5` (dấu thanh), `0` để xoá dấu.
 - **VIQR:** `^` (mũ), `+` (móc), `(` (trăng), `dd` (đ). Dấu thanh `'` `` ` `` `?` `~` `.`.
-- **Đặt dấu:** theo luật nhóm nguyên âm, có hai kiểu: cũ (`hoà`, `thuý`) và mới (`hòa`, `thúy`).
+- **Đặt dấu:** theo luật nhóm nguyên âm, có hai kiểu: cũ (`hòa`, `khỏe`, `thúy`, mặc định) và mới (`hoà`, `khoẻ`, `thuý`). Hai kiểu chỉ khác nhau ở `oa`, `oe`, `uy` khi không có âm cuối.
 - **Kiểm tra âm tiết:** tách thành phụ âm đầu, âm đệm, nguyên âm chính, âm cuối. Không hợp lệ thì trả về chuỗi phím thô (giữ nguyên `windows`, `test`). Tắt được.
 - **Hiển thị:** từ đang gõ là composing text. Có tuỳ chọn chế độ thay chữ trực tiếp cho các ô nhập xử lý composing kém.
 - **Đầu ra:** Unicode NFC.
