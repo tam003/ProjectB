@@ -49,6 +49,34 @@ internal object SyllableValidator {
     }
 
     /**
+     * Đúng nếu [letters] là một âm tiết trọn vẹn và viết đúng chính tả. Chặt hơn [isValidPrefix]: không nhận từ gõ dở
+     * (tien, ech) và xét cả luật k/gh/ngh. Chỉ dùng cho chữ đã viết xong (lọc từ điển), không dùng lúc đang gõ để
+     * cách khôi phục phím thô của M1 giữ nguyên.
+     */
+    fun isComplete(letters: List<Letter>, tone: Tone): Boolean {
+        val nucleus = Nucleus.find(letters) ?: return false
+        val chars = letters.map { VietChars.toneless(it) }
+        val initial = chars.subList(0, nucleus.first).joinToString("")
+        val cluster = chars.subList(nucleus.first, nucleus.last + 1).joinToString("")
+        val final = chars.subList(nucleus.last + 1, chars.size).joinToString("")
+        if (initial !in INITIALS || !initialFits(initial, cluster.first())) return false
+        if (final.isEmpty()) return cluster in OPEN && (cluster != "uơ" || initial in OPEN_UO_INITIALS)
+        if (final !in FINALS || cluster !in CLOSED) return false
+        if ((final == "ch" || final == "nh") && cluster.last() !in "aêiy") return false
+        return final !in STOP_FINALS || tone in STOP_TONES
+    }
+
+    // k, gh, ngh chỉ đứng trước i, e, ê (k cả y); c, g, ng thì không (g trước i là gi: gì, gìn).
+    private fun initialFits(initial: String, first: Char): Boolean = when (initial) {
+        "k" -> first in "ieêy"
+        "gh", "ngh" -> first in "ieê"
+        "c" -> first !in "ieêy"
+        "g" -> first !in "eê"
+        "ng" -> first !in "ieê"
+        else -> true
+    }
+
+    /**
      * Những cụm trong [pool] mà [cluster] còn có thể thành. Cụm chưa có dấu phụ nào và chưa có dấu thanh có thể
      * đang chờ dấu gõ sau (đuon → đương, tien → tiên), nên không coi là sai để khỏi khôi phục phím thô giữa chừng.
      * Đã có dấu thanh mà cụm vẫn trơn thì gần như chắc là chữ tiếng Anh (yes → ýe), không chờ nữa.

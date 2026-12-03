@@ -139,7 +139,7 @@ class VietnameseTextTest {
     @Test
     fun rejectsPrefixesForeignWordsAndMisspellings() {
         val words = listOf(
-            "", "ng", "ngh", "qu", "tiê", "tien", "nguoi", "ech", "đc", "sdt", "ko", "ge", "nghe1", "the", "windows",
+            "", "ng", "ngh", "qu", "tiê", "tien", "nguoi", "ech", "đc", "sdt", "ko", "ge", "nghe1", "windows",
             "test", "tuơ", "ýe", "tác1", "việt nam", "ngườii", "fan", "wow", "zo", "ci",
         )
         words.forEach { assertFalse(VietnameseText.isSyllable(it), "word=$it") }
