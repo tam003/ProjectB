@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import java.util.Locale
 import kotlin.math.roundToInt
 import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.KeyCode
@@ -49,6 +50,7 @@ class KeyboardView(context: Context) : View(context) {
     private var pressedKey: PlacedKey? = null
     private var pressedPointerId = -1
     private var longPressConsumed = false
+    private var labels: Map<KeySpec, String> = emptyMap()
 
     private val density = resources.displayMetrics.density
     private val rowHeight = 54f * density
@@ -71,6 +73,8 @@ class KeyboardView(context: Context) : View(context) {
     fun setState(newState: State) {
         val layoutChanged = state?.layout != newState.layout
         state = newState
+        // Tính nhãn một lần mỗi khi state đổi để onDraw không phải cấp phát chuỗi mới ở mỗi khung hình.
+        labels = newState.layout.rows.flatMap { it.keys }.associateWith { labelFor(it, newState) }
         if (layoutChanged) {
             geometry = null
             requestLayout()
@@ -103,7 +107,8 @@ class KeyboardView(context: Context) : View(context) {
             rect.set(b.left + gap, b.top + gap, b.right - gap, b.bottom - gap)
             keyPaint.color = fillFor(key, s)
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
-            drawLabel(canvas, labelFor(key.spec, s), key.spec)
+            drawLabel(canvas, labels[key.spec].orEmpty(), key.spec)
+            if (key.spec.code == KeyCode.SHIFT && s.shiftMode == ShiftState.Mode.LOCKED) drawLockBar(canvas)
         }
     }
 
@@ -122,8 +127,16 @@ class KeyboardView(context: Context) : View(context) {
         canvas.drawText(label, rect.centerX(), baseline, textPaint)
     }
 
+    // Ký hiệu ⇪ khó phân biệt với ⇧ ở cỡ chữ nhỏ, nên Caps Lock thêm một gạch dưới để nhìn là biết.
+    private fun drawLockBar(canvas: Canvas) {
+        val halfWidth = 8f * density
+        val top = rect.centerY() + 11f * density
+        keyPaint.color = palette.text
+        canvas.drawRoundRect(rect.centerX() - halfWidth, top, rect.centerX() + halfWidth, top + 2f * density, density, density, keyPaint)
+    }
+
     private fun labelFor(spec: KeySpec, s: State): String = when (spec.code) {
-        KeyCode.CHAR -> spec.label.orEmpty().let { if (s.uppercase) it.uppercase() else it }
+        KeyCode.CHAR -> spec.label.orEmpty().let { if (s.uppercase) it.uppercase(Locale.ROOT) else it }
         KeyCode.SHIFT -> if (s.shiftMode == ShiftState.Mode.LOCKED) "⇪" else "⇧"
         KeyCode.BACKSPACE -> "⌫"
         KeyCode.ENTER -> s.enterLabel
@@ -135,6 +148,7 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     // Gõ khi thả tay (để còn huỷ được), riêng phím xoá chạy ngay khi chạm và lặp lại khi giữ.
+    // Ngón trượt sang phím khác thì phím được gõ là phím dưới ngón lúc thả; trượt ra ngoài view thì huỷ.
     // Ngón thứ hai chạm xuống thì phím của ngón trước được gõ luôn, để gõ nhanh hai ngón không mất chữ.
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -144,6 +158,7 @@ class KeyboardView(context: Context) : View(context) {
                 val index = event.actionIndex
                 currentGeometry()?.keyAt(event.getX(index), event.getY(index))?.let { press(it, event.getPointerId(index)) }
             }
+            MotionEvent.ACTION_MOVE -> onMove(event)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 if (event.getPointerId(event.actionIndex) == pressedPointerId) releasePressed(fire = true)
             }
@@ -152,9 +167,32 @@ class KeyboardView(context: Context) : View(context) {
         return true
     }
 
+    private fun onMove(event: MotionEvent) {
+        val index = event.findPointerIndex(pressedPointerId)
+        if (index < 0) return
+        // Phím xoá đang lặp thì giữ nguyên tới khi thả, kẻo trượt nhẹ làm mất nhịp xoá.
+        if (pressedKey?.spec?.code == KeyCode.BACKSPACE) return
+        val x = event.getX(index)
+        val y = event.getY(index)
+        if (x < 0f || y < 0f || x >= width || y >= height) {
+            releasePressed(fire = false)
+            return
+        }
+        val key = currentGeometry()?.keyAt(x, y) ?: return
+        if (key !== pressedKey) beginKey(key)
+    }
+
     private fun press(key: PlacedKey, pointerId: Int) {
-        pressedKey = key
         pressedPointerId = pointerId
+        beginKey(key)
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+
+    // Dùng chung cho chạm xuống và trượt sang phím mới; trượt không rung lại để khỏi rung liên tục.
+    private fun beginKey(key: PlacedKey) {
+        removeCallbacks(longPress)
+        removeCallbacks(repeat)
+        pressedKey = key
         longPressConsumed = false
         if (key.spec.code == KeyCode.BACKSPACE) {
             listener?.onKey(key.spec)
@@ -162,7 +200,6 @@ class KeyboardView(context: Context) : View(context) {
         } else {
             postDelayed(longPress, LONG_PRESS_MS)
         }
-        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         invalidate()
     }
 
@@ -174,6 +211,12 @@ class KeyboardView(context: Context) : View(context) {
         pressedPointerId = -1
         if (fire && !longPressConsumed && key.spec.code != KeyCode.BACKSPACE) listener?.onKey(key.spec)
         invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        // IME ẩn giữa lúc đang giữ phím thì runnable lặp xoá/nhấn giữ không được chạy tiếp.
+        releasePressed(fire = false)
+        super.onDetachedFromWindow()
     }
 
     private fun onLongPressTimeout() {
