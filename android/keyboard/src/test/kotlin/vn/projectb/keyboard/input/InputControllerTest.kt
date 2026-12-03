@@ -6,6 +6,7 @@ import vn.projectb.vietnamese.VietnameseEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Mô phỏng ô nhập: `commit` thay vùng đang soạn như `InputConnection.commitText` thật. */
 private class FakeEditor : EditorPort {
@@ -118,10 +119,42 @@ class InputControllerTest {
     }
 
     @Test
-    fun configChangeRecomposesCurrentWord() {
+    fun configChangeCommitsCurrentWordAsIs() {
         val (editor, controller) = setup()
         controller.typeAll("hoaf")
-        controller.updateConfig(EngineConfig(newToneStyle = true))
-        assertEquals("hoà", editor.composing)
+        controller.updateConfig(EngineConfig(method = InputMethod.VNI))
+        // Từ cũ được chốt nguyên trạng, không dựng lại bằng kiểu gõ mới.
+        assertEquals("hòa", editor.committed.toString())
+        assertEquals("", editor.composing)
+        assertFalse(controller.isComposing)
+    }
+
+    @Test
+    fun sameConfigKeepsComposing() {
+        val (editor, controller) = setup()
+        controller.typeAll("hoaf")
+        controller.updateConfig(EngineConfig())
+        assertEquals("hòa", editor.composing)
+        assertTrue(controller.isComposing)
+    }
+
+    @Test
+    fun resetForNewFieldDropsEngineStateWithoutTouchingEditor() {
+        val (editor, controller) = setup()
+        controller.typeAll("vieetj")
+        controller.resetForNewField()
+        assertFalse(controller.isComposing)
+        assertEquals("việt", editor.composing)
+        assertEquals("", editor.committed.toString())
+        // Ký tự kế tiếp bắt đầu từ mới, không dính từ cũ.
+        controller.typeAll("a")
+        assertEquals("a", editor.composing)
+    }
+
+    @Test
+    fun uppercaseInputComposesUppercase() {
+        val (editor, controller) = setup()
+        controller.typeAll("VIEETJ ")
+        assertEquals("VIỆT ", editor.text)
     }
 }

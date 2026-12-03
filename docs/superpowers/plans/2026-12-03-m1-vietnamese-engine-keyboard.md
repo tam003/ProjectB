@@ -2154,6 +2154,7 @@ import vn.projectb.vietnamese.VietnameseEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Mô phỏng ô nhập: `commit` thay vùng đang soạn như `InputConnection.commitText` thật. */
 private class FakeEditor : EditorPort {
@@ -2266,11 +2267,43 @@ class InputControllerTest {
     }
 
     @Test
-    fun configChangeRecomposesCurrentWord() {
+    fun configChangeCommitsCurrentWordAsIs() {
         val (editor, controller) = setup()
         controller.typeAll("hoaf")
-        controller.updateConfig(EngineConfig(newToneStyle = true))
-        assertEquals("hoà", editor.composing)
+        controller.updateConfig(EngineConfig(method = InputMethod.VNI))
+        // Từ cũ được chốt nguyên trạng, không dựng lại bằng kiểu gõ mới.
+        assertEquals("hòa", editor.committed.toString())
+        assertEquals("", editor.composing)
+        assertFalse(controller.isComposing)
+    }
+
+    @Test
+    fun sameConfigKeepsComposing() {
+        val (editor, controller) = setup()
+        controller.typeAll("hoaf")
+        controller.updateConfig(EngineConfig())
+        assertEquals("hòa", editor.composing)
+        assertTrue(controller.isComposing)
+    }
+
+    @Test
+    fun resetForNewFieldDropsEngineStateWithoutTouchingEditor() {
+        val (editor, controller) = setup()
+        controller.typeAll("vieetj")
+        controller.resetForNewField()
+        assertFalse(controller.isComposing)
+        assertEquals("việt", editor.composing)
+        assertEquals("", editor.committed.toString())
+        // Ký tự kế tiếp bắt đầu từ mới, không dính từ cũ.
+        controller.typeAll("a")
+        assertEquals("a", editor.composing)
+    }
+
+    @Test
+    fun uppercaseInputComposesUppercase() {
+        val (editor, controller) = setup()
+        controller.typeAll("VIEETJ ")
+        assertEquals("VIỆT ", editor.text)
     }
 }
 ```
@@ -2409,8 +2442,9 @@ class InputController(private val engine: VietnameseEngine, private val editor: 
 
     fun updateConfig(config: EngineConfig) {
         if (engine.config == config) return
+        // Chốt từ cũ nguyên trạng: dựng lại từ đang soạn bằng kiểu gõ khác sẽ ra chữ sai (phím Telex thành VNI).
+        commitPending()
         engine.config = config
-        if (isComposing) editor.setComposing(engine.composing)
     }
 }
 ```
@@ -2821,6 +2855,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -2895,6 +2930,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         // Người dùng chạm sang chỗ khác trong ô nhập: chốt từ đang soạn tại chỗ cũ, không soạn tiếp ở vị trí mới.
+        // Cũng bắt được trường hợp app tự xoá ô nhập (vd. app chat sau khi bấm Gửi): candidatesEnd thành -1 nên từ cũ bị bỏ.
         if (controller.isComposing && (newSelStart != candidatesEnd || newSelEnd != candidatesEnd)) {
             controller.commitPending()
         }
@@ -2915,16 +2951,26 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
     }
 
     override fun onKeyLongPress(key: KeySpec): Boolean {
-        if (key.code != KeyCode.LANGUAGE) return false
-        getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
-        return true
+        return when (key.code) {
+            KeyCode.SHIFT -> {
+                shift.lock()
+                render()
+                true
+            }
+            KeyCode.LANGUAGE -> {
+                getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+                true
+            }
+            else -> false
+        }
     }
 
     private fun handleKey(key: KeySpec) {
         when (key.code) {
             KeyCode.CHAR -> {
                 val label = key.label ?: return
-                controller.onCharacter(if (page == Page.ALPHABET && shift.isUpper) label.uppercase() else label)
+                // Locale.ROOT: tránh lỗi 'i' thành 'İ' khi máy đặt ngôn ngữ Thổ Nhĩ Kỳ
+                controller.onCharacter(if (page == Page.ALPHABET && shift.isUpper) label.uppercase(Locale.ROOT) else label)
                 shift.onCharacterTyped()
             }
             KeyCode.SPACE -> controller.onCharacter(" ")

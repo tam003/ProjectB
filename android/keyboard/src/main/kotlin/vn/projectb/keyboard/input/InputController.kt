@@ -56,7 +56,8 @@ class InputController(private val engine: VietnameseEngine, private val editor: 
 
     fun updateConfig(config: EngineConfig) {
         if (engine.config == config) return
+        // Chốt từ cũ nguyên trạng: dựng lại từ đang soạn bằng kiểu gõ khác sẽ ra chữ sai (phím Telex thành VNI).
+        commitPending()
         engine.config = config
-        if (isComposing) editor.setComposing(engine.composing)
     }
 }
