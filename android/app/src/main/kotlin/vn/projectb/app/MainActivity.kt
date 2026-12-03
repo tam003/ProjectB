@@ -16,9 +16,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.UserData
 import vn.projectb.keyboard.ime.ProjectBImeService
 
 class MainActivity : ComponentActivity() {
@@ -28,15 +30,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repository = SettingsRepository.get(this)
+        // Activity của app chỉ chạy sau khi máy đã mở khoá, nên mở CSDL học từ ở đây là an toàn.
+        val userData = UserData.get(this)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) {
-                    SetupScreen(
-                        step = setupStep,
-                        repository = repository,
-                        onOpenImeSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
-                        onShowImePicker = { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
-                    )
+                    var showShortcuts by rememberSaveable { mutableStateOf(false) }
+                    if (showShortcuts) {
+                        ShortcutScreen(repository = userData.shortcuts, onBack = { showShortcuts = false })
+                    } else {
+                        SetupScreen(
+                            step = setupStep,
+                            repository = repository,
+                            userData = userData,
+                            onOpenImeSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
+                            onShowImePicker = { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
+                            onOpenShortcuts = { showShortcuts = true },
+                        )
+                    }
                 }
             }
         }

@@ -12,13 +12,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -29,11 +32,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import java.io.IOException
 import kotlinx.coroutines.launch
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.UserData
 import vn.projectb.vietnamese.InputMethod
 
 private const val TAG = "SetupScreen"
@@ -42,12 +48,16 @@ private const val TAG = "SetupScreen"
 fun SetupScreen(
     step: SetupStep,
     repository: SettingsRepository,
+    userData: UserData,
     onOpenImeSettings: () -> Unit,
     onShowImePicker: () -> Unit,
+    onOpenShortcuts: () -> Unit,
 ) {
     val settings by repository.settings.collectAsState(initial = KeyboardSettings())
     val scope = rememberCoroutineScope()
     var testText by rememberSaveable { mutableStateOf("") }
+    var passwordText by rememberSaveable { mutableStateOf("") }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
 
     fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
         scope.launch {
@@ -107,6 +117,14 @@ fun SetupScreen(
             SwitchRow("Telex: [ ] thành ơ ư", settings.telexBrackets) { v -> update { it.copy(telexBrackets = v) } }
         }
 
+        Text("Gợi ý và tự sửa", style = MaterialTheme.typography.titleMedium)
+        SwitchRow("Hiện gợi ý từ", settings.suggestionsEnabled) { v -> update { it.copy(suggestionsEnabled = v) } }
+        SwitchRow("Tự sửa lỗi gõ khi bấm dấu cách", settings.autocorrectEnabled) { v -> update { it.copy(autocorrectEnabled = v) } }
+        SwitchRow("Học từ bạn hay gõ", settings.learningEnabled) { v -> update { it.copy(learningEnabled = v) } }
+        SwitchRow("Gõ tắt (ko → không)", settings.shortcutsEnabled) { v -> update { it.copy(shortcutsEnabled = v) } }
+        OutlinedButton(onClick = onOpenShortcuts, modifier = Modifier.fillMaxWidth()) { Text("Sửa danh sách gõ tắt") }
+        OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Xoá dữ liệu đã học") }
+
         OutlinedTextField(
             value = testText,
             onValueChange = { testText = it },
@@ -114,6 +132,30 @@ fun SetupScreen(
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        )
+        OutlinedTextField(
+            value = passwordText,
+            onValueChange = { passwordText = it },
+            label = { Text("Gõ thử ô mật khẩu (không gợi ý, không học)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        )
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Xoá dữ liệu đã học?") },
+            text = { Text("Bàn phím sẽ quên mọi từ và cặp từ đã học, cả những từ bạn đã giữ lại khi hoàn tác tự sửa. Danh sách gõ tắt không bị xoá. Không khôi phục lại được.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    userData.userStore.clearLearned()
+                    confirmClear = false
+                }) { Text("Xoá") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Huỷ") } },
         )
     }
 }
