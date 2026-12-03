@@ -42,7 +42,7 @@ class InputController(private val engine: VietnameseEngine, private val editor: 
         editor.performEnter()
     }
 
-    /** Chốt từ đang soạn. Chữ chốt có thể khác chữ đang hiện (two hiện tuơ, chốt thành two). */
+    /** Chốt từ đang soạn. Chữ chốt có thể khác chữ đang hiện (two hiện tươ, chốt thành two). */
     fun commitPending() {
         if (!isComposing) return
         val shown = engine.composing
