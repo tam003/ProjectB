@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -13,6 +14,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
 import kotlin.math.roundToInt
+import vn.projectb.keyboard.input.KeyRepeat
 import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.KeyCode
 import vn.projectb.keyboard.layout.KeySpec
@@ -64,11 +66,12 @@ class KeyboardView(context: Context) : View(context) {
     private val rect = RectF()
 
     private val longPress = Runnable { onLongPressTimeout() }
+    private var repeatStartedAt = 0L
     private val repeat = object : Runnable {
         override fun run() {
             val key = pressedKey ?: return
             listener?.onKey(key.spec)
-            postDelayed(this, REPEAT_INTERVAL_MS)
+            postDelayed(this, KeyRepeat.intervalMs(SystemClock.uptimeMillis() - repeatStartedAt))
         }
     }
 
@@ -208,6 +211,7 @@ class KeyboardView(context: Context) : View(context) {
         longPressConsumed = false
         if (key.spec.code == KeyCode.BACKSPACE) {
             listener?.onKey(key.spec)
+            repeatStartedAt = SystemClock.uptimeMillis() + LONG_PRESS_MS
             postDelayed(repeat, LONG_PRESS_MS)
         } else {
             postDelayed(longPress, LONG_PRESS_MS)
@@ -241,7 +245,6 @@ class KeyboardView(context: Context) : View(context) {
 
     private companion object {
         const val LONG_PRESS_MS = 400L
-        const val REPEAT_INTERVAL_MS = 50L
 
         val LIGHT = Palette(
             background = 0xFFE8EAED.toInt(),

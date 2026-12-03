@@ -1,5 +1,6 @@
 package vn.projectb.app
 
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,10 +30,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import java.io.IOException
 import kotlinx.coroutines.launch
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
 import vn.projectb.vietnamese.InputMethod
+
+private const val TAG = "SetupScreen"
 
 @Composable
 fun SetupScreen(
@@ -46,7 +50,13 @@ fun SetupScreen(
     var testText by rememberSaveable { mutableStateOf("") }
 
     fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
-        scope.launch { repository.update(transform) }
+        scope.launch {
+            try {
+                repository.update(transform)
+            } catch (e: IOException) {
+                Log.w(TAG, "Không lưu được cài đặt", e)
+            }
+        }
     }
 
     Column(

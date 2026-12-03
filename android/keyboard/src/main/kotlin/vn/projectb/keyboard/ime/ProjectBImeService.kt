@@ -264,8 +264,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             cursor.onCommit(text)
         }
 
-        // Tự xoá thay vì gửi phím DEL để biết trước con trỏ về đâu: DEL có thể bỏ cả cụm emoji, hoặc không làm gì
-        // ở đầu ô nhập mà không có bản báo nào.
+        // Tự xoá thay vì gửi phím DEL để biết trước con trỏ về đâu: DEL có thể bỏ cả cụm emoji. Riêng khi trước
+        // con trỏ không còn gì thì vẫn gửi DEL, vì nhiều app dựa vào đó (ô OTP lùi về ô trước, chip bị xoá).
         override fun deleteBackward() {
             val ic = currentInputConnection ?: return
             // Ô TYPE_NULL (vd. terminal) chỉ hiểu phím thật.
@@ -277,7 +277,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             }
             val before = ic.getTextBeforeCursor(GRAPHEME_LOOKBACK, 0) ?: return deleteByKey()
             val length = Graphemes.lastLength(before)
-            if (length == 0) return
+            if (length == 0) return deleteByKey()
             ic.deleteSurroundingText(length, 0)
             cursor.onDeleteBackward(length)
         }

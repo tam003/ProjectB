@@ -55,8 +55,9 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
 
     /**
      * Chốt từ đang soạn: trả về chữ cần ghi vào ô nhập rồi [reset] để bắt đầu từ mới.
-     * Thường là [composing], trừ `ươ` cuối từ được viết lại là `uơ` (thươ → thuơ). Từ đã biến đổi mà chốt
-     * không thành âm tiết tiếng Việt (two hiện tươ) thì trả về phím thô nếu bật [EngineConfig.restoreInvalid].
+     * Thường là [composing], trừ `ươ` cuối từ sau h/th/kh được viết lại là `uơ` (thươ → thuơ). Từ đã biến đổi
+     * mà chốt không thành âm tiết tiếng Việt (two hiện tươ) thì trả về phím thô nếu bật [EngineConfig.restoreInvalid];
+     * tắt thì giữ nguyên như đang hiện.
      */
     fun finishWord(): String {
         val result = Composer.compose(keys, config)
