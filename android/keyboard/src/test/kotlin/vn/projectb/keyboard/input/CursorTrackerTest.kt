@@ -1,7 +1,9 @@
 package vn.projectb.keyboard.input
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CursorTrackerTest {
@@ -218,5 +220,44 @@ class CursorTrackerTest {
         tracker.onSetComposing("d")
         assertFalse(tracker.isExternalMove(1, 1, -1, -1))
         assertFalse(tracker.isExternalMove(2, 2, 1, 2))
+    }
+
+    @Test
+    fun positionIsKnownOnlyAfterReference() {
+        val tracker = tracker()
+        tracker.reset(-1, -1)
+        assertNull(tracker.position())
+        tracker.isExternalMove(4, 4, -1, -1)
+        assertEquals(4, tracker.position())
+        tracker.onCommit("ab")
+        assertEquals(6, tracker.position())
+        tracker.isExternalMove(1, 3, -1, -1)
+        assertNull(tracker.position())
+    }
+
+    @Test
+    fun reopeningWordIsNotExternal() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onCommit("xin ")
+        tracker.onDeleteBackward(1)
+        tracker.onSetComposingRegion(0, 3)
+        tracker.onSetComposing("xinh")
+        assertFalse(tracker.isExternalMove(4, 4, -1, -1))
+        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
+        assertFalse(tracker.isExternalMove(3, 3, 0, 3))
+        assertFalse(tracker.isExternalMove(4, 4, 0, 4))
+    }
+
+    @Test
+    fun replaceBeforeCursorIsNotExternalEvenWhenBatched() {
+        val tracker = tracker()
+        tracker.reset(0, 0)
+        tracker.onCommit("the ")
+        tracker.onDeleteBackward(4)
+        tracker.onCommit("teh")
+        // Ô nhập gộp batch edit nên chỉ báo vị trí cuối.
+        assertFalse(tracker.isExternalMove(3, 3, -1, -1))
+        assertEquals(3, tracker.position())
     }
 }

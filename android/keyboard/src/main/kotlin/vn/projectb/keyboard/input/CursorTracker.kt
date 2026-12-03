@@ -51,6 +51,15 @@ class CursorTracker(private val clock: () -> Long) {
         if (now.composing) push(now.copy(composeStart = NONE, composeEnd = NONE))
     }
 
+    /** Vị trí con trỏ theo thao tác gần nhất; null khi chưa biết (chưa có mốc) hoặc đang có vùng chọn. */
+    fun position(): Int? = current()?.takeIf { it.selStart == it.selEnd }?.selStart
+
+    /** Đã biến đoạn [start, end) có sẵn thành vùng soạn: con trỏ không đổi, ô nhập báo vùng soạn mới. */
+    fun onSetComposingRegion(start: Int, end: Int) {
+        val now = current() ?: return
+        push(now.copy(composeStart = start, composeEnd = end))
+    }
+
     /** Đã xoá [length] đơn vị ngay trước con trỏ (không có vùng chọn). 0 là không xoá gì nên ô nhập cũng không báo. */
     fun onDeleteBackward(length: Int) {
         if (length == 0) return

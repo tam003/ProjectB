@@ -8,37 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** Mô phỏng ô nhập: `commit` thay vùng đang soạn như `InputConnection.commitText` thật. */
-private class FakeEditor : EditorPort {
-    val committed = StringBuilder()
-    // @JvmField tránh trùng chữ ký JVM giữa setter của `composing` và `setComposing`
-    @JvmField var composing = ""
-    var enterCount = 0
-    val text: String get() = committed.toString() + composing
-
-    override fun setComposing(text: String) {
-        composing = text
-    }
-
-    override fun finishComposing() {
-        committed.append(composing)
-        composing = ""
-    }
-
-    override fun commit(text: String) {
-        composing = ""
-        committed.append(text)
-    }
-
-    override fun deleteBackward() {
-        if (committed.isNotEmpty()) committed.setLength(committed.length - 1)
-    }
-
-    override fun performEnter() {
-        enterCount++
-    }
-}
-
 class InputControllerTest {
     private fun setup(config: EngineConfig = EngineConfig()): Pair<FakeEditor, InputController> {
         val editor = FakeEditor()

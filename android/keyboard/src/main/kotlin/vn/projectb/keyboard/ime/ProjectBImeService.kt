@@ -296,6 +296,33 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             }
             cursor.onUnknownEdit()
         }
+
+        override fun textBeforeCursor(n: Int): String =
+            currentInputConnection?.getTextBeforeCursor(n, 0)?.toString().orEmpty()
+
+        override fun textAfterCursor(n: Int): String =
+            currentInputConnection?.getTextAfterCursor(n, 0)?.toString().orEmpty()
+
+        override fun cursorPosition(): Int? = cursor.position()
+
+        override fun setComposingRegion(start: Int, end: Int) {
+            val ic = currentInputConnection ?: return
+            ic.setComposingRegion(start, end)
+            cursor.onSetComposingRegion(start, end)
+        }
+
+        // Gộp thành một lần sửa để ô nhập chỉ báo vị trí cuối; tracker vẫn ghi cả bước giữa phòng khi ô nhập không gộp.
+        override fun replaceBeforeCursor(length: Int, text: String) {
+            val ic = currentInputConnection ?: return
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(length, 0)
+            cursor.onDeleteBackward(length)
+            if (text.isNotEmpty()) {
+                ic.commitText(text, 1)
+                cursor.onCommit(text)
+            }
+            ic.endBatchEdit()
+        }
     }
 
     private companion object {
