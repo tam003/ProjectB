@@ -5887,7 +5887,9 @@ package vn.projectb.app
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ShortcutInputTest {
     @Test
@@ -5905,31 +5907,70 @@ class ShortcutInputTest {
         assertEquals("Chữ tắt dài tối đa 16 ký tự", ShortcutInput.validate("a".repeat(17), "x"))
         assertEquals("Chưa nhập nội dung thay thế", ShortcutInput.validate("hn", "   "))
     }
+
+    @Test
+    fun decomposedInputIsNormalizedBeforeValidating() {
+        val nfd = java.text.Normalizer.normalize("hà", java.text.Normalizer.Form.NFD)
+        assertNull(ShortcutInput.validate(nfd, "x"))
+        assertEquals("hà", ShortcutInput.normalizeAbbreviation(" $nfd "))
+        assertEquals("Hà Nội", ShortcutInput.normalizeExpansion(java.text.Normalizer.normalize("Hà Nội", java.text.Normalizer.Form.NFD)))
+    }
+
+    @Test
+    fun limitsExpansionLength() {
+        assertNull(ShortcutInput.validate("hn", "a".repeat(200)))
+        assertEquals("Nội dung thay thế dài tối đa 200 ký tự", ShortcutInput.validate("hn", "a".repeat(201)))
+    }
+
+    @Test
+    fun detectsExistingKeyTheWayRepositoryStoresIt() {
+        val nfd = java.text.Normalizer.normalize("Hà", java.text.Normalizer.Form.NFD)
+        assertTrue(ShortcutInput.replacesExisting(" $nfd ", setOf("hà")))
+        assertFalse(ShortcutInput.replacesExisting("hn", setOf("ko")))
+        assertFalse(ShortcutInput.replacesExisting("", setOf("")))
+    }
 }
 ```
 
 - [ ] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :app:testDebugUnitTest`
-Expected: FAIL, lỗi biên dịch `Unresolved reference 'ShortcutInput'`.
+Expected: FAIL, lỗi biên dịch `Unresolved reference 'ShortcutInput'` (hoặc `normalizeAbbreviation`, `replacesExisting` nếu `ShortcutInput` đã có bản cũ).
 
 - [ ] **Step 3: `ShortcutInput.kt`**
 
 ```kotlin
 package vn.projectb.app
 
+import java.text.Normalizer
+import java.util.Locale
+
 object ShortcutInput {
     const val MAX_LENGTH = 16
+    const val MAX_EXPANSION_LENGTH = 200
 
-    /** Lý do không lưu được cặp gõ tắt này, hoặc null nếu hợp lệ. Chữ tắt được bỏ khoảng trắng hai đầu trước khi xét. */
+    // Bàn phím gõ ra NFC; chữ dán vào hoặc gõ từ bàn phím khác có thể là NFD (a + dấu rời) và sẽ không khớp từ đang gõ.
+    fun normalizeAbbreviation(abbreviation: String): String = Normalizer.normalize(abbreviation, Normalizer.Form.NFC).trim()
+
+    fun normalizeExpansion(expansion: String): String = Normalizer.normalize(expansion, Normalizer.Form.NFC).trim()
+
+    /** Có đang ghi đè một gõ tắt đã có không. Khoá so theo cách repository lưu: bỏ khoảng trắng hai đầu và hạ chữ thường. */
+    fun replacesExisting(abbreviation: String, existingKeys: Set<String>): Boolean {
+        val key = normalizeAbbreviation(abbreviation).lowercase(Locale.ROOT)
+        return key.isNotEmpty() && key in existingKeys
+    }
+
+    /** Lý do không lưu được cặp gõ tắt này, hoặc null nếu hợp lệ. Cả hai ô được chuẩn hoá NFC trước khi xét. */
     fun validate(abbreviation: String, expansion: String): String? {
-        val trimmed = abbreviation.trim()
+        val trimmed = normalizeAbbreviation(abbreviation)
+        val body = normalizeExpansion(expansion)
         return when {
             trimmed.isEmpty() -> "Chưa nhập chữ tắt"
             trimmed.any { it.isWhitespace() } -> "Chữ tắt không được có dấu cách"
             !trimmed.all { it.isLetter() } -> "Chữ tắt chỉ gồm chữ cái"
             trimmed.length > MAX_LENGTH -> "Chữ tắt dài tối đa $MAX_LENGTH ký tự"
-            expansion.isBlank() -> "Chưa nhập nội dung thay thế"
+            body.isEmpty() -> "Chưa nhập nội dung thay thế"
+            body.length > MAX_EXPANSION_LENGTH -> "Nội dung thay thế dài tối đa $MAX_EXPANSION_LENGTH ký tự"
             else -> null
         }
     }
@@ -5939,7 +5980,7 @@ object ShortcutInput {
 - [ ] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :app:testDebugUnitTest`
-Expected: PASS (2 test trong `ShortcutInputTest`, `SetupStatusTest` vẫn PASS).
+Expected: PASS (5 test trong `ShortcutInputTest`, `SetupStatusTest` vẫn PASS).
 
 - [ ] **Step 5: `ShortcutScreen.kt`**
 
@@ -5973,6 +6014,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -5992,8 +6038,8 @@ fun ShortcutScreen(repository: ShortcutRepository, onBack: () -> Unit) {
     fun save() {
         error = ShortcutInput.validate(abbreviation, expansion)
         if (error != null) return
-        val newAbbreviation = abbreviation
-        val newExpansion = expansion
+        val newAbbreviation = ShortcutInput.normalizeAbbreviation(abbreviation)
+        val newExpansion = ShortcutInput.normalizeExpansion(expansion)
         scope.launch {
             try {
                 repository.put(newAbbreviation, newExpansion)
@@ -6024,32 +6070,50 @@ fun ShortcutScreen(repository: ShortcutRepository, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← Quay lại") }
+            TextButton(onClick = onBack) {
+                // Mũi tên chỉ để trang trí, TalkBack chỉ đọc "Quay lại".
+                Text("←", Modifier.clearAndSetSemantics { })
+                Text(" Quay lại")
+            }
             Text("Gõ tắt", style = MaterialTheme.typography.headlineSmall)
         }
-        Text("Gõ chữ tắt rồi dấu cách hoặc dấu câu để bung ra. Xoá lùi ngay sau đó để lấy lại chữ tắt.")
+        Text("Gõ chữ tắt rồi dấu cách hoặc dấu câu để bung ra. Xoá lùi ngay sau đó để lấy lại chữ tắt. Gõ tắt chỉ hoạt động khi đang gõ tiếng Việt.")
         OutlinedTextField(
             value = abbreviation,
-            onValueChange = { abbreviation = it },
+            onValueChange = {
+                abbreviation = it
+                error = null
+            },
             label = { Text("Chữ tắt (vd. hn)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = expansion,
-            onValueChange = { expansion = it },
+            onValueChange = {
+                expansion = it
+                error = null
+            },
             label = { Text("Thay bằng (vd. Hà Nội)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (error == null && ShortcutInput.replacesExisting(abbreviation, shortcuts.keys)) {
+            Text("Sẽ thay gõ tắt đã có", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         Button(onClick = ::save) { Text("Thêm hoặc sửa") }
         LazyColumn(Modifier.weight(1f)) {
             items(shortcuts.entries.sortedBy { it.key }, key = { it.key }) { (short, full) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(short, Modifier.width(96.dp), fontWeight = FontWeight.Bold)
                     Text(full, Modifier.weight(1f))
-                    TextButton(onClick = { delete(short) }) { Text("Xoá") }
+                    TextButton(
+                        onClick = { delete(short) },
+                        modifier = Modifier.semantics { contentDescription = "Xoá gõ tắt $short" },
+                    ) { Text("Xoá") }
                 }
             }
         }
@@ -6064,6 +6128,7 @@ package vn.projectb.app
 
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -6072,6 +6137,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -6081,6 +6147,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -6088,11 +6156,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -6115,7 +6185,9 @@ fun SetupScreen(
     onShowImePicker: () -> Unit,
     onOpenShortcuts: () -> Unit,
 ) {
-    val settings by repository.settings.collectAsState(initial = KeyboardSettings())
+    // null cho tới khi đọc xong, để các công tắc không hiện "bật" một khung hình theo giá trị mặc định.
+    val loaded by repository.settings.collectAsState(initial = null)
+    val snackbarHost = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var testText by rememberSaveable { mutableStateOf("") }
     var passwordText by rememberSaveable { mutableStateOf("") }
@@ -6131,79 +6203,85 @@ fun SetupScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("ProjectB Keyboard", style = MaterialTheme.typography.headlineSmall)
+    val settings = loaded
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("ProjectB Keyboard", style = MaterialTheme.typography.headlineSmall)
 
-        SetupCard(
-            title = "Bước 1: Bật bàn phím",
-            body = "Bật ProjectB Keyboard trong danh sách bàn phím của hệ thống.",
-            done = step != SetupStep.ENABLE,
-            enabled = true,
-            action = "Mở cài đặt bàn phím",
-            onAction = onOpenImeSettings,
-        )
-        SetupCard(
-            title = "Bước 2: Chọn làm bàn phím đang dùng",
-            body = "Chọn ProjectB Keyboard trong hộp chọn bàn phím.",
-            done = step == SetupStep.DONE,
-            enabled = step != SetupStep.ENABLE,
-            action = "Chọn bàn phím",
-            onAction = onShowImePicker,
-        )
+            SetupCard(
+                title = "Bước 1: Bật bàn phím",
+                body = "Bật ProjectB Keyboard trong danh sách bàn phím của hệ thống.",
+                done = step != SetupStep.ENABLE,
+                enabled = true,
+                action = "Mở cài đặt bàn phím",
+                onAction = onOpenImeSettings,
+            )
+            SetupCard(
+                title = "Bước 2: Chọn làm bàn phím đang dùng",
+                body = "Chọn ProjectB Keyboard trong hộp chọn bàn phím.",
+                done = step == SetupStep.DONE,
+                enabled = step != SetupStep.ENABLE,
+                action = "Chọn bàn phím",
+                onAction = onShowImePicker,
+            )
 
-        Text("Kiểu gõ", style = MaterialTheme.typography.titleMedium)
-        InputMethod.entries.forEach { method ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(selected = settings.inputMethod == method, onClick = { update { it.copy(inputMethod = method) } }),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = settings.inputMethod == method, onClick = null)
-                Text(methodLabel(method), Modifier.padding(start = 8.dp))
+            if (settings != null) {
+                Text("Kiểu gõ", style = MaterialTheme.typography.titleMedium)
+                InputMethod.entries.forEach { method ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = settings.inputMethod == method, onClick = { update { it.copy(inputMethod = method) } }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = settings.inputMethod == method, onClick = null)
+                        Text(methodLabel(method), Modifier.padding(start = 8.dp))
+                    }
+                }
+
+                SwitchRow("Gõ tiếng Việt", settings.vietnameseEnabled) { v -> update { it.copy(vietnameseEnabled = v) } }
+                SwitchRow("Đặt dấu kiểu mới (oà, uý)", settings.newToneStyle) { v -> update { it.copy(newToneStyle = v) } }
+                SwitchRow("Tự khôi phục từ không phải tiếng Việt", settings.restoreInvalid) { v -> update { it.copy(restoreInvalid = v) } }
+                if (settings.inputMethod == InputMethod.TELEX) {
+                    SwitchRow("Telex: w thành ư", settings.telexWAsU) { v -> update { it.copy(telexWAsU = v) } }
+                    SwitchRow("Telex: [ ] thành ơ ư", settings.telexBrackets) { v -> update { it.copy(telexBrackets = v) } }
+                }
+
+                Text("Gợi ý và tự sửa", style = MaterialTheme.typography.titleMedium)
+                SwitchRow("Hiện gợi ý từ", settings.suggestionsEnabled) { v -> update { it.copy(suggestionsEnabled = v) } }
+                SwitchRow("Tự sửa lỗi gõ khi bấm dấu cách", settings.autocorrectEnabled) { v -> update { it.copy(autocorrectEnabled = v) } }
+                SwitchRow("Học từ bạn hay gõ", settings.learningEnabled) { v -> update { it.copy(learningEnabled = v) } }
+                SwitchRow("Gõ tắt (ko → không), chỉ khi gõ tiếng Việt", settings.shortcutsEnabled) { v -> update { it.copy(shortcutsEnabled = v) } }
+                OutlinedButton(onClick = onOpenShortcuts, modifier = Modifier.fillMaxWidth()) { Text("Sửa danh sách gõ tắt") }
+                OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Xoá dữ liệu đã học") }
             }
+
+            OutlinedTextField(
+                value = testText,
+                onValueChange = { testText = it },
+                label = { Text("Gõ thử ở đây") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            )
+            OutlinedTextField(
+                value = passwordText,
+                onValueChange = { passwordText = it },
+                label = { Text("Gõ thử ô mật khẩu (không gợi ý, không học)") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            )
         }
-
-        SwitchRow("Gõ tiếng Việt", settings.vietnameseEnabled) { v -> update { it.copy(vietnameseEnabled = v) } }
-        SwitchRow("Đặt dấu kiểu mới (oà, uý)", settings.newToneStyle) { v -> update { it.copy(newToneStyle = v) } }
-        SwitchRow("Tự khôi phục từ không phải tiếng Việt", settings.restoreInvalid) { v -> update { it.copy(restoreInvalid = v) } }
-        if (settings.inputMethod == InputMethod.TELEX) {
-            SwitchRow("Telex: w thành ư", settings.telexWAsU) { v -> update { it.copy(telexWAsU = v) } }
-            SwitchRow("Telex: [ ] thành ơ ư", settings.telexBrackets) { v -> update { it.copy(telexBrackets = v) } }
-        }
-
-        Text("Gợi ý và tự sửa", style = MaterialTheme.typography.titleMedium)
-        SwitchRow("Hiện gợi ý từ", settings.suggestionsEnabled) { v -> update { it.copy(suggestionsEnabled = v) } }
-        SwitchRow("Tự sửa lỗi gõ khi bấm dấu cách", settings.autocorrectEnabled) { v -> update { it.copy(autocorrectEnabled = v) } }
-        SwitchRow("Học từ bạn hay gõ", settings.learningEnabled) { v -> update { it.copy(learningEnabled = v) } }
-        SwitchRow("Gõ tắt (ko → không)", settings.shortcutsEnabled) { v -> update { it.copy(shortcutsEnabled = v) } }
-        OutlinedButton(onClick = onOpenShortcuts, modifier = Modifier.fillMaxWidth()) { Text("Sửa danh sách gõ tắt") }
-        OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Xoá dữ liệu đã học") }
-
-        OutlinedTextField(
-            value = testText,
-            onValueChange = { testText = it },
-            label = { Text("Gõ thử ở đây") },
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 3,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        )
-        OutlinedTextField(
-            value = passwordText,
-            onValueChange = { passwordText = it },
-            label = { Text("Gõ thử ô mật khẩu (không gợi ý, không học)") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        )
+        SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }
 
     if (confirmClear) {
@@ -6215,6 +6293,7 @@ fun SetupScreen(
                 TextButton(onClick = {
                     userData.userStore.clearLearned()
                     confirmClear = false
+                    scope.launch { snackbarHost.showSnackbar("Đã xoá") }
                 }) { Text("Xoá") }
             },
             dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Huỷ") } },
@@ -6235,9 +6314,13 @@ private fun SetupCard(title: String, body: String, done: Boolean, enabled: Boole
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    // toggleable ở cả hàng: TalkBack đọc nhãn cùng công tắc và chạm vào nhãn cũng bật/tắt được.
+    Row(
+        Modifier.fillMaxWidth().toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

@@ -27,6 +27,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -46,8 +51,8 @@ fun ShortcutScreen(repository: ShortcutRepository, onBack: () -> Unit) {
     fun save() {
         error = ShortcutInput.validate(abbreviation, expansion)
         if (error != null) return
-        val newAbbreviation = abbreviation
-        val newExpansion = expansion
+        val newAbbreviation = ShortcutInput.normalizeAbbreviation(abbreviation)
+        val newExpansion = ShortcutInput.normalizeExpansion(expansion)
         scope.launch {
             try {
                 repository.put(newAbbreviation, newExpansion)
@@ -78,32 +83,50 @@ fun ShortcutScreen(repository: ShortcutRepository, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← Quay lại") }
+            TextButton(onClick = onBack) {
+                // Mũi tên chỉ để trang trí, TalkBack chỉ đọc "Quay lại".
+                Text("←", Modifier.clearAndSetSemantics { })
+                Text(" Quay lại")
+            }
             Text("Gõ tắt", style = MaterialTheme.typography.headlineSmall)
         }
-        Text("Gõ chữ tắt rồi dấu cách hoặc dấu câu để bung ra. Xoá lùi ngay sau đó để lấy lại chữ tắt.")
+        Text("Gõ chữ tắt rồi dấu cách hoặc dấu câu để bung ra. Xoá lùi ngay sau đó để lấy lại chữ tắt. Gõ tắt chỉ hoạt động khi đang gõ tiếng Việt.")
         OutlinedTextField(
             value = abbreviation,
-            onValueChange = { abbreviation = it },
+            onValueChange = {
+                abbreviation = it
+                error = null
+            },
             label = { Text("Chữ tắt (vd. hn)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = expansion,
-            onValueChange = { expansion = it },
+            onValueChange = {
+                expansion = it
+                error = null
+            },
             label = { Text("Thay bằng (vd. Hà Nội)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (error == null && ShortcutInput.replacesExisting(abbreviation, shortcuts.keys)) {
+            Text("Sẽ thay gõ tắt đã có", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
         Button(onClick = ::save) { Text("Thêm hoặc sửa") }
         LazyColumn(Modifier.weight(1f)) {
             items(shortcuts.entries.sortedBy { it.key }, key = { it.key }) { (short, full) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(short, Modifier.width(96.dp), fontWeight = FontWeight.Bold)
                     Text(full, Modifier.weight(1f))
-                    TextButton(onClick = { delete(short) }) { Text("Xoá") }
+                    TextButton(
+                        onClick = { delete(short) },
+                        modifier = Modifier.semantics { contentDescription = "Xoá gõ tắt $short" },
+                    ) { Text("Xoá") }
                 }
             }
         }
