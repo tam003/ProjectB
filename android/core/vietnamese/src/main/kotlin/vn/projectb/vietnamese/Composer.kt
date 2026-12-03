@@ -21,7 +21,8 @@ internal class Composer private constructor(private val config: EngineConfig) {
 
     private fun transform(key: Char, k: Char): Boolean = when (config.method) {
         InputMethod.TELEX -> telex(key, k)
-        else -> false
+        InputMethod.VNI -> vni(key, k)
+        InputMethod.VIQR -> viqr(key, k)
     }
 
     private fun telex(key: Char, k: Char): Boolean {
@@ -36,6 +37,34 @@ internal class Composer private constructor(private val config: EngineConfig) {
             ']' -> config.telexBrackets && insertVowel(Letter('u', Mark.HORN))
             else -> false
         }
+    }
+
+    private fun vni(key: Char, k: Char): Boolean {
+        VNI_TONES[k]?.let { return setTone(it, key) }
+        return when (k) {
+            '0' -> clearTone()
+            '6' -> circumflex(key, "aeo")
+            '7' -> hornOrBreve(key, allowBreve = false)
+            '8' -> breve(key)
+            '9' -> stroke(key)
+            else -> false
+        }
+    }
+
+    private fun viqr(key: Char, k: Char): Boolean {
+        VIQR_TONES[k]?.let { return setTone(it, key) }
+        return when (k) {
+            '^' -> circumflex(key, "aeo")
+            '+' -> hornOrBreve(key, allowBreve = false)
+            '(' -> breve(key)
+            'd' -> letters.size == 1 && stroke(key)
+            else -> false
+        }
+    }
+
+    private fun breve(key: Char): Boolean {
+        val i = lastInNucleus { it.base == 'a' } ?: return false
+        return toggle(key, listOf(i), Mark.BREVE)
     }
 
     private fun setTone(newTone: Tone, key: Char): Boolean {
@@ -160,6 +189,14 @@ internal class Composer private constructor(private val config: EngineConfig) {
 
         private val TELEX_TONES = mapOf(
             's' to Tone.SAC, 'f' to Tone.HUYEN, 'r' to Tone.HOI, 'x' to Tone.NGA, 'j' to Tone.NANG,
+        )
+
+        private val VNI_TONES = mapOf(
+            '1' to Tone.SAC, '2' to Tone.HUYEN, '3' to Tone.HOI, '4' to Tone.NGA, '5' to Tone.NANG,
+        )
+
+        private val VIQR_TONES = mapOf(
+            '\'' to Tone.SAC, '`' to Tone.HUYEN, '?' to Tone.HOI, '~' to Tone.NGA, '.' to Tone.NANG,
         )
     }
 }
