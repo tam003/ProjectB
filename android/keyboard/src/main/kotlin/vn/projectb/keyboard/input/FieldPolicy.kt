@@ -18,6 +18,19 @@ object FieldPolicy {
         return (inputType and InputType.TYPE_MASK_VARIATION) !in RAW_VARIATIONS
     }
 
+    /** Ô mật khẩu, email, địa chỉ web không có chữ để gợi ý; ô tự xin `NO_SUGGESTIONS` thì tôn trọng. */
+    fun allowsSuggestions(inputType: Int): Boolean =
+        allowsVietnamese(inputType) && (inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) == 0
+
+    // Tên người hay bị "sửa" thành từ thông dụng, nên ô tên chỉ gợi ý chứ không tự sửa.
+    fun allowsAutocorrect(inputType: Int): Boolean =
+        allowsSuggestions(inputType) &&
+            (inputType and InputType.TYPE_MASK_VARIATION) != InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+
+    /** Không học trong ô mật khẩu (kể cả mật khẩu số) và khi app xin chế độ ẩn danh. */
+    fun allowsLearning(inputType: Int, imeOptions: Int): Boolean =
+        (imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0 && allowsSuggestions(inputType)
+
     fun prefersSymbols(inputType: Int): Boolean = when (inputType and InputType.TYPE_MASK_CLASS) {
         InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_DATETIME -> true
         else -> false
