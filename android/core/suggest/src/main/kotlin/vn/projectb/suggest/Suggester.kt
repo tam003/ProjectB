@@ -2,6 +2,7 @@ package vn.projectb.suggest
 
 import java.util.Locale
 import kotlin.math.ln
+import vn.projectb.vietnamese.VietnameseText
 
 /** Gợi ý từ và đoán từ tiếp theo. Gọi từ luồng chính; riêng hai từ điển được gán từ luồng nền khi nạp xong. */
 class Suggester(var user: UserStore = InMemoryUserStore()) {
@@ -34,11 +35,57 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
                 }
             }
         }
+        if (typed.length >= MIN_CORRECT_LENGTH && dictionaries.none { it.idOf(typed) >= 0 }) {
+            for (dict in dictionaries) {
+                for (candidate in corrections(typed, prev, dict).take(CORRECTIONS_SHOWN)) {
+                    pool.offer(candidate.word, SuggestionKind.CORRECTION, CORRECTION_FACTOR * dict.frequency(dict.idOf(candidate.word)) / 255.0)
+                }
+            }
+        }
         for (word in user.completions(typed, CANDIDATES)) pool.offer(word, kindFor(word, typed), USER_BASE + userBoost(prev, word))
         val ranked = pool.ranked().take(MAX_SUGGESTIONS).map { it.copy(text = CasePattern.apply(composing, it.text)) }
         // Luôn có chính chữ đang gõ để người dùng giữ nguyên được, nhất là khi chữ đó sắp bị tự sửa.
         if (ranked.any { it.kind == SuggestionKind.TYPED }) return ranked
         return ranked.take(MAX_SUGGESTIONS - 1) + Suggestion(composing, SuggestionKind.TYPED, 0.0)
+    }
+
+    /**
+     * Chữ thay cho [typed] khi chốt bằng dấu cách/dấu câu, hoặc null nếu không đủ chắc. Chế độ tiếng Việt chỉ sửa theo
+     * từ điển tiếng Việt: sửa theo tiếng Anh ở đây sẽ phá chữ viết tắt kiểu "hok", "mik" thành "how", "mix".
+     */
+    fun autocorrect(previousWord: String?, typed: String, language: Language): String? {
+        if (typed.length !in MIN_CORRECT_LENGTH..MAX_CORRECT_LENGTH) return null
+        if (!typed.all { it.isLetter() || it == '\'' }) return null
+        val word = typed.lowercase(Locale.ROOT)
+        val dict = (if (language == Language.VI) vietnamese else english) ?: return null
+        if (dict.idOf(word) >= 0 || user.isKnown(word)) return null
+        // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
+        if (language == Language.VI && VietnameseText.isSyllable(word)) return null
+        val ranked = corrections(word, previousWord?.lowercase(Locale.ROOT), dict)
+        val best = ranked.firstOrNull() ?: return null
+        val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
+        if (best.weight < MIN_CORRECTION_COUNT || best.weight < DOMINANCE * runnerUp) return null
+        return CasePattern.apply(typed, best.word)
+    }
+
+    private class Candidate(val word: String, val weight: Double)
+
+    /** Ứng viên cách [typed] một lỗi gõ trong [dict], trọng số giảm dần. */
+    private fun corrections(typed: String, prev: String?, dict: Dictionary): List<Candidate> {
+        val prevId = prev?.let(dict::idOf) ?: -1
+        val typedKey = Toneless.key(typed)
+        val best = HashMap<String, Double>()
+        for (edit in Edits.distanceOne(typed, dict.alphabet)) {
+            val id = dict.idOf(edit.text)
+            if (id < 0 || user.isBlocked(edit.text)) continue
+            // Chỉ khác dấu (khong → không) thì chỉ gợi ý, không bao giờ tự sửa.
+            if (Toneless.key(edit.text) == typedKey) continue
+            var weight = dict.approxCount(id)
+            if (edit.adjacentSubstitution) weight *= ADJACENT_BONUS
+            if (prevId >= 0) weight *= 1.0 + dict.bigramScore(prevId, id) / BIGRAM_DIVISOR
+            if (weight > (best[edit.text] ?: 0.0)) best[edit.text] = weight
+        }
+        return best.map { Candidate(it.key, it.value) }.sortedByDescending { it.weight }
     }
 
     private fun predictNext(prev: String?, dictionaries: List<Dictionary>): List<Suggestion> {
@@ -97,5 +144,13 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         const val W_USER_BIGRAM = 0.6
         const val USER_BASE = 0.4
         const val EXACT_BONUS = 0.2
+        const val MIN_CORRECT_LENGTH = 3
+        const val MAX_CORRECT_LENGTH = 20
+        const val MIN_CORRECTION_COUNT = 300.0
+        const val DOMINANCE = 4.0
+        const val ADJACENT_BONUS = 2.0
+        const val BIGRAM_DIVISOR = 128.0
+        const val CORRECTIONS_SHOWN = 2
+        const val CORRECTION_FACTOR = 0.9
     }
 }
