@@ -1,6 +1,6 @@
 {
   "rows": [
-    { "keys": [ {"label":"~"},{"label":"`"},{"label":"|"},{"label":"•"},{"label":"√"},{"label":"π"},{"label":"÷"},{"label":"×"},{"label":"¶"},{"label":"∆"} ] },
+    { "keys": [ {"label":"~"},{"label":"`"},{"label":"|"},{"label":"•"},{"label":"√"},{"label":"π"},{"label":"÷"},{"label":"×"},{"label":"<"},{"label":">"} ] },
     { "keys": [ {"label":"£"},{"label":"€"},{"label":"$"},{"label":"¢"},{"label":"^"},{"label":"°"},{"label":"="},{"label":"{"},{"label":"}"},{"label":"\\"} ] },
     { "keys": [ {"code":"symbols","width":1.5},{"label":"%"},{"label":"©"},{"label":"®"},{"label":"™"},{"label":"✓"},{"label":"["},{"label":"]"},{"code":"backspace","width":1.5} ] },
     { "keys": [ {"code":"alphabet","width":1.5},{"code":"language"},{"label":","},{"code":"space","width":4},{"label":"."},{"code":"enter","width":1.5} ] }
