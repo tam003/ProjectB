@@ -19,7 +19,7 @@ internal object SyllableValidator {
 
     /** Cụm nguyên âm có thể đi với phụ âm cuối. */
     private val CLOSED = setOf(
-        "a", "ă", "â", "e", "ê", "i", "o", "ô", "ơ", "u", "ư",
+        "a", "ă", "â", "e", "ê", "i", "o", "ô", "ơ", "u", "ư", "y",
         "oa", "oă", "oe", "oo", "uâ", "uê", "uô", "uy", "ươ", "iê", "yê", "uyê",
     )
 

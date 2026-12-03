@@ -683,6 +683,7 @@ class SyllableValidatorTest {
         val words = listOf(
             "", "ng", "ngh", "qu", "tiê", "tiên", "tiếng", "người", "khuya", "giữ", "ă", "tă",
             "xoong", "quốc", "thuở", "anh", "gì", "được", "khuỷu", "tuấn",
+            "quýt", "quỵt", "quỳn", "quỳnh",
         )
         words.forEach { assertTrue(valid(it), "word=$it") }
     }
@@ -724,7 +725,7 @@ internal object SyllableValidator {
 
     /** Cụm nguyên âm có thể đi với phụ âm cuối. */
     private val CLOSED = setOf(
-        "a", "ă", "â", "e", "ê", "i", "o", "ô", "ơ", "u", "ư",
+        "a", "ă", "â", "e", "ê", "i", "o", "ô", "ơ", "u", "ư", "y",
         "oa", "oă", "oe", "oo", "uâ", "uê", "uô", "uy", "ươ", "iê", "yê", "uyê",
     )
 

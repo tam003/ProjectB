@@ -16,6 +16,7 @@ class SyllableValidatorTest {
         val words = listOf(
             "", "ng", "ngh", "qu", "tiê", "tiên", "tiếng", "người", "khuya", "giữ", "ă", "tă",
             "xoong", "quốc", "thuở", "anh", "gì", "được", "khuỷu", "tuấn",
+            "quýt", "quỵt", "quỳn", "quỳnh",
         )
         words.forEach { assertTrue(valid(it), "word=$it") }
     }
