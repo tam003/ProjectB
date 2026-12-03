@@ -27,6 +27,14 @@ class TelexTest {
     )
 
     @Test
+    fun wAfterUaHornsTheU() = assertTyping(
+        mapOf(
+            "muaw" to "mưa", "chuaw" to "chưa", "cuawr" to "cửa", "cuarw" to "cửa", "giuawx" to "giữa",
+            "dduaw" to "đưa", "vuawf" to "vừa", "quawng" to "quăng", "muwa" to "mưa", "hoawcj" to "hoặc",
+        ),
+    )
+
+    @Test
     fun openUoWithHornShowsAsUo() = assertTyping(mapOf("thuowr" to "thuở", "huow" to "huơ"))
 
     @Test

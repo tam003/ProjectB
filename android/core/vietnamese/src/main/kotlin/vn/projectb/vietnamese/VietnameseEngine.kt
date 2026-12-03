@@ -34,16 +34,22 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         val target = composing.dropLast(1)
         keys.clear()
         frozen = false
-        if (target.isNotEmpty()) {
-            val encoded = Encoder.encode(target, config.method)
-            if (display(encoded) == target) {
+        composing = target
+        if (target.isEmpty()) return composing
+        val encoded = Encoder.encode(target, config.method)
+        when {
+            display(encoded) == target -> keys += encoded
+            sameWord(Composer.compose(encoded, config).text, target) -> {
                 keys += encoded
-            } else {
+                // Giữ nguyên chữ người dùng đang thấy (kể cả `ươ` cuối), chỉ đưa dấu thanh về đúng chỗ.
+                val (letters, tones) = decompose(target)
+                composing = TonePlacement.render(letters, tones.firstOrNull() ?: Tone.NONE, config.newToneStyle)
+            }
+            else -> {
                 keys += target.toList()
                 frozen = true
             }
         }
-        recompute()
         return composing
     }
 
@@ -55,6 +61,29 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
 
     private fun recompute() {
         composing = if (frozen) keys.joinToString("") else display(keys)
+    }
+
+    /**
+     * Hai chữ là một từ nếu chỉ khác vị trí dấu thanh (toá/tóa), hoặc khác ở `ươ` cuối từ mà Composer
+     * luôn hiện là `uơ` (dươ/duơ). Khi xoá lùi giữa chừng, những khác biệt này không phải lỗi mã hoá.
+     */
+    private fun sameWord(a: String, b: String): Boolean {
+        fun skeleton(text: String): Pair<List<Letter>, List<Tone>> {
+            val (letters, tones) = decompose(text)
+            val u = letters.getOrNull(letters.lastIndex - 1)
+            val o = letters.last()
+            if (u != null && u.base == 'u' && u.mark == Mark.HORN && o.base == 'o' && o.mark == Mark.HORN) {
+                return (letters.dropLast(2) + u.copy(mark = Mark.NONE) + o) to tones
+            }
+            return letters to tones
+        }
+        return a.isNotEmpty() && skeleton(a) == skeleton(b)
+    }
+
+    /** Tách chữ thành các chữ cái và danh sách dấu thanh xuất hiện trong đó. */
+    private fun decompose(text: String): Pair<List<Letter>, List<Tone>> {
+        val parts = text.map(VietChars::decompose)
+        return parts.map { it.first } to parts.map { it.second }.filter { it != Tone.NONE }
     }
 
     private fun display(input: List<Char>): String {

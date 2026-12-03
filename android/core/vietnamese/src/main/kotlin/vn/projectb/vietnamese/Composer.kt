@@ -89,8 +89,12 @@ internal class Composer private constructor(private val config: EngineConfig) {
 
     private fun hornOrBreve(key: Char, allowBreve: Boolean): Boolean {
         val nucleus = Nucleus.find(letters) ?: return false
-        val uo = nucleus.firstOrNull { it < nucleus.last && letters[it].base == 'u' && letters[it + 1].base == 'o' }
-        if (uo != null) return toggle(key, listOf(uo, uo + 1), Mark.HORN)
+        // `ua` + w là `ưa` (mưa, cửa), không phải `uă`: `uă` chỉ có sau `q`, mà `u` của `qu` không nằm trong cụm.
+        val u = nucleus.firstOrNull { it < nucleus.last && letters[it].base == 'u' && letters[it + 1].base in "oa" }
+        if (u != null) {
+            val horned = if (letters[u + 1].base == 'o') listOf(u, u + 1) else listOf(u)
+            return toggle(key, horned, Mark.HORN)
+        }
         if (allowBreve) lastInNucleus { it.base == 'a' }?.let { return toggle(key, listOf(it), Mark.BREVE) }
         lastInNucleus { it.base == 'o' }?.let { return toggle(key, listOf(it), Mark.HORN) }
         nucleus.firstOrNull { letters[it].base == 'u' }?.let { return toggle(key, listOf(it), Mark.HORN) }
@@ -153,15 +157,7 @@ internal class Composer private constructor(private val config: EngineConfig) {
 
     private fun result(): ComposeResult {
         normalizeHorns()
-        val nucleus = Nucleus.find(letters)
-        val tonePosition = if (tone != Tone.NONE && nucleus != null) {
-            TonePlacement.position(letters, nucleus, config.newToneStyle)
-        } else {
-            -1
-        }
-        val text = buildString {
-            letters.forEachIndexed { i, letter -> append(VietChars.render(letter, if (i == tonePosition) tone else Tone.NONE)) }
-        }
+        val text = TonePlacement.render(letters, tone, config.newToneStyle)
         return ComposeResult(text, transformed, SyllableValidator.isValidPrefix(letters, tone))
     }
 

@@ -9,6 +9,34 @@ class EngineEditingTest {
     private fun engineWith(keys: String, config: EngineConfig = EngineConfig()) =
         VietnameseEngine(config).also { engine -> keys.forEach { engine.type(it) } }
 
+    /** Gõ [sequence], trong đó `<` là phím xoá lùi. */
+    private fun edit(sequence: String, config: EngineConfig = EngineConfig()): String {
+        val engine = VietnameseEngine(config)
+        sequence.forEach { if (it == '<') engine.backspace() else engine.type(it) }
+        return engine.composing
+    }
+
+    private fun assertEditing(cases: Map<String, String>, config: EngineConfig = EngineConfig()) {
+        cases.forEach { (sequence, expected) -> assertEquals(expected, edit(sequence, config), "sequence=$sequence") }
+    }
+
+    @Test
+    fun backspaceIntoTrailingUoKeepsComposing() {
+        assertEditing(
+            mapOf(
+                "duwowng<<" to "dươ", "duwowng<<cj" to "dược", "nguwowif<<r" to "ngử",
+                "Tuwowngj<<" to "Tượ", "Tuwowngj<<ng" to "Tượng", "thuowng<<ngj" to "thượng",
+            ),
+        )
+        assertEditing(mapOf("duo7ng<<c5" to "dược"), EngineConfig(method = InputMethod.VNI))
+    }
+
+    @Test
+    fun backspaceMovesToneToConfiguredPosition() {
+        assertEditing(mapOf("toans<" to "tóa", "toans<f" to "tòa", "hoafn<" to "hòa", "hoafn<r" to "hỏa"))
+        assertEditing(mapOf("hoafn<" to "hoà", "hoafn<r" to "hoả"), EngineConfig(newToneStyle = true))
+    }
+
     @Test
     fun encodesCanonicalKeys() {
         assertEquals("nguwowif".toList(), Encoder.encode("người", InputMethod.TELEX))
