@@ -13,6 +13,9 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
     /** Từ đã bị xoá lùi tới trạng thái không mã hoá ngược được: phím sau chỉ nối thẳng, không biến đổi. */
     private var frozen = false
 
+    /** Từ đã bị xoá lùi: [keys] là phím mã hoá lại chứ không phải phím người dùng gõ, nên không khôi phục được. */
+    private var edited = false
+
     var composing: String = ""
         private set
 
@@ -34,37 +37,35 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         val target = composing.dropLast(1)
         keys.clear()
         frozen = false
+        edited = true
         composing = target
         if (target.isEmpty()) return composing
         val encoded = Encoder.encode(target, config.method)
-        when {
-            display(encoded) == target -> keys += encoded
-            sameWord(Composer.compose(encoded, config).text, target) -> {
-                keys += encoded
-                // Giữ nguyên chữ người dùng đang thấy (kể cả `ươ` cuối), chỉ đưa dấu thanh về đúng chỗ.
-                val (letters, tones) = decompose(target)
-                composing = TonePlacement.render(letters, tones.firstOrNull() ?: Tone.NONE, config.newToneStyle)
-            }
-            else -> {
-                keys += target.toList()
-                frozen = true
-            }
+        val text = display(encoded)
+        // Xoá chữ mang dấu thanh có thể làm dấu đổi chỗ (toán → toá → tóa): vẫn là cùng từ, dấu về đúng chỗ.
+        if (sameWord(text, target)) {
+            keys += encoded
+            composing = text
+        } else {
+            keys += target.toList()
+            frozen = true
         }
         return composing
     }
 
     /**
      * Chốt từ đang soạn: trả về chữ cần ghi vào ô nhập rồi [reset] để bắt đầu từ mới.
-     * Thường là [composing]; riêng từ đã biến đổi mà không đứng được thành từ hoàn chỉnh (two → tuơ) thì trả về
-     * phím thô nếu bật [EngineConfig.restoreInvalid].
+     * Thường là [composing], trừ `ươ` cuối từ được viết lại là `uơ` (thươ → thuơ). Từ đã biến đổi mà chốt
+     * không thành âm tiết tiếng Việt (two hiện tươ) thì trả về phím thô nếu bật [EngineConfig.restoreInvalid].
      */
     fun finishWord(): String {
-        val shown = composing
         val result = Composer.compose(keys, config)
-        // Chỉ khôi phục khi chữ đang hiện đúng là chữ dựng từ [keys]: sau xoá lùi, [keys] là phím mã hoá lại chứ
-        // không phải phím người dùng gõ, và chữ hiện có thể khác (dươ thay vì duơ).
-        val restore = !frozen && config.restoreInvalid && result.transformed && !result.complete && result.text == shown
-        val final = if (restore) keys.joinToString("") else shown
+        val final = when {
+            frozen -> composing
+            result.finished != null -> result.finished
+            config.restoreInvalid && result.transformed && !edited -> keys.joinToString("")
+            else -> composing
+        }
         reset()
         return final
     }
@@ -72,6 +73,7 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
     fun reset() {
         keys.clear()
         frozen = false
+        edited = false
         composing = ""
     }
 
@@ -79,27 +81,13 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
         composing = if (frozen) keys.joinToString("") else display(keys)
     }
 
-    /**
-     * Hai chữ là một từ nếu chỉ khác vị trí dấu thanh (toá/tóa), hoặc khác ở `ươ` cuối từ mà Composer
-     * luôn hiện là `uơ` (dươ/duơ). Khi xoá lùi giữa chừng, những khác biệt này không phải lỗi mã hoá.
-     */
+    /** Hai chữ là một từ nếu cùng chữ cái và dấu thanh, chỉ có thể khác chỗ đặt dấu thanh. */
     private fun sameWord(a: String, b: String): Boolean {
         fun skeleton(text: String): Pair<List<Letter>, List<Tone>> {
-            val (letters, tones) = decompose(text)
-            val u = letters.getOrNull(letters.lastIndex - 1)
-            val o = letters.last()
-            if (u != null && u.base == 'u' && u.mark == Mark.HORN && o.base == 'o' && o.mark == Mark.HORN) {
-                return (letters.dropLast(2) + u.copy(mark = Mark.NONE) + o) to tones
-            }
-            return letters to tones
+            val parts = text.map(VietChars::decompose)
+            return parts.map { it.first } to parts.map { it.second }.filter { it != Tone.NONE }
         }
-        return a.isNotEmpty() && skeleton(a) == skeleton(b)
-    }
-
-    /** Tách chữ thành các chữ cái và danh sách dấu thanh xuất hiện trong đó. */
-    private fun decompose(text: String): Pair<List<Letter>, List<Tone>> {
-        val parts = text.map(VietChars::decompose)
-        return parts.map { it.first } to parts.map { it.second }.filter { it != Tone.NONE }
+        return skeleton(a) == skeleton(b)
     }
 
     private fun display(input: List<Char>): String {

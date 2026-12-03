@@ -168,7 +168,7 @@ class InputControllerTest {
         val (editor, controller) = setup()
         controller.typeAll("two")
         controller.commitAsShown()
-        assertEquals("tuơ", editor.committed.toString())
+        assertEquals("tươ", editor.committed.toString())
         assertFalse(controller.isComposing)
     }
 

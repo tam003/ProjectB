@@ -21,7 +21,7 @@ class VniViqrTest {
     fun vniWords() = assertTyping(
         mapOf(
             "tie61ng" to "tiếng", "vie65t" to "việt", "nguo72i" to "người", "d9u7o7c5" to "được",
-            "hoa2" to "hòa", "toi6" to "tôi", "a8n" to "ăn", "d9i" to "đi", "thuo73" to "thuở", "cu7u1" to "cứu",
+            "hoa2" to "hòa", "toi6" to "tôi", "a8n" to "ăn", "d9i" to "đi", "thuo73" to "thưở", "cu7u1" to "cứu",
         ),
         vni,
     )
@@ -30,6 +30,25 @@ class VniViqrTest {
     fun vniUndo() {
         assertTyping(mapOf("a11" to "a1", "a66" to "a6"), vni.copy(restoreInvalid = false))
         assertTyping(mapOf("a11" to "a1", "a66" to "a6"), vni)
+    }
+
+    private fun finish(keys: String, config: EngineConfig): String {
+        val engine = VietnameseEngine(config)
+        keys.forEach { engine.type(it) }
+        return engine.finishWord()
+    }
+
+    @Test
+    fun openUoCommitsAsUoOnlyAfterHThKh() {
+        val cases = mapOf(
+            "thuo73" to "thuở", "thuo37" to "thuở", "huo7" to "huơ", "quo73" to "quở", "tu7o7" to "tu7o7",
+            "ngu7o7" to "ngu7o7", "nguo72i" to "người",
+        )
+        cases.forEach { (keys, expected) -> assertEquals(expected, finish(keys, vni), "keys=$keys") }
+        val viqrCases = mapOf(
+            "thuo+?" to "thuở", "khu+o+" to "khuơ", "quo+?" to "quở", "tu+o+" to "tu+o+", "ngu+o+`i" to "người",
+        )
+        viqrCases.forEach { (keys, expected) -> assertEquals(expected, finish(keys, viqr), "keys=$keys") }
     }
 
     @Test

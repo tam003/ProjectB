@@ -1,6 +1,7 @@
 package vn.projectb.vietnamese
 
-internal data class ComposeResult(val text: String, val transformed: Boolean, val valid: Boolean, val complete: Boolean)
+/** [finished] là chữ ghi ra khi chốt từ, null nếu chốt như vậy không phải âm tiết tiếng Việt. */
+internal data class ComposeResult(val text: String, val transformed: Boolean, val valid: Boolean, val finished: String?)
 
 /** Dựng một từ từ chuỗi phím thô. Luôn dựng lại từ đầu nên bỏ dấu ở vị trí nào cũng ra cùng kết quả. */
 internal class Composer private constructor(private val config: EngineConfig) {
@@ -171,30 +172,39 @@ internal class Composer private constructor(private val config: EngineConfig) {
         Nucleus.find(letters)?.lastOrNull { predicate(letters[it]) }
 
     private fun result(): ComposeResult {
-        normalizeHorns()
-        val text = TonePlacement.render(letters, tone, config.newToneStyle)
-        // Chữ huỷ dấu là người dùng chủ ý gõ thẳng nên không tính khi soát chính tả: "ass" ra "as" như Unikey,
-        // còn "class", "staff" vẫn sai chính tả ở phần còn lại nên vẫn được khôi phục.
-        val spelled = letters.filterIndexed { i, _ -> i !in undoLiterals }
+        hornOAfterHornedU()
+        val finished = finishedLetters()
         return ComposeResult(
-            text,
+            render(letters),
             transformed,
-            SyllableValidator.isValidPrefix(spelled, tone),
-            SyllableValidator.isValidComplete(spelled, tone),
+            isSpelled(letters),
+            render(finished).takeIf { isSpelled(finished) },
         )
     }
 
-    /**
-     * `ưo` luôn thành `ươ`. Còn `ươ` đứng cuối từ thì hiện là `uơ` (thuở, huơ), vì `ươ` không có âm cuối
-     * không phải âm tiết tiếng Việt. Gõ thêm âm cuối thì từ được dựng lại và thành `ươ` (thương).
-     */
-    private fun normalizeHorns() {
+    private fun render(word: List<Letter>) = TonePlacement.render(word, tone, config.newToneStyle)
+
+    // Chữ huỷ dấu là người dùng chủ ý gõ thẳng nên không tính khi soát chính tả: "ass" ra "as" như Unikey,
+    // còn "class", "staff" vẫn sai chính tả ở phần còn lại nên vẫn được khôi phục.
+    private fun isSpelled(word: List<Letter>) =
+        SyllableValidator.isValidPrefix(word.filterIndexed { i, _ -> i !in undoLiterals }, tone)
+
+    /** `ưo` không phải cụm nguyên âm tiếng Việt nên luôn thành `ươ` (tw + o → tươ). */
+    private fun hornOAfterHornedU() {
         for (i in 0 until letters.lastIndex) {
             val next = letters[i + 1]
             if (letters[i].isHorned('u') && next.base == 'o' && next.mark == Mark.NONE) setMark(i + 1, Mark.HORN)
         }
+    }
+
+    /**
+     * `ươ` không có âm cuối thì viết là `uơ` (thuở, huơ). Chỉ đổi lúc chốt từ: đang gõ thì `ươ` còn có thể
+     * thành người, được, tương, nên đổi sớm làm dấu móc của `u` mất rồi hiện lại.
+     */
+    private fun finishedLetters(): List<Letter> {
         val last = letters.lastIndex
-        if (last >= 1 && letters[last - 1].isHorned('u') && letters[last].isHorned('o')) setMark(last - 1, Mark.NONE)
+        if (last < 1 || !letters[last - 1].isHorned('u') || !letters[last].isHorned('o')) return letters
+        return letters.toMutableList().apply { this[last - 1] = this[last - 1].copy(mark = Mark.NONE) }
     }
 
     private fun Letter.isHorned(b: Char) = base == b && mark == Mark.HORN

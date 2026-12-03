@@ -13,8 +13,6 @@ class SyllableValidatorTest {
 
     private fun valid(word: String) = check(word, SyllableValidator::isValidPrefix)
 
-    private fun complete(word: String) = check(word, SyllableValidator::isValidComplete)
-
     @Test
     fun acceptsCompleteSyllablesAndPrefixes() {
         val words = listOf(
@@ -23,9 +21,7 @@ class SyllableValidatorTest {
             "quýt", "quỵt", "quỳn", "quỳnh",
             // Chưa có dấu thanh thì cụm chưa đủ dấu phụ vẫn có thể đang gõ dở.
             "đuo", "đuon", "tien", "yen", "nguoi", "khuyen", "ech",
-            "huơ", "khuơ", "quở",
-            // Đang gõ dở tương, người, được thì phần đã gõ giống hệt uơ mở, nên chưa được coi là sai.
-            "tuơ", "uơ", "nguơ", "nguờ", "duơ",
+            "huơ", "khuơ", "quở", "tươ", "ngườ", "dượ",
         )
         words.forEach { assertTrue(valid(it), "word=$it") }
     }
@@ -36,15 +32,8 @@ class SyllableValidatorTest {
             "cl", "clá", "tian", "as", "tàc", "ơnh", "test", "w", "qa", "tanao", "ưo",
             // Đã có dấu thanh mà cụm vẫn thiếu dấu phụ thì không phải đang gõ dở.
             "ýe", "ủe", "tíen",
+            "tuơ", "uơ", "nguơ", "nguờ", "duợ",
         )
         words.forEach { assertFalse(valid(it), "word=$it") }
-    }
-
-    @Test
-    fun completeWordAllowsOpenUoOnlyAfterHThKhQu() {
-        listOf("huơ", "khuơ", "thuở", "quở", "người", "thương", "tiếng", "được").forEach {
-            assertTrue(complete(it), "word=$it")
-        }
-        listOf("tuơ", "uơ", "nguơ", "nguờ", "duợ", "clá").forEach { assertFalse(complete(it), "word=$it") }
     }
 }

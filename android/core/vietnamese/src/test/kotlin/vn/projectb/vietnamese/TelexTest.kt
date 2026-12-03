@@ -35,7 +35,9 @@ class TelexTest {
     )
 
     @Test
-    fun openUoWithHornShowsAsUo() = assertTyping(mapOf("thuowr" to "thuở", "huow" to "huơ"))
+    fun openUoShowsHornedWhileTyping() = assertTyping(
+        mapOf("nguwow" to "ngươ", "thuow" to "thươ", "tuwow" to "tươ", "thuowr" to "thưở", "huow" to "hươ"),
+    )
 
     @Test
     fun keepsLetterCase() = assertTyping(mapOf("Vieetj" to "Việt", "VIEETJ" to "VIỆT", "Ddi" to "Đi"))
@@ -80,9 +82,19 @@ class TelexTest {
     fun openUoOnlyAfterHThKhQuWhenFinished() {
         val cases = mapOf(
             "huow" to "huơ", "khuow" to "khuơ", "thuowr" to "thuở", "quowr" to "quở", "two" to "two", "wow" to "wow",
+            "huowf" to "huờ", "THUOWR" to "THUỞ", "Khuow" to "Khuơ", "nguwow" to "nguwow", "tuwowj" to "tuwowj",
         )
         cases.forEach { (keys, expected) -> assertEquals(expected, finish(keys), "keys=$keys") }
-        assertEquals("tuơ", finish("two", EngineConfig(restoreInvalid = false)))
+        val noRestore = EngineConfig(restoreInvalid = false)
+        assertEquals("tươ", finish("two", noRestore))
+        assertEquals("thuở", finish("thuowr", noRestore))
+    }
+
+    @Test
+    fun thuoShowsHornedUntilCommitted() {
+        val engine = VietnameseEngine()
+        assertEquals(listOf("t", "th", "thu", "thuo", "thươ", "thưở"), "thuowr".map { engine.type(it) })
+        assertEquals("thuở", engine.finishWord())
     }
 
     @Test
@@ -106,9 +118,9 @@ class TelexTest {
     fun noRestoreWhileTypingWordsThatPassThroughOpenUo() {
         val engine = VietnameseEngine()
         val shown = "nguwowif".map { engine.type(it) }
-        assertEquals(listOf("n", "ng", "ngu", "ngư", "nguơ", "nguơ", "ngươi", "người"), shown)
+        assertEquals(listOf("n", "ng", "ngu", "ngư", "ngươ", "ngươ", "ngươi", "người"), shown)
         val tuong = VietnameseEngine()
-        assertEquals(listOf("t", "tu", "tư", "tuơ", "tuơ", "tươn", "tương"), "tuwowng".map { tuong.type(it) })
+        assertEquals(listOf("t", "tu", "tư", "tươ", "tươ", "tươn", "tương"), "tuwowng".map { tuong.type(it) })
     }
 
     @Test

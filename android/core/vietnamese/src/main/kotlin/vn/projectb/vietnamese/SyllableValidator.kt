@@ -39,26 +39,13 @@ internal object SyllableValidator {
         val cluster = chars.subList(nucleus.first, nucleus.last + 1).joinToString("")
         val final = chars.subList(nucleus.last + 1, chars.size).joinToString("")
         if (initial !in INITIALS) return false
+        if (cluster == "uơ" && initial !in OPEN_UO_INITIALS) return false
         if (final.isEmpty()) return completions(cluster, tone, CLUSTER_PREFIXES).isNotEmpty()
         if (final !in FINALS) return false
         // Âm cuối ch, nh chỉ đi sau a, ê, i, y (sách, ếch, ích, huých).
         val closed = completions(cluster, tone, CLOSED).filter { (final != "ch" && final != "nh") || it.last() in "aêiy" }
         if (closed.isEmpty()) return false
         return final !in STOP_FINALS || tone in STOP_TONES
-    }
-
-    /**
-     * Đúng nếu [letters] được chốt làm từ hoàn chỉnh. Chỉ thêm vào [isValidPrefix] luật `uơ` mở: lúc đang gõ thì
-     * tuơ, nguơ, duơ là phần đầu của tương, người, được nên không thể loại, chỉ khi chốt mới biết là two, wow.
-     * Không phải kiểm tra âm tiết hoàn chỉnh đầy đủ (ng, tiê vẫn qua).
-     */
-    fun isValidComplete(letters: List<Letter>, tone: Tone): Boolean {
-        if (!isValidPrefix(letters, tone)) return false
-        val nucleus = Nucleus.find(letters) ?: return true
-        if (nucleus.last != letters.lastIndex) return true
-        val chars = letters.map { VietChars.toneless(it) }
-        val cluster = chars.subList(nucleus.first, nucleus.last + 1).joinToString("")
-        return cluster != "uơ" || chars.subList(0, nucleus.first).joinToString("") in OPEN_UO_INITIALS
     }
 
     /**

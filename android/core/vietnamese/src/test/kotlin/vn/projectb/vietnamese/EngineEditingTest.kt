@@ -68,6 +68,14 @@ class EngineEditingTest {
     }
 
     @Test
+    fun finishAfterBackspaceStillWritesOpenUoAsUo() {
+        val engine = VietnameseEngine()
+        "thuowng<<".forEach { if (it == '<') engine.backspace() else engine.type(it) }
+        assertEquals("thươ", engine.composing)
+        assertEquals("thuơ", engine.finishWord())
+    }
+
+    @Test
     fun backspaceFreezesWhenWordCannotBeReencoded() {
         val engine = engineWith("aaan")
         assertEquals("aan", engine.composing)
