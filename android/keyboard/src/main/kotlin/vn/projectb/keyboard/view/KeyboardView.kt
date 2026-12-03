@@ -9,6 +9,8 @@ import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
 import kotlin.math.roundToInt
 import vn.projectb.keyboard.input.ShiftState
@@ -67,6 +69,16 @@ class KeyboardView(context: Context) : View(context) {
             val key = pressedKey ?: return
             listener?.onKey(key.spec)
             postDelayed(this, REPEAT_INTERVAL_MS)
+        }
+    }
+
+    init {
+        // Cửa sổ IME vẽ cả dưới thanh điều hướng (nút ẩn/đổi bàn phím nằm đè lên hàng dưới cùng),
+        // nên chừa phần inset đó ở đáy; nền vẫn tô kín vì onDraw tô cả vùng padding.
+        ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+            val bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            if (v.paddingBottom != bottom) v.setPadding(0, 0, 0, bottom)
+            insets
         }
     }
 

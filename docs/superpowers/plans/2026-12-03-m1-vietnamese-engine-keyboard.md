@@ -2595,6 +2595,8 @@ import android.graphics.RectF
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
 import kotlin.math.roundToInt
 import vn.projectb.keyboard.input.ShiftState
@@ -2653,6 +2655,16 @@ class KeyboardView(context: Context) : View(context) {
             val key = pressedKey ?: return
             listener?.onKey(key.spec)
             postDelayed(this, REPEAT_INTERVAL_MS)
+        }
+    }
+
+    init {
+        // Cửa sổ IME vẽ cả dưới thanh điều hướng (nút ẩn/đổi bàn phím nằm đè lên hàng dưới cùng),
+        // nên chừa phần inset đó ở đáy; nền vẫn tô kín vì onDraw tô cả vùng padding.
+        ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+            val bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            if (v.paddingBottom != bottom) v.setPadding(0, 0, 0, bottom)
+            insets
         }
     }
 
@@ -3728,6 +3740,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -3740,11 +3753,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import vn.projectb.data.KeyboardSettings
@@ -3760,7 +3774,7 @@ fun SetupScreen(
 ) {
     val settings by repository.settings.collectAsState(initial = KeyboardSettings())
     val scope = rememberCoroutineScope()
-    var testText by remember { mutableStateOf("") }
+    var testText by rememberSaveable { mutableStateOf("") }
 
     fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
         scope.launch { repository.update(transform) }
@@ -3820,6 +3834,7 @@ fun SetupScreen(
             label = { Text("Gõ thử ở đây") },
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         )
     }
 }
@@ -3975,10 +3990,11 @@ Expected: in ra `booted`.
 - [ ] **Step 2: Cài app, bật và chọn bàn phím bằng adb**
 
 ```bash
-cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jdk-21.0.10" ./gradlew :app:installDebug && adb shell ime enable vn.projectb.keyboard/vn.projectb.keyboard.ime.ProjectBImeService && adb shell ime set vn.projectb.keyboard/vn.projectb.keyboard.ime.ProjectBImeService && adb shell am start -n vn.projectb.keyboard/vn.projectb.app.MainActivity
+cd "/e/Personal Project/ProjectB/android" && JAVA_HOME="/c/Program Files/Java/jdk-21.0.10" ./gradlew :app:installDebug && adb shell ime enable vn.projectb.keyboard/.ime.ProjectBImeService && adb shell ime set vn.projectb.keyboard/.ime.ProjectBImeService && adb shell am start -n vn.projectb.keyboard/vn.projectb.app.MainActivity
 ```
 
 Expected: `Input method ... enabled`, `Input method ... selected`, app mở ra và hai thẻ hướng dẫn đều có dấu ✓.
+Lưu ý: tên component phải viết gọn `vn.projectb.keyboard/.ime.ProjectBImeService` (tên đầy đủ bị `ime` báo "Unknown input method"). Nếu emulator có bàn phím cứng ảo mà bàn phím mềm không hiện khi chạm ô nhập, chạy `adb shell settings put secure show_ime_with_hard_keyboard 1` rồi mở lại app. `am force-stop` sẽ bỏ chọn bàn phím, nên chạy lại `ime enable` và `ime set` sau đó.
 
 - [ ] **Step 3: Chụp màn hình, chạm vào ô "Gõ thử", chụp lại**
 
