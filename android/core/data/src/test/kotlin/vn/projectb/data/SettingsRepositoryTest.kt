@@ -43,4 +43,21 @@ class SettingsRepositoryTest {
         store.edit { it[stringPreferencesKey("input_method")] = "XYZ" }
         assertEquals(InputMethod.TELEX, SettingsRepository(store).settings.first().inputMethod)
     }
+
+    @Test
+    fun suggestionSwitchesDefaultOnAndPersist() = runTest {
+        val repository = SettingsRepository(store())
+        val defaults = repository.settings.first()
+        assertEquals(
+            listOf(true, true, true, true),
+            listOf(defaults.suggestionsEnabled, defaults.autocorrectEnabled, defaults.learningEnabled, defaults.shortcutsEnabled),
+        )
+        repository.update {
+            it.copy(suggestionsEnabled = false, autocorrectEnabled = false, learningEnabled = false, shortcutsEnabled = false)
+        }
+        assertEquals(
+            KeyboardSettings(suggestionsEnabled = false, autocorrectEnabled = false, learningEnabled = false, shortcutsEnabled = false),
+            repository.settings.first(),
+        )
+    }
 }

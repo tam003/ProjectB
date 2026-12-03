@@ -51,6 +51,10 @@ private object Keys {
     val RESTORE_INVALID = booleanPreferencesKey("restore_invalid")
     val TELEX_W_AS_U = booleanPreferencesKey("telex_w_as_u")
     val TELEX_BRACKETS = booleanPreferencesKey("telex_brackets")
+    val SUGGESTIONS = booleanPreferencesKey("suggestions_enabled")
+    val AUTOCORRECT = booleanPreferencesKey("autocorrect_enabled")
+    val LEARNING = booleanPreferencesKey("learning_enabled")
+    val SHORTCUTS = booleanPreferencesKey("shortcuts_enabled")
 }
 
 private fun Preferences.toSettings(): KeyboardSettings {
@@ -63,6 +67,10 @@ private fun Preferences.toSettings(): KeyboardSettings {
         restoreInvalid = this[Keys.RESTORE_INVALID] ?: defaults.restoreInvalid,
         telexWAsU = this[Keys.TELEX_W_AS_U] ?: defaults.telexWAsU,
         telexBrackets = this[Keys.TELEX_BRACKETS] ?: defaults.telexBrackets,
+        suggestionsEnabled = this[Keys.SUGGESTIONS] ?: defaults.suggestionsEnabled,
+        autocorrectEnabled = this[Keys.AUTOCORRECT] ?: defaults.autocorrectEnabled,
+        learningEnabled = this[Keys.LEARNING] ?: defaults.learningEnabled,
+        shortcutsEnabled = this[Keys.SHORTCUTS] ?: defaults.shortcutsEnabled,
     )
 }
 
@@ -73,4 +81,8 @@ private fun MutablePreferences.write(settings: KeyboardSettings) {
     this[Keys.RESTORE_INVALID] = settings.restoreInvalid
     this[Keys.TELEX_W_AS_U] = settings.telexWAsU
     this[Keys.TELEX_BRACKETS] = settings.telexBrackets
+    this[Keys.SUGGESTIONS] = settings.suggestionsEnabled
+    this[Keys.AUTOCORRECT] = settings.autocorrectEnabled
+    this[Keys.LEARNING] = settings.learningEnabled
+    this[Keys.SHORTCUTS] = settings.shortcutsEnabled
 }
