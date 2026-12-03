@@ -48,14 +48,33 @@ class TelexTest {
 
     @Test
     fun restoresEnglishWords() = assertTyping(
-        listOf("class", "windows", "text", "facebook", "mother", "ass").associateWith { it },
+        listOf(
+            "class", "windows", "text", "facebook", "mother", "office", "coffee", "password", "google", "write",
+            "water", "staff", "between", "user", "yes",
+        ).associateWith { it },
     )
 
     @Test
-    fun undoWithoutRestore() = assertTyping(
-        mapOf("ass" to "as", "aaa" to "aa", "ww" to "w", "ddd" to "dd"),
-        EngineConfig(restoreInvalid = false),
-    )
+    fun undoGivesPlainLetters() {
+        val cases = mapOf(
+            "ww" to "w", "aaa" to "aa", "ddd" to "dd", "ass" to "as", "tieengss" to "tiêngs", "thuoww" to "thuow",
+        )
+        assertTyping(cases)
+        assertTyping(cases, EngineConfig(restoreInvalid = false))
+    }
+
+    @Test
+    fun noRestoreWhileMarksMayStillCome() {
+        val engine = VietnameseEngine()
+        val shown = "dduongwf".map { engine.type(it) }
+        assertEquals(listOf("d", "đ", "đu", "đuo", "đuon", "đuong", "đương", "đường"), shown)
+    }
+
+    @Test
+    fun openUoOnlyAfterHThKhQu() {
+        assertTyping(mapOf("huow" to "huơ", "khuow" to "khuơ", "thuowr" to "thuở", "quowr" to "quở"))
+        assertTyping(mapOf("two" to "two", "wow" to "wow"))
+    }
 
     @Test
     fun newToneStyle() = assertTyping(
@@ -66,7 +85,10 @@ class TelexTest {
     @Test
     fun optionalTelexKeys() {
         assertTyping(mapOf("w" to "w", "tw" to "tw"), EngineConfig(telexWAsU = false))
-        assertTyping(mapOf("[" to "ơ", "t]" to "tư"), EngineConfig(telexBrackets = true))
+        assertTyping(
+            mapOf("[" to "ơ", "t]" to "tư", "T]" to "Tư", "TR]" to "TRƯ", "TR[" to "TRƠ", "Tr]" to "Trư"),
+            EngineConfig(telexBrackets = true),
+        )
     }
 
     @Test

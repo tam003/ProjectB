@@ -10,6 +10,9 @@ internal class Composer private constructor(private val config: EngineConfig) {
     private val disabledKeys = mutableSetOf<Char>()
     private var insertedUIndex = -1
 
+    /** Vị trí các chữ sinh ra khi gõ lặp để huỷ dấu (ass → as). */
+    private val undoLiterals = mutableSetOf<Int>()
+
     private fun feed(key: Char) {
         val k = key.lowercaseChar()
         if (k !in disabledKeys && transform(key, k)) {
@@ -33,8 +36,8 @@ internal class Composer private constructor(private val config: EngineConfig) {
             'w' -> hornOrBreve(key, allowBreve = true) || insertU(key)
             // `dd` chỉ thành `đ` khi gõ liền ở đầu từ, để "did", "dad" không bị biến đổi.
             'd' -> letters.size == 1 && stroke(key)
-            '[' -> config.telexBrackets && insertVowel(Letter('o', Mark.HORN))
-            ']' -> config.telexBrackets && insertVowel(Letter('u', Mark.HORN))
+            '[' -> config.telexBrackets && insertHorned('o')
+            ']' -> config.telexBrackets && insertHorned('u')
             else -> false
         }
     }
@@ -116,7 +119,7 @@ internal class Composer private constructor(private val config: EngineConfig) {
         return undo(key) {
             // `ư` sinh ra từ phím `w` đứng riêng thì huỷ bằng cách bỏ hẳn nó, để "ww" ra "w" chứ không ra "uw".
             if (indices == listOf(insertedUIndex)) {
-                letters.removeAt(insertedUIndex)
+                removeLetter(insertedUIndex)
                 insertedUIndex = -1
             } else {
                 indices.forEach { setMark(it, Mark.NONE) }
@@ -131,14 +134,19 @@ internal class Composer private constructor(private val config: EngineConfig) {
         return true
     }
 
-    private fun insertVowel(letter: Letter): Boolean {
-        letters += letter
+    /**
+     * Phím ngoặc không có dạng hoa nên theo hoa thường của từ: cả từ đã viết hoa thì viết hoa (TR] → TRƯ),
+     * còn một chữ hoa đứng đầu chỉ là viết hoa chữ đầu (T] → Tư).
+     */
+    private fun insertHorned(base: Char): Boolean {
+        letters += Letter(base, Mark.HORN, upper = letters.size >= 2 && letters.all { it.upper })
         return true
     }
 
     /** Gõ lặp phím dấu thì huỷ dấu, giữ phím đó làm chữ thường và không cho nó biến đổi nữa trong từ này. */
     private fun undo(key: Char, revert: () -> Unit): Boolean {
         revert()
+        undoLiterals += letters.size
         appendLiteral(key)
         disabledKeys += key.lowercaseChar()
         return true
@@ -146,6 +154,13 @@ internal class Composer private constructor(private val config: EngineConfig) {
 
     private fun appendLiteral(key: Char) {
         letters += Letter(key.lowercaseChar(), Mark.NONE, key.isUpperCase())
+    }
+
+    private fun removeLetter(index: Int) {
+        letters.removeAt(index)
+        val shifted = undoLiterals.filter { it != index }.map { if (it > index) it - 1 else it }
+        undoLiterals.clear()
+        undoLiterals += shifted
     }
 
     private fun setMark(index: Int, mark: Mark) {
@@ -158,7 +173,10 @@ internal class Composer private constructor(private val config: EngineConfig) {
     private fun result(): ComposeResult {
         normalizeHorns()
         val text = TonePlacement.render(letters, tone, config.newToneStyle)
-        return ComposeResult(text, transformed, SyllableValidator.isValidPrefix(letters, tone))
+        // Chữ huỷ dấu là người dùng chủ ý gõ thẳng nên không tính khi soát chính tả: "ass" ra "as" như Unikey,
+        // còn "class", "staff" vẫn sai chính tả ở phần còn lại nên vẫn được khôi phục.
+        val spelled = letters.filterIndexed { i, _ -> i !in undoLiterals }
+        return ComposeResult(text, transformed, SyllableValidator.isValidPrefix(spelled, tone))
     }
 
     /**

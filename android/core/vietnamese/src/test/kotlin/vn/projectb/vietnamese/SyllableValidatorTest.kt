@@ -17,13 +17,20 @@ class SyllableValidatorTest {
             "", "ng", "ngh", "qu", "tiê", "tiên", "tiếng", "người", "khuya", "giữ", "ă", "tă",
             "xoong", "quốc", "thuở", "anh", "gì", "được", "khuỷu", "tuấn",
             "quýt", "quỵt", "quỳn", "quỳnh",
+            // Chưa có dấu thanh thì cụm chưa đủ dấu phụ vẫn có thể đang gõ dở.
+            "đuo", "đuon", "tien", "yen", "nguoi", "khuyen", "ech",
+            "huơ", "khuơ", "quở",
         )
         words.forEach { assertTrue(valid(it), "word=$it") }
     }
 
     @Test
     fun rejectsNonVietnamese() {
-        val words = listOf("cl", "clá", "tian", "as", "tàc", "ơnh", "test", "w", "qa", "tanao", "ưo")
+        val words = listOf(
+            "cl", "clá", "tian", "as", "tàc", "ơnh", "test", "w", "qa", "tanao", "ưo",
+            // Uơ mở chỉ đứng sau h, th, kh; đã có dấu thanh mà cụm vẫn thiếu dấu phụ thì không phải đang gõ dở.
+            "tuơ", "uơ", "nguờ", "ýe", "ủe", "tíen",
+        )
         words.forEach { assertFalse(valid(it), "word=$it") }
     }
 }

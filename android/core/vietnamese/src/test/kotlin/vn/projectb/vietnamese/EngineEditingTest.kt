@@ -61,9 +61,10 @@ class EngineEditingTest {
 
     @Test
     fun backspaceFreezesWhenWordCannotBeReencoded() {
-        val engine = engineWith("ass")
-        assertEquals("as", engine.backspace())
-        assertEquals("ass", engine.type('s'))
+        val engine = engineWith("aaan")
+        assertEquals("aan", engine.composing)
+        assertEquals("aa", engine.backspace())
+        assertEquals("aaa", engine.type('a'))
     }
 
     @Test

@@ -17,6 +17,9 @@ internal object SyllableValidator {
         "iêu", "oai", "oay", "oeo", "uây", "uôi", "uya", "uyu", "ươi", "ươu", "yêu",
     )
 
+    /** `uơ` mở chỉ có trong huơ, khuơ, thuở. Quở cũng đúng nhưng `u` của `qu` không thuộc cụm nên cụm chỉ là `ơ`. */
+    private val OPEN_UO_INITIALS = setOf("h", "kh", "th")
+
     /** Cụm nguyên âm có thể đi với phụ âm cuối. */
     private val CLOSED = setOf(
         "a", "ă", "â", "e", "ê", "i", "o", "ô", "ơ", "u", "ư", "y",
@@ -24,6 +27,8 @@ internal object SyllableValidator {
     )
 
     private val CLUSTER_PREFIXES = (OPEN + CLOSED).flatMap { c -> (1..c.length).map { c.take(it) } }.toSet()
+
+    private val UNMARKED = mapOf('ă' to 'a', 'â' to 'a', 'ê' to 'e', 'ô' to 'o', 'ơ' to 'o', 'ư' to 'u')
 
     /** Đúng nếu [letters] là một âm tiết tiếng Việt, hoặc phần đầu của một âm tiết đang gõ dở. */
     fun isValidPrefix(letters: List<Letter>, tone: Tone): Boolean {
@@ -34,9 +39,24 @@ internal object SyllableValidator {
         val cluster = chars.subList(nucleus.first, nucleus.last + 1).joinToString("")
         val final = chars.subList(nucleus.last + 1, chars.size).joinToString("")
         if (initial !in INITIALS) return false
-        if (final.isEmpty()) return cluster in CLUSTER_PREFIXES
-        if (final !in FINALS || cluster !in CLOSED) return false
-        if ((final == "ch" || final == "nh") && cluster.last() !in "aêiy") return false
+        if (final.isEmpty()) {
+            return completions(cluster, tone, CLUSTER_PREFIXES).any { it != "uơ" || initial in OPEN_UO_INITIALS }
+        }
+        if (final !in FINALS) return false
+        // Âm cuối ch, nh chỉ đi sau a, ê, i, y (sách, ếch, ích, huých).
+        val closed = completions(cluster, tone, CLOSED).filter { (final != "ch" && final != "nh") || it.last() in "aêiy" }
+        if (closed.isEmpty()) return false
         return final !in STOP_FINALS || tone in STOP_TONES
+    }
+
+    /**
+     * Những cụm trong [pool] mà [cluster] còn có thể thành. Cụm chưa có dấu phụ nào và chưa có dấu thanh có thể
+     * đang chờ dấu gõ sau (đuon → đương, tien → tiên), nên không coi là sai để khỏi khôi phục phím thô giữa chừng.
+     * Đã có dấu thanh mà cụm vẫn trơn thì gần như chắc là chữ tiếng Anh (yes → ýe), không chờ nữa.
+     */
+    private fun completions(cluster: String, tone: Tone, pool: Set<String>): List<String> {
+        val unmarked = cluster.none { it in UNMARKED }
+        if (!unmarked || tone != Tone.NONE) return listOfNotNull(cluster.takeIf { it in pool })
+        return pool.filter { full -> full.map { UNMARKED[it] ?: it }.joinToString("") == cluster }
     }
 }

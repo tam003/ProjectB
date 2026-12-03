@@ -29,7 +29,7 @@ class VniViqrTest {
     @Test
     fun vniUndo() {
         assertTyping(mapOf("a11" to "a1", "a66" to "a6"), vni.copy(restoreInvalid = false))
-        assertTyping(mapOf("a11" to "a11"), vni)
+        assertTyping(mapOf("a11" to "a1", "a66" to "a6"), vni)
     }
 
     @Test
