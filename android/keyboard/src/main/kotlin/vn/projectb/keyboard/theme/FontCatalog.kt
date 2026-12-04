@@ -17,12 +17,27 @@ object FontCatalog {
         // Lấy ApplicationContext trước khi đụng AssetManager để tránh giữ tham chiếu tới InputMethodService.
         val appContext = context.applicationContext ?: context
         return cache.computeIfAbsent(font.id) {
-            try {
-                Typeface.createFromAsset(appContext.assets, path)
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "Không nạp được font $path, dùng font hệ thống", e)
-                Typeface.DEFAULT
-            }
+            loadTypeface(appContext, font, path)
         }
+    }
+
+    internal fun loadTypeface(
+        appContext: Context,
+        font: ThemeFont,
+        path: String,
+    ): Typeface = try {
+        if (font == ThemeFont.NUNITO) {
+            // Nunito trên Google Fonts hiện chỉ phát hành dạng variable font (mặc định wght 400),
+            // nên cần ép trục 'wght' = 500 để đồng bộ độ đậm Medium với 3 bộ font tĩnh còn lại.
+            Typeface.Builder(appContext.assets, path)
+                .setFontVariationSettings("'wght' 500")
+                .build()
+                ?: Typeface.createFromAsset(appContext.assets, path)
+        } else {
+            Typeface.createFromAsset(appContext.assets, path)
+        }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Không nạp được font $path, dùng font hệ thống", e)
+        Typeface.DEFAULT
     }
 }
