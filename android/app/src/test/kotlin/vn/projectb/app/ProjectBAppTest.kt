@@ -94,6 +94,7 @@ class ProjectBAppTest {
         show()
         compose.onNodeWithContentDescription("Gõ thử").performClick()
         compose.onNodeWithText("Ô số điện thoại").assertExists()
+        compose.onNodeWithText("Nhận ảnh: bấm GIF trên bàn phím rồi chạm một ảnh").assertExists()
     }
 
     @Test
