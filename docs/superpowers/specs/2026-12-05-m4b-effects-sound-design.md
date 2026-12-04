@@ -1,7 +1,7 @@
 # M4b — Hiệu ứng khi gõ, nền động GIF/WebP và âm thanh khi gõ: Thiết kế
 
 - Ngày: 2026-12-05
-- Trạng thái: đang triển khai trên nhánh `feat/m4b-effects-sound` (tách từ `feat/m4a-themes`)
+- Trạng thái: đã hoàn tất mã và kiểm thử tự động trên nhánh `feat/m4b-effects-sound`
 - Thuộc: `docs/superpowers/specs/2026-12-03-vietnamese-keyboard-design.md` (spec tổng), phần sau của mốc M4
 - Phạm vi: dữ liệu (`:core:data`), bàn phím (`:keyboard`), app cài đặt (`:app`), công cụ tạo âm thanh (`tools/soundgen/`)
 

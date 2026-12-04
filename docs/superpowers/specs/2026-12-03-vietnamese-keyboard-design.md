@@ -1,7 +1,7 @@
 # Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
 
 - Ngày: 2026-12-03
-- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím), M2 (M2a: gợi ý từ, tự sửa, gõ tắt, học từ; M2b: nhấn giữ phím, cử chỉ, emoji, clipboard), M3 (app cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím — ngày 2026-12-04, nhánh `feat/m3-settings-layout`, xem [spec M3](2026-12-04-m3-settings-layout-design.md)), M6a (gửi GIF và sticker nhập từ máy — ngày 2026-12-04, nhánh `feat/m6a-sticker-gif`, xem [spec M6a](2026-12-04-m6a-sticker-gif-send-design.md)) và M4a (chủ đề có sẵn, lõi theme, `.kbtheme`, trình tạo theme — ngày 2026-12-04, nhánh `feat/m4a-themes`, xem [spec M4a](2026-12-04-m4a-themes-design.md), chờ kiểm thử tay trên emulator/máy thật) đã hoàn tất; tiếp theo là M4b
+- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím), M2 (M2a + M2b), M3 (`feat/m3-settings-layout`), M6a (`feat/m6a-sticker-gif`), M4a (`feat/m4a-themes`) và M4b (hiệu ứng khi gõ, nền động GIF/WebP, âm thanh khi gõ — ngày 2026-12-05, nhánh `feat/m4b-effects-sound`, xem [spec M4b](2026-12-05-m4b-effects-sound-design.md)) đã hoàn tất mã và kiểm thử tự động; tiếp theo là M5 và M6
 - Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
 
 ## 1. Mục tiêu
@@ -217,7 +217,7 @@ Mỗi mốc có kế hoạch, code và kiểm tra riêng.
 | M3 | App cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím (**đã xong trên nhánh `feat/m3-settings-layout`**) |
 | M6a | Gửi GIF và sticker nhập từ máy (làm trước M4; **đã xong trên nhánh `feat/m6a-sticker-gif`**) |
 | M4a | Chủ đề có sẵn (10 chủ đề gồm Material You), lõi theme động, 4 font mở, bảng chọn nhanh 🎨, `.kbtheme` xuất/nhập, tab Chủ đề & trình tạo theme (**đã xong mã & kiểm thử tự động trên nhánh `feat/m4a-themes`, chờ kiểm tay trên emulator/máy thật**) |
-| M4b | Hiệu ứng khi gõ (popup nảy, gợn sóng, hạt bay, phím sáng, viền RGB), nền động GIF/WebP, âm thanh khi gõ |
+| M4b | Hiệu ứng khi gõ (bong bóng phím ẩn ở ô mật khẩu, gợn sóng, sao/tim/tuyết, phím sáng, viền RGB), nền động GIF/WebP có cảnh báo tốn pin, 4 bộ âm PCM WAV + âm hệ thống (**đã xong mã & kiểm thử tự động trên nhánh `feat/m4b-effects-sound`**) |
 | M5 | Module `keyboard` trong tam003 (làm song song với M1–M4 được) |
 | M6 | Sticker/GIF trên app: kho cá nhân, nhập ảnh, tải về, bảng trên bàn phím, cửa hàng |
 

@@ -134,3 +134,11 @@
 - [ ] Confirm RED.
 - [ ] Implement `FeedbackScreen.kt`, `SettingsSummaries.kt`, and `ThemeEditorScreen.kt` updates.
 - [ ] Run `:app:testDebugUnitTest` and `:app:testReleaseUnitTest` (GREEN), then commit.
+
+
+---
+
+## Kết quả kiểm thử M4b (2026-12-05)
+- Toàn bộ 5 module (`:core:vietnamese` 59/59, `:core:suggest` 114/114, `:core:data` 110/110, `:keyboard` 452/452, `:app` 51/51 — **786/786** test duy nhất, 613 test Android chạy sạch trên cả Debug & Release) + `assembleDebug` + `assembleRelease` + `lintVitalRelease` **BUILD SUCCESSFUL (`exit 0`)**.
+- APK debug: **14,38 MB** (`15.082.025` byte); APK release: **10,25 MB** (`10.751.665` byte); 12 tệp WAV tổng **22,6 KB**.
+- Kiểm duyệt toàn nhánh đạt sau commit sửa `3c725dc`.
