@@ -1,0 +1,12 @@
+Dữ liệu emoji trong emoji.tsv được dựng từ dữ liệu của Unicode, Inc.:
+- emoji-test.txt (Unicode Emoji; phiên bản ghi ở dòng chú thích thứ hai của emoji.tsv)
+  https://unicode.org/Public/emoji/latest/emoji-test.txt
+- CLDR annotations và annotationsDerived cho tiếng Việt (vi) và tiếng Anh (en), qua kho unicode-org/cldr-json
+  https://github.com/unicode-org/cldr-json
+
+Giấy phép: Unicode License v3, toàn văn trong LICENSE-UNICODE.txt.
+
+Dữ liệu đã được biến đổi: chỉ giữ emoji fully-qualified, bỏ nhóm Component, gộp các bản một màu da vào
+emoji gốc (bỏ bản hai người khác màu da), từ khoá viết thường và bỏ trùng.
+
+Danh sách kaomoji của bàn phím (Kaomoji.kt) do ProjectB tự soạn, không lấy từ nguồn này.
