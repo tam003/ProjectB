@@ -1,7 +1,7 @@
 # Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
 
 - Ngày: 2026-12-03
-- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím) và M2 (M2a: gợi ý từ, tự sửa, gõ tắt, học từ; M2b: nhấn giữ phím, cử chỉ, emoji, clipboard) đã hoàn tất trên nhánh `main`; tiếp theo là M3
+- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím), M2 (M2a: gợi ý từ, tự sửa, gõ tắt, học từ; M2b: nhấn giữ phím, cử chỉ, emoji, clipboard) và M3 (app cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím — ngày 2026-12-04, nhánh `feat/m3-settings-layout`, xem [spec M3](2026-12-04-m3-settings-layout-design.md)) đã hoàn tất; tiếp theo là M4
 - Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
 
 ## 1. Mục tiêu
@@ -76,14 +76,15 @@ Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn
 ### 5.1 Layout
 
 - Layout định nghĩa bằng JSON: các hàng, mỗi phím có mã, nhãn, độ rộng tương đối, ký tự khi nhấn giữ, gợi ý ở góc phím.
-- Có sẵn: QWERTY (Telex), QWERTY có hàng số, VNI (luôn có hàng số), ký hiệu 1 và 2, bàn phím số, bàn phím điện thoại.
-- Người dùng chỉnh được:
-  - bật/tắt hàng số;
-  - chiều cao phím;
-  - chế độ một tay (trái/phải);
-  - hiện ký tự phụ trên phím;
-  - ký tự cho các phím cạnh dấu cách;
-  - vị trí phím emoji và phím đổi ngôn ngữ.
+- Có sẵn: QWERTY (Telex/VIQR), QWERTY có hàng số (tuỳ chọn cho Telex/VIQR, luôn bật cho VNI), ký hiệu 1 và 2, bảng sửa văn bản, bàn phím số (`number.json`, tự ẩn `.`/`-` theo cờ ô nhập), bàn phím điện thoại (`phone.json`), bàn phím ngày giờ (`datetime.json`).
+- Người dùng chỉnh được (xem thay đổi trực tiếp trên khung xem trước trong app và bàn phím thật):
+  - bật/tắt hàng số trên bàn phím chữ (Telex, VIQR; VNI luôn bật);
+  - chiều cao bàn phím (`80–130%`, giới hạn tối đa 50% chiều cao cửa sổ ở phần phóng to, tối thiểu 36dp dọc / 30dp ngang);
+  - cỡ chữ trên phím (`80–130%`);
+  - khoảng cách giữa các phím (`0–8 dp`, vùng nhận chạm giữ nguyên);
+  - chế độ một tay (trái/tắt/phải, dồn 80% bề ngang kèm nút đổi bên `⇆` và thoát `⤢`, bật/tắt nhanh từ thanh công cụ);
+  - hiện ký tự phụ ở góc phím, thời gian nhấn giữ (`200–800 ms`).
+- Để mốc sau: chọn ký tự cho các phím cạnh dấu cách, vị trí phím emoji và phím đổi ngôn ngữ.
 
 ### 5.2 Giao diện phím và thao tác
 
@@ -100,19 +101,20 @@ Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn
 
 ### 5.3 Cài đặt
 
-Các nhóm:
-- Kiểu gõ
-- Gợi ý và tự sửa
-- Gõ tắt
-- Bố cục
-- Giao diện
-- Âm thanh và rung
-- Phím và cử chỉ
-- Clipboard
-- Sticker/GIF
-- Quyền riêng tư
+App cài đặt dùng Navigation Compose, chia thành danh sách mục có mô tả tóm tắt và các màn hình con (chi tiết ở [spec M3](2026-12-04-m3-settings-layout-design.md)):
+- **Bàn phím:** Bố cục bàn phím (khung xem trước thật, chiều cao, cỡ chữ, khoảng cách phím, chế độ một tay), Phím (hàng số, ký tự ở góc phím, thời gian nhấn giữ), Âm thanh và rung (công tắc rung khi gõ; âm thanh sang M4).
+- **Kiểu gõ:** Kiểu gõ (Telex/VNI/VIQR và tuỳ chọn), Gợi ý và tự sửa, Gõ tắt.
+- **Tiện ích:** Bộ nhớ tạm.
+- **Quyền riêng tư:** Dữ liệu và quyền riêng tư (xoá dữ liệu đã học, xoá bộ nhớ tạm giữ mục đã ghim).
+- **Khác:** Giới thiệu và giấy phép (phiên bản và các tệp `NOTICE.txt`/LICENSE).
+- Nút **Gõ thử** trên thanh trên cùng mở màn hình thử 4 loại ô nhập (chữ thường, mật khẩu, số, số điện thoại).
+- Khung thanh tab dưới (Chủ đề / Cài đặt) dựng sẵn nhưng ẩn ở M3 (`SHOW_THEME_TAB = false`), bật lại ở M4.
 
-Cài đặt lưu bằng DataStore. IME theo dõi qua Flow nên thay đổi có hiệu lực ngay.
+Cài đặt lưu bằng DataStore (vùng device-protected cho Direct Boot). IME theo dõi qua Flow nên thay đổi có hiệu lực ngay.
+
+### 5.4 Trợ năng (TalkBack)
+
+`KeyboardView` gắn `ExploreByTouchHelper` (`CellAccessibility`) để TalkBack đọc từng phím bằng tiếng Việt (chạm để nghe, chạm đúp để gõ). Ở ô mật khẩu, phím ký tự được đọc là `"dấu chấm"`, trừ khi người dùng đang kết nối tai nghe (có dây, Bluetooth hoặc USB).
 
 ## 6. Theme, hiệu ứng, âm thanh
 
@@ -126,8 +128,8 @@ Cài đặt lưu bằng DataStore. IME theo dõi qua Flow nên thay đổi có h
 - **`.kbtheme`:** file zip gồm `theme.json` (có `formatVersion`) và ảnh. Một định dạng dùng chung cho theme tải từ server, theme tự tạo, và xuất/nhập để chia sẻ.
 - **Trình tạo theme:** có xem trước bàn phím cập nhật trực tiếp.
 - **Hiệu ứng:** popup phím, gợn sóng, hạt bay (sao, tim, tuyết), phím sáng lên, viền RGB chạy màu. Nền động (GIF/WebP) có cảnh báo tốn pin. Vẽ trên lớp phủ, dùng object pool.
-- **Âm thanh:** vài bộ âm gõ phím (tự làm hoặc CC0) cùng âm của hệ thống, chỉnh âm lượng.
-- **Rung:** chỉnh độ mạnh và thời gian (`VibrationEffect`) hoặc dùng kiểu rung mặc định của hệ thống.
+- **Âm thanh:** vài bộ âm gõ phím (tự làm hoặc CC0) cùng âm của hệ thống, chỉnh âm lượng (dời sang M4 làm cùng chủ đề).
+- **Rung:** ở M3 có công tắc bật/tắt rung khi gõ theo kiểu rung mặc định của hệ thống; chỉnh độ mạnh và thời gian (`VibrationEffect`) để sau nếu cần.
 
 ## 7. Sticker/GIF trên máy
 
@@ -212,8 +214,8 @@ Mỗi mốc có kế hoạch, code và kiểm tra riêng.
 |---|---|
 | M1 | Bộ máy gõ Telex/VNI/VIQR, bàn phím QWERTY và ký hiệu, gõ được trong mọi app, màn hình hướng dẫn bật bàn phím |
 | M2 | Gợi ý và tự sửa, gõ tắt, nhấn giữ ra ký tự phụ, cử chỉ, emoji, clipboard (**đã xong M2a + M2b trên `main`**) |
-| M3 | App cài đặt đầy đủ, chỉnh layout, âm thanh và rung |
-| M4 | Theme có sẵn, trình tạo theme, `.kbtheme`, hiệu ứng |
+| M3 | App cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím (**đã xong trên nhánh `feat/m3-settings-layout`**) |
+| M4 | Chủ đề có sẵn, trình tạo theme, `.kbtheme`, hiệu ứng và âm thanh khi gõ |
 | M5 | Module `keyboard` trong tam003 (làm song song với M1–M4 được) |
 | M6 | Sticker/GIF trên app: kho cá nhân, nhập ảnh, tải về, bảng trên bàn phím, cửa hàng |
 

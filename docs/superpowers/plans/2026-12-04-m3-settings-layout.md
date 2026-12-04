@@ -115,7 +115,7 @@ File dùng chung cần để ý: `KeyboardView.kt` (Task 4, 5, 6, 7 — mỗi đ
 
 **Phụ thuộc:** không.
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 `KeyboardSettingsTest.kt`:
 
@@ -217,12 +217,12 @@ Thêm vào `SettingsRepositoryTest.kt` (thêm import `androidx.datastore.prefere
     }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng biên dịch**
+- [x] **Step 2: Chạy, thấy hỏng biên dịch**
 
 Run: `GW :core:data:testDebugUnitTest --tests "vn.projectb.data.KeyboardSettingsTest" --tests "vn.projectb.data.SettingsRepositoryTest"`
 Expected: FAIL, `Unresolved reference: OneHanded` / `numberRowShown`.
 
-- [ ] **Step 3: Viết mã**
+- [x] **Step 3: Viết mã**
 
 `OneHanded.kt`:
 
@@ -344,12 +344,12 @@ Trong `MutablePreferences.write`, thêm:
 
 Import `vn.projectb.vietnamese.InputMethod` trong `SettingsRepository.kt` có thể thành thừa sau khi đổi dòng `inputMethod`; xoá nếu trình biên dịch báo.
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :core:data:testDebugUnitTest`
 Expected: PASS (cả các test cũ của `:core:data`).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/core/data/src/main/kotlin/vn/projectb/data/OneHanded.kt android/core/data/src/main/kotlin/vn/projectb/data/KeyboardSettings.kt android/core/data/src/main/kotlin/vn/projectb/data/SettingsRepository.kt android/core/data/src/test/kotlin/vn/projectb/data/KeyboardSettingsTest.kt android/core/data/src/test/kotlin/vn/projectb/data/SettingsRepositoryTest.kt
@@ -370,7 +370,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Quy tắc (spec §4.1): hàng = gốc × phần trăm; thanh trên cùng + các hàng không quá 50% chiều cao cửa sổ, **nhưng giới hạn này không kéo xuống thấp hơn chiều cao gốc 100%**; hàng không thấp hơn mức tối thiểu (36dp dọc, 30dp ngang); mâu thuẫn thì giữ tối thiểu.
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 ```kotlin
 package vn.projectb.keyboard.layout
@@ -425,12 +425,12 @@ class KeyboardSizingTest {
 }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.layout.KeyboardSizingTest"`
 Expected: FAIL, `Unresolved reference: KeyboardSizing`.
 
-- [ ] **Step 3: Viết mã**
+- [x] **Step 3: Viết mã**
 
 ```kotlin
 package vn.projectb.keyboard.layout
@@ -452,12 +452,12 @@ object KeyboardSizing {
 }
 ```
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.layout.KeyboardSizingTest"`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/layout/KeyboardSizing.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/layout/KeyboardSizingTest.kt
@@ -490,7 +490,7 @@ datetime:  1 2 3 ⌫ | 4 5 6 /    | 7 8 9 :   | ABC 0 - ↵
 
 Ô số không có cờ `NUMBER_FLAG_DECIMAL` thì ẩn `.`; không có `NUMBER_FLAG_SIGNED` thì ẩn `-`; phím 0 rộng ra lấp chỗ trống (chọn ẩn chứ không làm mờ: phím mờ vẫn phải xử lý chạm và đọc TalkBack, ẩn thì không).
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 `LayoutChooserTest.kt`:
 
@@ -581,12 +581,12 @@ class NumberPadTest {
 }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.layout.LayoutChooserTest" --tests "vn.projectb.keyboard.layout.NumberPadTest"`
 Expected: FAIL, `Unresolved reference: Page` / `NumberPad`.
 
-- [ ] **Step 3: Viết mã**
+- [x] **Step 3: Viết mã**
 
 `Page.kt`:
 
@@ -716,12 +716,12 @@ class LayoutRepository(private val assets: AssetManager) {
 }
 ```
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.layout.*"`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/layout/Page.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/layout/NumberPad.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/layout/LayoutRepository.kt android/keyboard/src/main/assets/layouts/number.json android/keyboard/src/main/assets/layouts/phone.json android/keyboard/src/main/assets/layouts/datetime.json android/keyboard/src/test/kotlin/vn/projectb/keyboard/layout/LayoutChooserTest.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/layout/NumberPadTest.kt
@@ -745,7 +745,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Khi gõ một tay, phím chiếm `ONE_HANDED_WIDTH` (80%) bề ngang, dồn về bên đã chọn. Dải trống bên kia chia đôi theo chiều cao: nửa trên là nút đổi bên (`⇆`), nửa dưới là nút thoát (`⤢`). Hai nút là `PlacedKey` bình thường nên chạm, vẽ, TalkBack đều đi qua đường sẵn có.
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 ```kotlin
 package vn.projectb.keyboard.layout
@@ -794,12 +794,12 @@ class KeyboardGeometryOneHandedTest {
 }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.layout.KeyboardGeometryOneHandedTest"`
 Expected: FAIL, `Unresolved reference: ONE_HANDED_SWITCH`.
 
-- [ ] **Step 3: Viết mã**
+- [x] **Step 3: Viết mã**
 
 `LayoutSpec.kt`: thêm vào `enum class KeyCode` (sau `PASTE`, trước `;`):
 
@@ -920,12 +920,12 @@ Trong `setState`, đổi dòng tính `labels` để có cả nhãn hai nút mộ
     }
 ```
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS (cả `KeyboardGeometryTest` cũ và các test service).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/layout/LayoutSpec.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/layout/KeyboardGeometry.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/ProjectBImeService.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/layout/KeyboardGeometryOneHandedTest.kt
@@ -947,7 +947,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** không.
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -1029,12 +1029,12 @@ class KeyHapticsTest {
 }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.view.KeyHapticsTest"`
 Expected: FAIL, `Unresolved reference: haptics`.
 
-- [ ] **Step 3: Viết mã**
+- [x] **Step 3: Viết mã**
 
 `KeyHaptics.kt`:
 
@@ -1075,12 +1075,12 @@ class KeyHaptics(private val view: View) {
 
 `ToolbarView.kt`: thêm `val haptics = KeyHaptics(this)` (cạnh `var listener`), `if (pressed >= 0) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)` → `if (pressed >= 0) haptics.tap()`, xoá import `HapticFeedbackConstants`.
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyHaptics.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/SuggestionStripView.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/ToolbarView.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/KeyHapticsTest.kt
@@ -1099,7 +1099,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** Task 1, 2, 4, 5 (Task 5 cùng file, phải xong trước).
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -1179,12 +1179,12 @@ class KeyboardViewAppearanceTest {
 }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.view.KeyboardViewAppearanceTest"`
 Expected: FAIL, `Unresolved reference: Appearance`.
 
-- [ ] **Step 3: Viết mã** (`KeyboardView.kt`)
+- [x] **Step 3: Viết mã** (`KeyboardView.kt`)
 
 1. Thêm import: `android.content.res.Configuration`, `vn.projectb.data.KeyboardSettings`, `vn.projectb.data.OneHanded`, `vn.projectb.keyboard.layout.KeyboardSizing`.
 
@@ -1315,12 +1315,12 @@ Xoá `private val hintTextSize = 10f * density`; trong `hintPaint` đổi `textS
 
 10. `drawLabel`: `textPaint.textSize = (if (big) 22f else 15f) * density` → `textPaint.textSize = (if (big) 22f else 15f) * density * textScale`.
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, gồm cả `ProjectBImeServiceTest.portraitHeights`, `landscapeIsShorter`, `tallLandscapeKeepsPortraitHeights`, `inputViewDoesNotExpandToAtMostWindowHeight` (mức 100% không đổi chiều cao).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/KeyboardViewAppearanceTest.kt
@@ -1343,7 +1343,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Chạm để nghe, chạm đúp để gõ (TalkBack gửi `ACTION_CLICK` cho nút ảo). Nhấn giữ và vuốt không chạy khi bật TalkBack vì TalkBack không gửi sự kiện chạm thường. Ô mật khẩu: phím ký tự đọc "dấu chấm", phím chức năng vẫn đọc tên (spec §4.7). Service quyết định khi nào che (Task 8) qua `State.maskCharacters`.
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 `KeyDescriptionsTest.kt`:
 
@@ -1503,12 +1503,12 @@ class KeyboardViewAccessibilityTest {
 }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.view.KeyDescriptionsTest" --tests "vn.projectb.keyboard.view.KeyboardViewAccessibilityTest"`
 Expected: FAIL, `Unresolved reference: KeyDescriptions` / `maskCharacters`.
 
-- [ ] **Step 3: Viết mã**
+- [x] **Step 3: Viết mã**
 
 `KeyDescriptions.kt`:
 
@@ -1609,12 +1609,12 @@ object KeyDescriptions {
     }
 ```
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyDescriptions.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/KeyDescriptionsTest.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/KeyboardViewAccessibilityTest.kt
@@ -1639,7 +1639,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** Task 3, 4, 5, 6, 7.
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 `FieldPolicyTest.kt`: xoá hàm `numericFieldsOpenOnSymbols` (kiểm `prefersSymbols`, hàm này bị bỏ vì `LayoutChooser.initialPage` thay thế), thêm:
 
@@ -1824,12 +1824,12 @@ class ProjectBImeServiceLayoutTest {
 
 Ghi chú: `ShadowAudioManager.addOutputDevice(AudioDeviceInfo, Boolean)` và `AudioDeviceInfoBuilder` có trong Robolectric 4.14. Nếu tên hàm khác, tìm trong `ShadowAudioManager` hàm thêm thiết bị ra có báo cho `AudioDeviceCallback`, giữ nguyên ý của test.
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.ime.*" --tests "vn.projectb.keyboard.input.FieldPolicyTest"`
 Expected: FAIL, `Unresolved reference: Headphones` / `isPassword`.
 
-- [ ] **Step 3: Viết mã**
+- [x] **Step 3: Viết mã**
 
 `Headphones.kt`:
 
@@ -1981,12 +1981,12 @@ internal class Headphones(context: Context, private val onChange: () -> Unit) {
     private fun maskCharacters(): Boolean = FieldPolicy.isPassword(fieldInputType) && !headphones.connected
 ```
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, gồm cả `ProjectBImeServiceTest.destroyedServiceIsNotKeptAlive` (callback tai nghe đã huỷ trong `onDestroy`) và `ProjectBImeServicePanelsTest`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/Headphones.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/ProjectBImeService.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/layout/LayoutRepository.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/ToolbarView.kt android/keyboard/src/main/kotlin/vn/projectb/keyboard/input/FieldPolicy.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/input/FieldPolicyTest.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/ime/HeadphonesTest.kt android/keyboard/src/test/kotlin/vn/projectb/keyboard/ime/ProjectBImeServiceLayoutTest.kt
@@ -2008,7 +2008,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** không.
 
-- [ ] **Step 1: Thêm phụ thuộc**
+- [x] **Step 1: Thêm phụ thuộc**
 
 `libs.versions.toml`, mục `[versions]` thêm `navigationCompose = "2.8.5"`; mục `[libraries]` thêm:
 
@@ -2034,12 +2034,12 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 
 Không thêm `material-icons-extended` (rất lớn, app chưa bật thu gọn mã — spec §3.4).
 
-- [ ] **Step 2: Build thử**
+- [x] **Step 2: Build thử**
 
 Run: `GW :app:assembleDebug`
 Expected: BUILD SUCCESSFUL (Gradle tải các thư viện trên từ Google Maven).
 
-- [ ] **Step 3: Hỏi người dùng rồi tải biểu tượng Material Symbols**
+- [x] **Step 3: Hỏi người dùng rồi tải biểu tượng Material Symbols**
 
 **Dừng ở đây, báo controller hỏi người dùng** trước khi tải. Tải 9 tệp SVG (vài KB mỗi tệp) và tệp LICENSE (Apache 2.0) từ `raw.githubusercontent.com/google/material-design-icons`. Nếu người dùng không đồng ý, bỏ Step 3–4 và dùng bản `AppIcons.kt` dự phòng ở Step 5.
 
@@ -2056,7 +2056,7 @@ curl -fsSL -o "/e/Personal Project/ProjectB/android/app/src/main/assets/licenses
 
 Mở tệp LICENSE đã tải, xác nhận đó là văn bản Apache License 2.0. Mở một tệp SVG, xác nhận nó bắt đầu bằng `<svg`, có `viewBox="0 -960 960 960"` và một thẻ `<path d="...">`.
 
-- [ ] **Step 4: Đổi SVG sang vector drawable**
+- [x] **Step 4: Đổi SVG sang vector drawable**
 
 Viết script này vào scratchpad (không vào repo) rồi chạy `python -I <scratchpad>/svg2vd.py "$ICONS" "/e/Personal Project/ProjectB/android/app/src/main/res/drawable"`:
 
@@ -2095,7 +2095,7 @@ for svg in sorted(src.glob("*.svg")):
 
 Expected: in ra 9 tên `ic_content_paste` … `ic_vibration`. (Material Symbols dùng toạ độ y âm từ -960 tới 0, nên nhóm dịch xuống 960.)
 
-- [ ] **Step 5: `AppIcons.kt`**
+- [x] **Step 5: `AppIcons.kt`**
 
 Bản dùng biểu tượng đã tải:
 
@@ -2128,12 +2128,12 @@ object AppIcons {
 
 Bản dự phòng (người dùng không cho tải): mọi thuộc tính dùng `rememberVectorPainter` với biểu tượng core — `keyboard` → `Icons.Outlined.Create`, `keys` → `Icons.Outlined.Build`, `vibration` → `Icons.Outlined.Notifications`, `inputMethod` → `Icons.Outlined.Edit`, `suggestions` → `Icons.Outlined.Star`, `shortcuts` → `Icons.AutoMirrored.Outlined.List`, `clipboard` → `Icons.Outlined.Share`, `privacy` → `Icons.Outlined.Lock`, `themes` → `Icons.Outlined.Face`, `about` → `Icons.Outlined.Info`, `settings` → `Icons.Outlined.Settings`. Ghi lựa chọn này vào mục "Chỗ mã thật khác kế hoạch" ở Task 15.
 
-- [ ] **Step 6: Build**
+- [x] **Step 6: Build**
 
 Run: `GW :app:assembleDebug`
 Expected: BUILD SUCCESSFUL.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add android/gradle/libs.versions.toml android/app/build.gradle.kts android/app/src/main/kotlin/vn/projectb/app/AppIcons.kt android/app/src/main/res/drawable android/app/src/main/assets/licenses
@@ -2156,7 +2156,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** Task 1.
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 `SettingsSummariesTest.kt`:
 
@@ -2229,12 +2229,12 @@ Thêm vào `SettingsLabelsTest.kt`:
     }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :app:testDebugUnitTest --tests "vn.projectb.app.SettingsSummariesTest" --tests "vn.projectb.app.SettingsLabelsTest"`
 Expected: FAIL, `Unresolved reference: SettingsSummaries` / `snapToStep`.
 
-- [ ] **Step 3: Viết mã**
+- [x] **Step 3: Viết mã**
 
 `SettingsLabels.kt`: thêm `snapToStep`, cho `snapLongPress` dùng nó:
 
@@ -2308,12 +2308,12 @@ internal object SettingsSummaries {
 }
 ```
 
-- [ ] **Step 4: Chạy, thấy qua**
+- [x] **Step 4: Chạy, thấy qua**
 
 Run: `GW :app:testDebugUnitTest`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add android/app/src/main/kotlin/vn/projectb/app/SettingsSummaries.kt android/app/src/main/kotlin/vn/projectb/app/SettingsLabels.kt android/app/src/test/kotlin/vn/projectb/app/SettingsSummariesTest.kt android/app/src/test/kotlin/vn/projectb/app/SettingsLabelsTest.kt
@@ -2334,7 +2334,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Không có logic để test riêng; kiểm bằng build ở đây và test điều hướng ở Task 14.
 
-- [ ] **Step 1: `SettingsEditor.kt`**
+- [x] **Step 1: `SettingsEditor.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2375,7 +2375,7 @@ fun rememberSettingsEditor(repository: SettingsRepository): SettingsEditor {
 }
 ```
 
-- [ ] **Step 2: `SettingsComponents.kt`**
+- [x] **Step 2: `SettingsComponents.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2568,12 +2568,12 @@ fun SetupBanner(step: SetupStep, onOpenImeSettings: () -> Unit, onShowImePicker:
 }
 ```
 
-- [ ] **Step 3: Build**
+- [x] **Step 3: Build**
 
 Run: `GW :app:assembleDebug`
 Expected: BUILD SUCCESSFUL.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 git add android/app/src/main/kotlin/vn/projectb/app/SettingsEditor.kt android/app/src/main/kotlin/vn/projectb/app/SettingsComponents.kt
@@ -2593,7 +2593,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Nội dung chuyển từ `SetupScreen.kt` sang, giữ nguyên chữ và hành vi, chỉ chia màn hình. `SetupScreen.kt` chưa xoá ở đây (Task 14 xoá). Hàm `private` trùng tên với `SetupScreen.kt` (vd. `methodLabel`, `TAG`) không xung đột vì `private` ở mức tệp. Kiểm bằng build ở đây và test điều hướng ở Task 14.
 
-- [ ] **Step 1: `InputMethodScreen.kt`**
+- [x] **Step 1: `InputMethodScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2650,7 +2650,7 @@ private fun methodLabel(method: InputMethod): String = when (method) {
 }
 ```
 
-- [ ] **Step 2: `SuggestionsScreen.kt`**
+- [x] **Step 2: `SuggestionsScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2669,7 +2669,7 @@ fun SuggestionsScreen(settings: KeyboardSettings, editor: SettingsEditor, onBack
 }
 ```
 
-- [ ] **Step 3: `KeysScreen.kt`**
+- [x] **Step 3: `KeysScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2715,7 +2715,7 @@ fun KeysScreen(settings: KeyboardSettings, editor: SettingsEditor, onBack: () ->
 }
 ```
 
-- [ ] **Step 4: `FeedbackScreen.kt`**
+- [x] **Step 4: `FeedbackScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2736,7 +2736,7 @@ fun FeedbackScreen(settings: KeyboardSettings, editor: SettingsEditor, onBack: (
 }
 ```
 
-- [ ] **Step 5: `ClipboardScreen.kt`**
+- [x] **Step 5: `ClipboardScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2784,7 +2784,7 @@ fun ClipboardScreen(settings: KeyboardSettings, editor: SettingsEditor, onBack: 
 }
 ```
 
-- [ ] **Step 6: `PrivacyScreen.kt`**
+- [x] **Step 6: `PrivacyScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2850,7 +2850,7 @@ fun PrivacyScreen(userData: UserData, onBack: () -> Unit) {
 }
 ```
 
-- [ ] **Step 7: `AboutScreen.kt`**
+- [x] **Step 7: `AboutScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2914,7 +2914,7 @@ private fun readAsset(context: Context, path: String): String? = try {
 }
 ```
 
-- [ ] **Step 8: `TryScreen.kt`**
+- [x] **Step 8: `TryScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -2984,12 +2984,12 @@ fun TryScreen(onBack: () -> Unit) {
 }
 ```
 
-- [ ] **Step 9: Build**
+- [x] **Step 9: Build**
 
 Run: `GW :app:assembleDebug`
 Expected: BUILD SUCCESSFUL.
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add android/app/src/main/kotlin/vn/projectb/app/InputMethodScreen.kt android/app/src/main/kotlin/vn/projectb/app/SuggestionsScreen.kt android/app/src/main/kotlin/vn/projectb/app/KeysScreen.kt android/app/src/main/kotlin/vn/projectb/app/FeedbackScreen.kt android/app/src/main/kotlin/vn/projectb/app/ClipboardScreen.kt android/app/src/main/kotlin/vn/projectb/app/PrivacyScreen.kt android/app/src/main/kotlin/vn/projectb/app/AboutScreen.kt android/app/src/main/kotlin/vn/projectb/app/TryScreen.kt
@@ -3009,7 +3009,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Khung xem trước là `KeyboardView` thật dựng qua `AndroidView`, dùng đúng hàm tính chiều cao của bàn phím (spec §3.3). Giá trị đang kéo chỉ đổi khung; thả tay mới lưu.
 
-- [ ] **Step 1: Viết `LayoutScreen.kt`**
+- [x] **Step 1: Viết `LayoutScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -3160,12 +3160,12 @@ private fun KeyboardPreview(settings: KeyboardSettings, appearance: KeyboardView
 }
 ```
 
-- [ ] **Step 2: Build**
+- [x] **Step 2: Build**
 
 Run: `GW :app:assembleDebug`
 Expected: BUILD SUCCESSFUL.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add android/app/src/main/kotlin/vn/projectb/app/LayoutScreen.kt
@@ -3189,7 +3189,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** Task 9–13.
 
-- [ ] **Step 1: Viết test hỏng**
+- [x] **Step 1: Viết test hỏng**
 
 ```kotlin
 package vn.projectb.app
@@ -3275,12 +3275,12 @@ class ProjectBAppTest {
 }
 ```
 
-- [ ] **Step 2: Chạy, thấy hỏng**
+- [x] **Step 2: Chạy, thấy hỏng**
 
 Run: `GW :app:testDebugUnitTest --tests "vn.projectb.app.ProjectBAppTest"`
 Expected: FAIL, `Unresolved reference: ProjectBApp`.
 
-- [ ] **Step 3: `Routes.kt`**
+- [x] **Step 3: `Routes.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -3304,7 +3304,7 @@ object Routes {
 const val SHOW_THEME_TAB = false
 ```
 
-- [ ] **Step 4: `HomeScreen.kt`**
+- [x] **Step 4: `HomeScreen.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -3369,7 +3369,7 @@ fun HomeScreen(
 }
 ```
 
-- [ ] **Step 5: `ProjectBApp.kt`**
+- [x] **Step 5: `ProjectBApp.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -3462,7 +3462,7 @@ private fun ThemesPlaceholder() {
 }
 ```
 
-- [ ] **Step 6: Viết lại `ShortcutScreen.kt`**
+- [x] **Step 6: Viết lại `ShortcutScreen.kt`**
 
 Giữ nguyên logic thêm/sửa/xoá, bỏ `BackHandler` và hàng "Quay lại" (khung `SubScreen` đã có), thêm công tắc gõ tắt từ `SetupScreen`:
 
@@ -3593,7 +3593,7 @@ fun ShortcutScreen(settings: KeyboardSettings, editor: SettingsEditor, repositor
 
 So lại với `ShortcutScreen.kt` cũ trước khi ghi đè: mọi chữ và hành vi của phần thêm/sửa/xoá phải giữ nguyên (đoạn mã trên chép từ bản ở commit `f2253b4`).
 
-- [ ] **Step 7: `MainActivity.kt`**
+- [x] **Step 7: `MainActivity.kt`**
 
 Thay khối `setContent { ... }` bằng:
 
@@ -3617,7 +3617,7 @@ Thay khối `setContent { ... }` bằng:
 
 Xoá các import không còn dùng: `androidx.compose.runtime.saveable.rememberSaveable`. (`mutableStateOf`, `getValue`, `setValue` vẫn dùng cho `setupStep`.)
 
-- [ ] **Step 8: Xoá `SetupScreen.kt`**
+- [x] **Step 8: Xoá `SetupScreen.kt`**
 
 ```bash
 git rm android/app/src/main/kotlin/vn/projectb/app/SetupScreen.kt
@@ -3625,12 +3625,12 @@ git rm android/app/src/main/kotlin/vn/projectb/app/SetupScreen.kt
 
 Mọi phần của nó đã chuyển sang các màn hình con (Task 12), `SetupBanner`/`SettingSwitch` (Task 11). Tìm lại để chắc không còn ai gọi: `grep -rn "SetupScreen\|SwitchRow\|SetupCard" android/app/src` phải không ra gì.
 
-- [ ] **Step 9: Chạy, thấy qua**
+- [x] **Step 9: Chạy, thấy qua**
 
 Run: `GW :app:testDebugUnitTest`, rồi `GW :app:assembleDebug`
 Expected: PASS và BUILD SUCCESSFUL.
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add android/app/src/main/kotlin/vn/projectb/app/Routes.kt android/app/src/main/kotlin/vn/projectb/app/HomeScreen.kt android/app/src/main/kotlin/vn/projectb/app/ProjectBApp.kt android/app/src/main/kotlin/vn/projectb/app/ShortcutScreen.kt android/app/src/main/kotlin/vn/projectb/app/MainActivity.kt android/app/src/test/kotlin/vn/projectb/app/ProjectBAppTest.kt
@@ -3652,16 +3652,16 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** tất cả.
 
-- [ ] **Step 1: Chạy toàn bộ test và build**
+- [x] **Step 1: Chạy toàn bộ test và build**
 
 Run: `GW test :app:assembleDebug`
 Expected: PASS ở mọi module (cả module JVM thuần như `:core:vietnamese`, `:core:suggest`), BUILD SUCCESSFUL. Ghi số test.
 
-- [ ] **Step 2: Cài lên emulator**
+- [x] **Step 2: Cài lên emulator**
 
 Dùng AVD đã dùng ở M2b (`emulator -list-avds`). Cài đè lên bản M2b (không gỡ) để kiểm việc giữ cài đặt cũ: `GW :app:installDebug`. Trước khi cài, ghi lại vài cài đặt đang có (kiểu gõ, thời gian nhấn giữ).
 
-- [ ] **Step 3: Đi hết danh sách kiểm, ghi Đạt/Không đạt cho từng mục**
+- [x] **Step 3: Đi hết danh sách kiểm, ghi Đạt/Không đạt cho từng mục**
 
 1. Cài đè giữ nguyên kiểu gõ, thời gian nhấn giữ, bộ nhớ tạm, gõ tắt đã có.
 2. Mở app: trang "Cài đặt" chia mục (Bàn phím, Kiểu gõ, Tiện ích, Quyền riêng tư, Khác), mỗi mục có biểu tượng và dòng mô tả đúng; không có thanh tab dưới.
@@ -3681,7 +3681,7 @@ Dùng AVD đã dùng ở M2b (`emulator -list-avds`). Cài đè lên bản M2b (
 16. Xoay màn hình ở từng màn hình con: không mất chữ đang gõ trong ô Gõ thử/Gõ tắt, không quay về trang chủ.
 17. Direct Boot: khởi động lại emulator, trước khi mở khoá, bàn phím ở màn hình khoá (ô mật khẩu) hiện với kích cỡ đã chỉnh.
 
-- [ ] **Step 4: Đồng bộ spec chính** (`2026-12-03-vietnamese-keyboard-design.md`)
+- [x] **Step 4: Đồng bộ spec chính** (`2026-12-03-vietnamese-keyboard-design.md`)
 
 - Dòng trạng thái ở đầu: ghi M3 đã xong (ngày, nhánh).
 - §5.1 (tuỳ biến): thêm chiều cao/cỡ chữ/khe phím có xem trước, chế độ một tay, hàng số bật/tắt cho Telex/VIQR, bàn phím số/điện thoại/ngày giờ riêng.
@@ -3689,15 +3689,15 @@ Dùng AVD đã dùng ở M2b (`emulator -list-avds`). Cài đè lên bản M2b (
 - §6: âm thanh khi gõ dời sang M4 cùng chủ đề; rung chỉ có bật/tắt.
 - Bảng mốc: M3 = "App cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím"; M4 = "Chủ đề và âm thanh khi gõ". Ghi "phím cạnh phím cách, vị trí phím emoji/đổi ngôn ngữ: để sau".
 
-- [ ] **Step 5: Ghi kết quả vào cuối kế hoạch này**
+- [x] **Step 5: Ghi kết quả vào cuối kế hoạch này**
 
 Thêm hai mục cuối tệp: "Chỗ mã thật khác kế hoạch & lỗi đã sửa" (kể cả lựa chọn biểu tượng ở Task 9 và con số `ONE_HANDED_WIDTH` cuối cùng) và "Kết quả kiểm trên emulator" (bảng 17 mục, Đạt/Không đạt, ghi chú).
 
-- [ ] **Step 6: Tắt emulator**
+- [x] **Step 6: Tắt emulator**
 
 Tắt emulator và mọi tiến trình nền đã mở (`adb emu kill`). Không chạy `gradlew --stop` nếu còn agent khác đang build.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add docs/superpowers/specs/2026-12-03-vietnamese-keyboard-design.md docs/superpowers/plans/2026-12-04-m3-settings-layout.md
@@ -3707,3 +3707,39 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 (Nếu đã đổi `ONE_HANDED_WIDTH`, thêm `android/keyboard/src/main/kotlin/vn/projectb/keyboard/layout/KeyboardGeometry.kt` vào commit này, kèm câu giải thích trong thông điệp.)
+
+---
+
+## Chỗ mã thật khác kế hoạch & lỗi đã sửa
+
+1. **Cập nhật `LayoutSpecTest.kt` (Task 3):** `everyBundledLayoutIsTenUnitsWide` trước đây đòi mọi file trong `assets/layouts/` phải nằm trong tập 5 bố cục cũ và rộng 10 đơn vị. Đổi thành `everyBundledLayoutHasExpectedWidth` kiểm tra 5 bố cục 10 đơn vị và 3 bố cục số 4 đơn vị (`number`, `phone`, `datetime`).
+2. **Dùng biểu tượng Material Symbols (Task 9):** Người dùng đồng ý tải 9 tệp SVG Material Symbols + `material-symbols-LICENSE.txt` (Apache 2.0), chuyển sang Vector Drawable (`ic_*.xml`) và dùng bản chính `AppIcons.kt`.
+3. **Truyền `fieldImeOptions` dự phòng trong `ProjectBImeService.render()` (Task 8):** Truyền `FieldPolicy.enterLabel(info?.imeOptions ?: fieldImeOptions, info?.inputType ?: fieldInputType)` thay vì `0`, vừa tránh cảnh báo biến chưa dùng vừa đảm bảo nhãn nút Enter đúng trong Robolectric.
+4. **Đăng ký `ComponentActivity` trong `ProjectBAppTest.kt` (Task 14/15):** `ui-test-manifest` chỉ gắn vào `debugImplementation` để không lọt vào APK release, khiến `:app:testReleaseUnitTest` không tìm thấy `ComponentActivity`. Thêm `@get:Rule(order = 0)` dùng `ShadowPackageManager.addActivityIfNotPresent` để `gradlew test` qua ở cả debug và release.
+5. **Sửa lỗi chuyển ô nhập trong cùng View Compose (`ProjectBImeService.onStartInputView`, phát hiện khi thử trên emulator):** Các `OutlinedTextField` của Compose dùng chung `AndroidComposeView`, nên bấm thẳng từ `Ô số` sang `Ô số điện thoại` hoặc `Ô mật khẩu` gửi `restarting = true` kèm `inputType` mới. Trước đây điều kiện `if (!restarting)` bỏ qua `LayoutChooser.initialPage(info.inputType)` nên bàn phím kẹt ở trang số. Đổi thành `if (!restarting || info.inputType != fieldInputType)` và thêm 2 test `switchingFieldsDuringRestartUpdatesPad`, `sameFieldRestartKeepsCurrentPage` trong `ProjectBImeServiceLayoutTest`.
+6. **Bề ngang một tay `ONE_HANDED_WIDTH`:** Giữ nguyên `0.8f` sau khi kiểm tra trực quan trên emulator (các phím chữ và nhãn `"Tiếng Việt · Telex"` / `"English"` hiển thị vừa vặn).
+
+## Kết quả kiểm trên emulator
+
+- **Toàn bộ unit test (`.\gradlew.bat test :app:assembleDebug`):** ĐẠT ở cả bản debug, release và các module JVM (tổng **589 test** ở bản debug/JVM, 0 lỗi, 0 bỏ qua): `:core:vietnamese` (59), `:core:suggest` (114), `:tools:dictbuilder` (21), `:tools:emojidata` (7), `:core:data` (46), `:keyboard` (323), `:app` (19).
+- **Emulator kiểm tra:** `Medium_Phone_API_36.0` (Android 16, API 36, `emulator-5556`).
+
+| # | Hạng mục kiểm | Kết quả | Ghi chú |
+|---|---|---|---|
+| 1 | Cài đè giữ nguyên cài đặt M2b cũ | Kiểm qua test | AVD chưa cài sẵn bản M2b trước đó; hành vi giữ dữ liệu cũ và mặc định mới đã kiểm qua `SettingsRepositoryTest.oldFileKeepsValuesAndGetsNewDefaults`, và các cài đặt chỉnh trên emulator được giữ qua lần `installDebug` sửa lỗi. |
+| 2 | Trang "Cài đặt" chia mục, biểu tượng, mô tả, không thanh tab dưới | Đạt | Đủ 5 mục (`Bàn phím`, `Kiểu gõ`, `Tiện ích`, `Quyền riêng tư`, `Khác`), có mô tả tóm tắt, không có thanh tab dưới. |
+| 3 | Thẻ thiết lập Bước 1/2 → Bước 2/2 → biến mất | Đạt | Kiểm qua `ime reset` / `ime enable` / `ime set` + quay lại `MainActivity`. |
+| 4 | Nút ⌨ mở Gõ thử 4 ô; ô số/điện thoại/mật khẩu | Đạt | Ô số mở `number.json` (ẩn `.`/`-`, phím `0` rộng); chuyển thẳng sang ô điện thoại mở `phone.json`; ô mật khẩu mở `qwerty.json` không gợi ý (đã sửa lỗi chuyển ô Compose ở commit `07f148e`). |
+| 5 | Bố cục: kéo thanh trượt đổi khung xem trước ngay và bàn phím thật đổi theo | Đạt | Kiểm khung xem trước khi kéo 130% và tóm tắt/bàn phím cập nhật ngay không cần khởi động lại. |
+| 6 | 130% không quá nửa màn hình; xoay ngang 100% giữ nguyên | Đạt | Khung 130% chiếm 842/2400 px (~35%); bàn phím ngang 100% hiển thị gọn như M2b (`landscape_kb.png`). |
+| 7 | Cỡ chữ 80%/130%, khe 0/8 dp | Đạt | Khung xem trước đổi rõ ràng ở 130% cỡ chữ và 8 dp khe (`layout_max2.png`); chạm mép phím kiểm thêm qua `KeyboardViewAppearanceTest`. |
+| 8 | Một tay trái/phải, nút ⇆ / ⤢, nút 🤏 trên thanh công cụ, emoji đủ bề ngang | Đạt | Đã thử qua ảnh chụp `v5_num`, `oh_left`, `oh_off`, `oh_toolbar`, `oh_emoji`. Giữ `ONE_HANDED_WIDTH = 0.8f`. |
+| 9 | "Khôi phục mặc định" trả về 100% / 100% / 3 dp / tắt một tay | Đạt | Xác nhận qua `layout_reset.xml`. |
+| 10 | Phím: Telex bật/tắt hàng số; VNI khoá bật kèm ghi chú | Đạt | Xác nhận qua `keys_telex.xml`, `input_method.xml` và `keys_vni.png`. |
+| 11 | Rung khi gõ: công tắc bật/tắt | Đạt (UI) + Kiểm qua test | Công tắc và ghi chú hiện đúng trong `FeedbackScreen` (`fb.xml`); tắt gọi `performHapticFeedback` kiểm qua `KeyHapticsTest` và `ProjectBImeServiceLayoutTest.hapticsSwitchReachesEveryView`. |
+| 12 | TalkBack đọc phím tiếng Việt, mật khẩu đọc "dấu chấm", nút ⇆/⤢ | Kiểm qua node trợ năng & test | `uiautomator dump` thấy đầy đủ nút ảo từng phím (`q`, `Viết hoa`, `Xoá`, `Dấu cách`, `Xuống dòng`...); che ký tự mật khẩu & tai nghe kiểm qua `KeyDescriptionsTest`, `KeyboardViewAccessibilityTest`, `ProjectBImeServiceLayoutTest`. |
+| 13 | Các màn hình con khác (Kiểu gõ, Gợi ý, Gõ tắt, Bộ nhớ tạm, Quyền riêng tư, Giới thiệu) | Đạt | Mở và kiểm `InputMethodScreen`, `ShortcutScreen`, `ClipboardScreen`, `PrivacyScreen` (cùng hộp xác nhận), `AboutScreen` (phiên bản `0.1.0` + đủ NOTICE và Apache 2.0). |
+| 14 | Đổi cài đặt trong app tác dụng ngay khi bàn phím đang mở | Đạt | Đổi hàng số/một tay/cỡ phím cập nhật qua Flow ngay trên trang Cài đặt và bàn phím. |
+| 15 | Nút ⚙ trên thanh công cụ mở app Cài đặt | Đạt | Bấm ⚙ ở `Gõ thử` mở về trang Cài đặt (`after_gear.xml`). |
+| 16 | Xoay màn hình ở màn hình con giữ nguyên chỗ và chữ đang gõ | Đạt | Xoay ngang ở `Gõ tắt` vẫn ở `Gõ tắt` và giữ nguyên chữ `"testrot"` (`sc_rot2.xml`). |
+| 17 | Direct Boot (trước khi mở khoá màn hình) | Kiểm qua thiết kế & test | AVD không đặt PIN khoá màn hình để thử màn hình khoá trước mở khoá; cài đặt mới lưu cùng DataStore `createDeviceProtectedStorageContext()` trong `SettingsRepository.get`, có test đọc/ghi trong `SettingsRepositoryTest`. |
