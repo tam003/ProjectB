@@ -119,4 +119,53 @@ class InMemoryUserStoreTest {
         assertEquals(1, store.unigramCount("don't"))
         assertEquals(1, store.bigramCount("don\u02BCt", "know"))
     }
+
+    @Test
+    fun trimKeepsMostUsedWordsAndPersonalWords() {
+        val store = InMemoryUserStore()
+        repeat(3) { store.record(null, "một") }
+        repeat(2) { store.record(null, "hai") }
+        store.record(null, "ba")
+        store.addPersonal("zalo")
+        store.record(null, "zalo")
+        assertTrue(store.trim(maxUnigrams = 2, maxBigrams = 10))
+        assertEquals(3, store.unigramCount("một"))
+        assertEquals(2, store.unigramCount("hai"))
+        assertEquals(0, store.unigramCount("ba"))
+        assertEquals(1, store.unigramCount("zalo"))
+    }
+
+    @Test
+    fun trimKeepsMostUsedPairs() {
+        val store = InMemoryUserStore()
+        repeat(3) { store.record("xin", "chào") }
+        repeat(2) { store.record("cảm", "ơn") }
+        store.record("tạm", "biệt")
+        assertTrue(store.trim(maxUnigrams = 100, maxBigrams = 2))
+        assertEquals(3, store.bigramCount("xin", "chào"))
+        assertEquals(2, store.bigramCount("cảm", "ơn"))
+        assertEquals(0, store.bigramCount("tạm", "biệt"))
+    }
+
+    @Test
+    fun trimUnderLimitChangesNothing() {
+        val store = InMemoryUserStore()
+        store.record("xin", "chào")
+        val revision = store.revision
+        assertFalse(store.trim(maxUnigrams = 10, maxBigrams = 10))
+        assertEquals(revision, store.revision)
+    }
+
+    @Test
+    fun trimAllPersonalBigramsChangesNothing() {
+        val store = InMemoryUserStore()
+        store.addPersonal("zalo")
+        store.record("zalo", "một")
+        store.record("zalo", "hai")
+        val revision = store.revision
+        assertFalse(store.trim(maxUnigrams = 10, maxBigrams = 1))
+        assertEquals(revision, store.revision)
+        assertEquals(1, store.bigramCount("zalo", "một"))
+        assertEquals(1, store.bigramCount("zalo", "hai"))
+    }
 }

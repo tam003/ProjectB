@@ -24,6 +24,8 @@ class RoomUserStore(
     private val cache: InMemoryUserStore = InMemoryUserStore(),
     private val maxUnigrams: Int = MAX_UNIGRAMS,
     private val maxBigrams: Int = MAX_BIGRAMS,
+    /** Cắt bộ nhớ đệm và CSDL sau mỗi chừng này lần học từ, để cả hai không lớn mãi khi tiến trình sống lâu. */
+    private val trimEvery: Int = TRIM_EVERY,
     /**
      * Gọi ngay khi [load] quay lại sau lúc đọc Room, trước khi chạm bộ nhớ đệm; vd. kiểm tra đang ở luồng chính. Ném lỗi
      * thì [load] trả `false` và không nạp gì.
@@ -38,6 +40,7 @@ class RoomUserStore(
     // Các thao tác xảy ra sau lúc xếp lệnh đọc Room: ảnh chụp không có chúng (cùng luồng tuần tự nên lệnh ghi của chúng
     // nằm sau lệnh đọc). Nạp ảnh chụp xong thì phát lại theo thứ tự, nên không mất từ mới và lệnh xoá không bị hoàn tác.
     private var replay: MutableList<(InMemoryUserStore) -> Unit>? = null
+    private var recordsSinceTrim = 0
 
     /**
      * Nạp dữ liệu học vào bộ nhớ, tối đa một lần (gọi lại hoặc gọi đồng thời thì chờ lần đầu rồi trả về). Gọi từ luồng
@@ -83,6 +86,17 @@ class RoomUserStore(
         cache.record(prev, word)
         replay?.add { it.record(prev, word) }
         write { dao.record(prev?.let(::norm), norm(word)) }
+        if (++recordsSinceTrim >= trimEvery) {
+            recordsSinceTrim = 0
+            trim()
+        }
+    }
+
+    private fun trim() {
+        cache.trim(maxUnigrams, maxBigrams)
+        replay?.add { it.trim(maxUnigrams, maxBigrams) }
+        // prune đếm trước rồi mới xoá, nên lần gọi khi chưa vượt trần gần như không tốn gì.
+        write { dao.prune(maxUnigrams, maxBigrams) }
     }
 
     override fun addPersonal(word: String) {
@@ -119,6 +133,7 @@ class RoomUserStore(
     companion object {
         const val MAX_UNIGRAMS = 20_000
         const val MAX_BIGRAMS = 50_000
+        const val TRIM_EVERY = 200
     }
 
     // Cùng cách chuẩn hoá với bộ nhớ đệm, để dữ liệu nạp lại từ Room khớp đúng từ đã ghi.

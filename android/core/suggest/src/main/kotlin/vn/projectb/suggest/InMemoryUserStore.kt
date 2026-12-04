@@ -91,5 +91,34 @@ class InMemoryUserStore : UserStore {
         blocked.clear()
     }
 
+    /**
+     * Cắt về tối đa [maxUnigrams] từ và [maxBigrams] cặp, giữ dòng đếm nhiều nhất; từ cá nhân và cặp chứa chúng luôn
+     * được giữ, như `LearningDao.prune`. Hoà điểm thì dòng nào được giữ có thể khác CSDL (CSDL xét rowid): chênh lệch
+     * nhỏ đó hết ở lần nạp sau. Trả về true nếu có cắt.
+     */
+    fun trim(maxUnigrams: Int, maxBigrams: Int): Boolean {
+        var trimmed = false
+        if (unigrams.size > maxUnigrams) {
+            val keep = unigrams.entries.sortedByDescending { it.value }.take(maxUnigrams).mapTo(HashSet()) { it.key }
+            trimmed = unigrams.keys.retainAll { it in keep || it in personal }
+        }
+        if (bigrams.values.sumOf { it.size } > maxBigrams) {
+            val keep = bigrams.flatMap { (prev, row) -> row.map { (word, count) -> Triple(prev, word, count) } }
+                .sortedByDescending { it.third }
+                .take(maxBigrams)
+                .mapTo(HashSet()) { it.first to it.second }
+            val rows = bigrams.entries.iterator()
+            while (rows.hasNext()) {
+                val (prev, row) = rows.next()
+                if (row.keys.retainAll { (prev to it) in keep || prev in personal || it in personal }) {
+                    trimmed = true
+                }
+                if (row.isEmpty()) rows.remove()
+            }
+        }
+        if (trimmed) changes++
+        return trimmed
+    }
+
     private fun norm(word: String) = UserStore.normalize(word)
 }

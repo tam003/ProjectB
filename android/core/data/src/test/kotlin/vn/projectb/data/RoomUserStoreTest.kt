@@ -284,4 +284,27 @@ class RoomUserStoreTest {
         assertEquals(0, third.unigramCount("hòa"))
         assertTrue(third.isBlocked("hoà"))
     }
+
+    @Test
+    fun trimsLearnedDataEveryFewRecords() = runTest {
+        val store = RoomUserStore(
+            db.learning(),
+            CoroutineScope(Dispatchers.Unconfined),
+            Dispatchers.Unconfined,
+            maxUnigrams = 2,
+            maxBigrams = 100,
+            trimEvery = 7,
+        )
+        store.load()
+        repeat(3) { store.record(null, "một") }
+        repeat(2) { store.record(null, "hai") }
+        store.record(null, "ba")
+        // Trước lần học thứ 7 chưa cắt: cả 3 từ vẫn còn trong CSDL và bộ nhớ.
+        assertEquals(3, db.learning().unigramCount())
+        assertEquals(1, store.unigramCount("ba"))
+        store.record(null, "một")
+        assertEquals(0, store.unigramCount("ba"))
+        assertEquals(2, store.unigramCount("hai"))
+        assertEquals(2, db.learning().unigramCount())
+    }
 }
