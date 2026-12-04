@@ -1,18 +1,22 @@
 package vn.projectb.keyboard.view
 
+import android.app.Activity
 import android.content.Context
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.time.Duration
 import org.junit.Before
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import vn.projectb.data.KeyEffectType
 import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.KeyCode
 import vn.projectb.keyboard.layout.KeySpec
@@ -161,5 +165,98 @@ class KeyboardViewGestureTest {
         assertTrue(count > 3, "chỉ xoá $count lần")
         idle(1_000)
         assertEquals(count, typed.count { it.code == KeyCode.BACKSPACE })
+    }
+
+    @Test
+    fun effectOverlayShowsPreviewOnCharPressUpdatesOnSlideAndHidesOnPopupCancelAndDetach() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val effect = EffectOverlayView(context).apply {
+            setEffect(KeyEffectType.RIPPLE)
+            measure(
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+            )
+            layout(0, 0, 1000, 300)
+        }
+        val popup = PopupOverlayView(context)
+        val container = FrameLayout(activity).apply {
+            addView(view)
+            addView(effect)
+        }
+        activity.setContentView(container)
+        shadowOf(Looper.getMainLooper()).idle()
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        view.layout(0, 0, 1000, view.measuredHeight)
+        view.effectOverlay = effect
+        view.popupOverlay = popup
+
+        // Nhấn phím chữ 'e' -> hiện bong bóng và kích hoạt hiệu ứng.
+        touch(MotionEvent.ACTION_DOWN, 250f, 27f)
+        assertTrue(effect.isPreviewShowing)
+        assertTrue(effect.engine.hasActiveEffects)
+
+        // Trượt sang phím chữ 'r' -> giữ bong bóng; trượt sang Shift -> ẩn bong bóng.
+        touch(MotionEvent.ACTION_MOVE, 350f, 27f)
+        assertTrue(effect.isPreviewShowing)
+        touch(MotionEvent.ACTION_MOVE, 75f, 135f)
+        assertFalse(effect.isPreviewShowing)
+        touch(MotionEvent.ACTION_UP, 75f, 135f)
+        assertFalse(effect.isPreviewShowing)
+
+        // Nhấn giữ phím 'a' mở bảng ký tự phụ -> phải ẩn bong bóng để không che các ô chọn.
+        touch(MotionEvent.ACTION_DOWN, 100f, 81f)
+        assertTrue(effect.isPreviewShowing)
+        idle(450)
+        assertTrue(popup.isShowing)
+        assertFalse(effect.isPreviewShowing)
+        touch(MotionEvent.ACTION_CANCEL, 100f, 81f)
+        assertFalse(popup.isShowing)
+        assertFalse(effect.isPreviewShowing)
+
+        // Gỡ view khỏi cửa sổ -> kích hoạt onDetachedFromWindow, dọn sạch hiệu ứng và bong bóng.
+        touch(MotionEvent.ACTION_DOWN, 250f, 27f)
+        assertTrue(effect.isPreviewShowing)
+        container.removeView(view)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(effect.isPreviewShowing)
+        assertFalse(effect.engine.hasActiveEffects)
+    }
+
+    @Test
+    fun keyPreviewSuppressedWhenDisabledOrPasswordOrMasked() {
+        val effect = EffectOverlayView(context).apply {
+            setEffect(KeyEffectType.KEY_GLOW)
+        }
+        view.effectOverlay = effect
+
+        view.keyPreviewEnabled = false
+        touch(MotionEvent.ACTION_DOWN, 250f, 27f)
+        assertFalse(effect.isPreviewShowing)
+        assertTrue(effect.engine.hasActiveEffects)
+        touch(MotionEvent.ACTION_UP, 250f, 27f)
+
+        view.keyPreviewEnabled = true
+        view.isPasswordField = true
+        touch(MotionEvent.ACTION_DOWN, 250f, 27f)
+        assertFalse(effect.isPreviewShowing)
+        touch(MotionEvent.ACTION_UP, 250f, 27f)
+
+        view.isPasswordField = false
+        view.setState(
+            KeyboardView.State(
+                layout = LayoutParser.parse(File("src/main/assets/layouts/qwerty.json").readText()),
+                uppercase = false,
+                shiftMode = ShiftState.Mode.OFF,
+                spaceLabel = "space",
+                enterLabel = "enter",
+                maskCharacters = true,
+            ),
+        )
+        touch(MotionEvent.ACTION_DOWN, 250f, 27f)
+        assertFalse(effect.isPreviewShowing)
+        touch(MotionEvent.ACTION_UP, 250f, 27f)
     }
 }

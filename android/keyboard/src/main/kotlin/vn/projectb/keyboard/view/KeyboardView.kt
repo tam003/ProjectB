@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -93,6 +94,29 @@ class KeyboardView(context: Context) : View(context) {
 
     /** Lớp phủ vẽ bảng nhấn giữ; null thì nhấn giữ phím có bảng được hỏi listener như phím thường. */
     var popupOverlay: PopupOverlayView? = null
+
+    /** Lớp phủ vẽ hiệu ứng gõ phím và bong bóng phóng to ký tự; null nếu không gắn lớp phủ. */
+    var effectOverlay: EffectOverlayView? = null
+        set(value) {
+            if (field === value) return
+            field?.hideKeyPreview()
+            field?.clearEffects()
+            field = value
+        }
+
+    /** Bật/tắt bong bóng phóng to ký tự khi chạm phím chữ. */
+    var keyPreviewEnabled: Boolean = true
+        set(value) {
+            field = value
+            if (!value) effectOverlay?.hideKeyPreview()
+        }
+
+    /** Ô mật khẩu luôn ẩn bong bóng phóng to ngay cả khi đang đeo tai nghe (maskCharacters = false). */
+    var isPasswordField: Boolean = false
+        set(value) {
+            field = value
+            if (value) effectOverlay?.hideKeyPreview()
+        }
 
     var longPressMs: Long = DEFAULT_LONG_PRESS_MS
 
@@ -231,8 +255,12 @@ class KeyboardView(context: Context) : View(context) {
         if (layoutChanged) {
             // Bố cục đổi giữa lúc giữ phím (vd. bấm ?123 bằng ngón thứ hai): phím đang giữ không còn nữa.
             dispatch(touch.cancel())
+            effectOverlay?.hideKeyPreview()
             geometry = null
             requestLayout()
+        } else if (newState.maskCharacters) {
+            // Tai nghe vừa rút ở ô mật khẩu: ẩn ngay bong bóng nếu đang chạm phím.
+            effectOverlay?.hideKeyPreview()
         }
         invalidate()
         // Nút ảo của TalkBack đổi theo bố cục, chữ hoa, một tay: báo để TalkBack hỏi lại.
@@ -438,11 +466,13 @@ class KeyboardView(context: Context) : View(context) {
                 if (touch.isActive) dispatch(touch.up())
                 val index = event.actionIndex
                 val x = event.getX(index)
-                val key = currentGeometry()?.keyAt(x, event.getY(index)) ?: return true
+                val y = event.getY(index)
+                val key = currentGeometry()?.keyAt(x, y) ?: return true
                 pointerId = event.getPointerId(index)
                 dispatch(touch.down(key, x))
                 restartLongPress()
                 haptics.tap()
+                notifyEffectPress(key, x, y)
             }
             MotionEvent.ACTION_MOVE -> {
                 val index = event.findPointerIndex(pointerId)
@@ -454,9 +484,15 @@ class KeyboardView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                if (event.getPointerId(event.actionIndex) == pointerId) dispatch(touch.up())
+                if (event.getPointerId(event.actionIndex) == pointerId) {
+                    dispatch(touch.up())
+                    effectOverlay?.hideKeyPreview()
+                }
             }
-            MotionEvent.ACTION_CANCEL -> dispatch(touch.cancel())
+            MotionEvent.ACTION_CANCEL -> {
+                dispatch(touch.cancel())
+                effectOverlay?.hideKeyPreview()
+            }
         }
         return true
     }
@@ -465,26 +501,88 @@ class KeyboardView(context: Context) : View(context) {
         for (action in actions) {
             when (action) {
                 is Action.Fire -> listener?.onKey(action.key.spec)
-                is Action.Slide -> restartLongPress()
+                is Action.Slide -> {
+                    restartLongPress()
+                    updateKeyPreviewForSlide(action.key)
+                }
                 is Action.StartRepeat -> startRepeat(action.key)
                 Action.StopRepeat -> stopRepeat()
                 is Action.MoveCursor -> {
+                    effectOverlay?.hideKeyPreview()
                     listener?.onCursorSwipe(action.steps)
                     haptics.tick()
                 }
                 Action.DeleteWord -> {
+                    effectOverlay?.hideKeyPreview()
                     listener?.onDeleteWordSwipe()
                     haptics.tick()
                 }
-                is Action.OpenPopup -> openPopup(action.key)
+                is Action.OpenPopup -> {
+                    // Ẩn bong bóng phóng to ngay khi mở bảng nhấn giữ để không che các ô chọn phụ.
+                    effectOverlay?.hideKeyPreview()
+                    openPopup(action.key)
+                }
                 is Action.PopupMove -> movePopup(action.x, action.y)
                 Action.PopupCommit -> commitPopup()
                 Action.PopupDismiss -> closePopup()
             }
         }
         if (!touch.awaitingLongPress) mainHandler.removeCallbacks(longPress)
-        if (!touch.isActive) pointerId = -1
+        if (!touch.isActive) {
+            pointerId = -1
+            effectOverlay?.hideKeyPreview()
+        }
         invalidate()
+    }
+
+    private inline fun withOverlayKeyBounds(
+        key: PlacedKey,
+        block: (overlay: EffectOverlayView, offset: PointF, left: Float, top: Float, right: Float, bottom: Float) -> Unit,
+    ) {
+        val overlay = effectOverlay ?: return
+        val offset = overlay.offsetOf(this)
+        val b = key.bounds
+        val left = offset.x + b.left + gap
+        val top = offset.y + b.top + gap
+        val right = (offset.x + b.right - gap).coerceAtLeast(left + 1f)
+        val bottom = (offset.y + b.bottom - gap).coerceAtLeast(top + 1f)
+        block(overlay, offset, left, top, right, bottom)
+    }
+
+    private fun notifyEffectPress(key: PlacedKey, x: Float, y: Float) {
+        withOverlayKeyBounds(key) { overlay, offset, left, top, right, bottom ->
+            val cx = (offset.x + x).coerceIn(left, right)
+            val cy = (offset.y + y).coerceIn(top, bottom)
+            overlay.triggerKeyEffect(cx, cy, left, top, right, bottom)
+            updateKeyPreview(overlay, key, left, top, right, bottom)
+        }
+    }
+
+    private fun updateKeyPreviewForSlide(key: PlacedKey) {
+        withOverlayKeyBounds(key) { overlay, _, left, top, right, bottom ->
+            updateKeyPreview(overlay, key, left, top, right, bottom)
+        }
+    }
+
+    private fun updateKeyPreview(
+        overlay: EffectOverlayView,
+        key: PlacedKey,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+    ) {
+        val label = labels[key.spec].orEmpty()
+        val canPreview = keyPreviewEnabled &&
+            !isPasswordField &&
+            !(state?.maskCharacters ?: false) &&
+            key.spec.code == KeyCode.CHAR &&
+            label.isNotEmpty()
+        if (canPreview) {
+            overlay.showKeyPreview(label, left, top, right, bottom)
+        } else {
+            overlay.hideKeyPreview()
+        }
     }
 
     private fun restartLongPress() {
@@ -554,6 +652,8 @@ class KeyboardView(context: Context) : View(context) {
         mainHandler.removeCallbacks(longPress)
         stopRepeat()
         closePopup()
+        effectOverlay?.hideKeyPreview()
+        effectOverlay?.clearEffects()
         super.onDetachedFromWindow()
     }
 

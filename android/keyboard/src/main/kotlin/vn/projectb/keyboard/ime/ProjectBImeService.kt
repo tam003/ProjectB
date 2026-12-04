@@ -41,11 +41,13 @@ import kotlinx.coroutines.withContext
 import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.ClipboardPolicy
 import vn.projectb.data.CustomThemeEntity
+import vn.projectb.data.KeyEffectType
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaStorage
 import vn.projectb.data.OneHanded
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeRepository
 import vn.projectb.data.ThemeSlot
 import vn.projectb.data.UserData
@@ -73,11 +75,14 @@ import vn.projectb.keyboard.layout.Page
 import vn.projectb.keyboard.media.MediaLinks
 import vn.projectb.keyboard.media.MediaSender
 import vn.projectb.keyboard.media.ThumbnailCache
+import vn.projectb.keyboard.sound.KeySoundKind
+import vn.projectb.keyboard.sound.KeySoundPlayer
 import vn.projectb.keyboard.theme.BackgroundBitmapCache
 import vn.projectb.keyboard.theme.KeyboardBackgroundDrawable
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import vn.projectb.keyboard.theme.ThemeResolver
 import vn.projectb.keyboard.view.ClipboardPanelView
+import vn.projectb.keyboard.view.EffectOverlayView
 import vn.projectb.keyboard.view.EmojiPanelView
 import vn.projectb.keyboard.view.EmojiSearchBar
 import vn.projectb.keyboard.view.KeyboardView
@@ -146,6 +151,8 @@ class ProjectBImeService :
     private var toolbarRequested = false
     private var lastSuggestions: List<Suggestion> = emptyList()
     private var overlay: PopupOverlayView? = null
+    private var effectOverlay: EffectOverlayView? = null
+    private var soundPlayer: KeySoundPlayer? = null
     private var toolbarView: ToolbarView? = null
     private var toggleView: ToolbarToggleView? = null
     private var searchBar: EmojiSearchBar? = null
@@ -197,6 +204,7 @@ class ProjectBImeService :
         super.onCreate()
         repository = SettingsRepository.get(this)
         layouts = LayoutRepository(assets)
+        soundPlayer = KeySoundPlayer(this)
         controller.suggestionListener = SuggestionListener {
             lastSuggestions = it
             stripView?.setSuggestions(it)
@@ -223,6 +231,11 @@ class ProjectBImeService :
     }
 
     override fun onDestroy() {
+        soundPlayer?.release()
+        soundPlayer = null
+        themeBackground?.setAnimatedRunning(false)
+        effectOverlay?.clearEffects()
+        effectOverlay?.hideKeyPreview()
         clipboardWatcher.stop()
         headphones.stop()
         stopAwaitingUnlock()
@@ -253,6 +266,9 @@ class ProjectBImeService :
         themePanelJob = null
         themePanelGen++
         lastThemePanelSnapshot = null
+        effectOverlay?.clearEffects()
+        effectOverlay?.hideKeyPreview()
+        val effectView = EffectOverlayView(this).also { effectOverlay = it }
         val popupOverlay = PopupOverlayView(this).also { overlay = it }
         val strip = SuggestionStripView(this).also {
             it.listener = this
@@ -273,6 +289,7 @@ class ProjectBImeService :
         val keyboard = KeyboardView(this).also {
             it.listener = this
             it.popupOverlay = popupOverlay
+            it.effectOverlay = effectView
             it.onNavigationInsetChanged = { syncPanelInsets() }
             // Nền liền mạch do column vẽ qua themeBackground để ảnh/gradient nối suốt từ thanh trên xuống hết phím.
             it.drawOwnBackground = false
@@ -312,6 +329,7 @@ class ProjectBImeService :
         themePanel = null
         thumbnails?.clear()
         backgroundCache?.clear()
+        themeBackground?.setAnimatedRunning(false)
         val bgCache = backgroundCache ?: BackgroundBitmapCache(scope, maxEntries = 2).also { backgroundCache = it }
         val bgDrawable = KeyboardBackgroundDrawable(bgCache).also { themeBackground = it }
         panel = Panel.KEYBOARD
@@ -330,6 +348,8 @@ class ProjectBImeService :
         controller.refreshSuggestions()
         return FrameLayout(this).apply {
             addView(column, FrameLayout.LayoutParams(match, wrap))
+            // Đặt lớp hiệu ứng ngay dưới PopupOverlayView để bảng nhấn giữ luôn nổi trên cùng.
+            addView(effectView, FrameLayout.LayoutParams(match, match))
             addView(popupOverlay, FrameLayout.LayoutParams(match, match))
         }
     }
@@ -371,14 +391,23 @@ class ProjectBImeService :
         }
         updateAutoCaps()
         render()
+        themeBackground?.setAnimatedRunning(true)
         keyboardView?.refreshInsets()
         syncPanelInsets()
     }
 
     override fun onWindowShown() {
         super.onWindowShown()
+        themeBackground?.setAnimatedRunning(true)
         keyboardView?.refreshInsets()
         syncPanelInsets()
+    }
+
+    override fun onWindowHidden() {
+        themeBackground?.setAnimatedRunning(false)
+        effectOverlay?.clearEffects()
+        effectOverlay?.hideKeyPreview()
+        super.onWindowHidden()
     }
 
     // Đổi kiểu điều hướng (cử chỉ ↔ 3 nút) hoặc Dark Mode đổi cấu hình: cập nhật chủ đề và đọc lại chiều cao thanh điều hướng.
@@ -394,6 +423,9 @@ class ProjectBImeService :
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        themeBackground?.setAnimatedRunning(false)
+        effectOverlay?.clearEffects()
+        effectOverlay?.hideKeyPreview()
         overlay?.hide()
         clipboardJob?.cancel()
         clipboardJob = null
@@ -428,6 +460,7 @@ class ProjectBImeService :
     }
 
     override fun onKey(key: KeySpec) {
+        playKeySound(soundKindFor(key.code))
         try {
             handleKey(key)
         } catch (e: RuntimeException) {
@@ -463,6 +496,7 @@ class ProjectBImeService :
 
     // KeyboardView đã viết hoa [text] nếu bàn phím đang viết hoa.
     override fun onPopupCharacter(key: KeySpec, text: String) {
+        playKeySound(KeySoundKind.STANDARD)
         if (searching) {
             searchBar?.type(text)
             updateSearchResults()
@@ -553,6 +587,7 @@ class ProjectBImeService :
     }
 
     override fun onBackspace() {
+        playKeySound(KeySoundKind.DELETE)
         runSafely("xoá") { controller.onBackspace() }
         render()
     }
@@ -710,6 +745,7 @@ class ProjectBImeService :
         val popupOverlay = overlay ?: return
         popupOverlay.hide()
         if (target != Panel.KEYBOARD) {
+            effectOverlay?.hideKeyPreview()
             controller.commitAsShown()
             searching = false
         }
@@ -1052,10 +1088,12 @@ class ProjectBImeService :
         toggleView?.setTheme(resolved)
         searchBar?.setTheme(resolved)
         overlay?.setTheme(resolved)
+        effectOverlay?.setTheme(resolved)
         emojiPanel?.setTheme(resolved)
         clipboardPanel?.setTheme(resolved)
         stickerPanel?.setTheme(resolved)
         themePanel?.setTheme(resolved)
+        syncFeedbackWithTheme(resolved)
     }
 
     private fun refreshThemePanel(force: Boolean = false) {
@@ -1126,10 +1164,33 @@ class ProjectBImeService :
         keyboardView?.let {
             it.longPressMs = settings.longPressMs.toLong()
             it.haptics.enabled = settings.hapticsEnabled
+            it.keyPreviewEnabled = settings.keyPopupEnabled
             it.setAppearance(KeyboardView.Appearance.from(settings))
         }
         stripView?.haptics?.enabled = settings.hapticsEnabled
         toolbarView?.haptics?.enabled = settings.hapticsEnabled
+        syncFeedbackWithTheme(currentTheme)
+    }
+
+    private fun syncFeedbackWithTheme(theme: ResolvedKeyboardTheme?) {
+        val themeEffect = theme?.effect ?: KeyEffectType.NONE
+        val themeSoundPack = theme?.soundPack ?: SoundPack.SYSTEM.id
+        effectOverlay?.setEffect(settings.effectiveKeyEffect(themeEffect))
+        if (settings.soundEnabled) {
+            soundPlayer?.preload(settings.effectiveSoundPack(themeSoundPack))
+        }
+    }
+
+    private fun playKeySound(kind: KeySoundKind) {
+        val pack = settings.effectiveSoundPack(currentTheme?.soundPack ?: SoundPack.SYSTEM.id)
+        soundPlayer?.play(pack, kind, settings.soundVolume, settings.soundEnabled)
+    }
+
+    private fun soundKindFor(code: KeyCode): KeySoundKind = when (code) {
+        KeyCode.SPACE -> KeySoundKind.SPACE
+        KeyCode.BACKSPACE -> KeySoundKind.DELETE
+        KeyCode.ENTER -> KeySoundKind.ENTER
+        else -> KeySoundKind.STANDARD
     }
 
     private fun applyFlags(info: EditorInfo?) {
@@ -1255,6 +1316,8 @@ class ProjectBImeService :
     private fun render() {
         updateTopBar()
         val view = keyboardView ?: return
+        // Độc lập với maskCharacters (tai nghe): luôn tắt bong bóng phóng to ký tự ở ô mật khẩu để tránh lộ chữ trên màn hình.
+        view.isPasswordField = FieldPolicy.isPassword(fieldInputType)
         try {
             val layout = currentLayout()
             val info = currentInputEditorInfo

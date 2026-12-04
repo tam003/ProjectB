@@ -8,10 +8,19 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Looper
+import android.os.SystemClock
 import android.os.UserManager
 import android.text.InputType
 import android.util.LruCache
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -30,12 +39,20 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.AudioDeviceInfoBuilder
 import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.KeyEffectType
+import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.SoundPack
 import vn.projectb.data.UserData
+import vn.projectb.keyboard.layout.KeyCode
+import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.media.MediaLinks
+import vn.projectb.keyboard.sound.KeySoundPlayer
 import vn.projectb.keyboard.theme.BackgroundBitmapCache
 import vn.projectb.keyboard.theme.KeyboardBackgroundDrawable
+import vn.projectb.keyboard.view.EffectOverlayView
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.SuggestionStripView
 import vn.projectb.keyboard.view.ThemePanelView
@@ -73,10 +90,68 @@ class ProjectBImeServiceTest {
         assertNull(service.get(), "service đã huỷ vẫn còn bị giữ")
     }
 
+    @Test
+    fun destroyedServiceWithEffectsAndSoundIsNotKeptAlive() {
+        val service = createAndDestroyWithEffectsAndSound()
+        repeat(GC_ROUNDS) {
+            if (service.get() == null) return@repeat
+            shadowOf(Looper.getMainLooper()).idle()
+            System.gc()
+            Thread.sleep(10)
+        }
+        assertNull(service.get(), "service đã bật hiệu ứng và âm thanh sau khi huỷ vẫn còn bị giữ")
+    }
+
     private fun createAndDestroy(): WeakReference<ProjectBImeService> {
         val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
         val service = controller.get()
         service.onCreateInputView()
+        shadowOf(Looper.getMainLooper()).idle()
+        controller.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        return WeakReference(service)
+    }
+
+    private fun createAndDestroyWithEffectsAndSound(): WeakReference<ProjectBImeService> {
+        runBlocking {
+            SettingsRepository.get(context).update {
+                it.copy(
+                    keyEffect = KeyEffectType.RIPPLE.name,
+                    soundEnabled = true,
+                    soundPack = SoundPack.MECHANICAL.id,
+                    soundVolume = 75,
+                )
+            }
+        }
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        val root = service.onCreateInputView() as ViewGroup
+        val keyboard = findKeyboard(root)
+        keyboard.currentNavInset = { 0 }
+        waitUntil {
+            val s = currentSettings(service)
+            s.soundEnabled && s.keyEffect == KeyEffectType.RIPPLE.name
+        }
+        service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+        service.onWindowShown()
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2_000, View.MeasureSpec.AT_MOST),
+        )
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+
+        val effectOverlay = assertNotNull(findView(EffectOverlayView::class.java, root))
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, 250f, 27f, 0)
+        val up = MotionEvent.obtain(downTime, downTime + 20L, MotionEvent.ACTION_UP, 250f, 27f, 0)
+        keyboard.onTouchEvent(down)
+        keyboard.onTouchEvent(up)
+        down.recycle()
+        up.recycle()
+        assertTrue(effectOverlay.engine.hasActiveEffects)
+
+        service.onWindowHidden()
+        service.onFinishInputView(true)
         shadowOf(Looper.getMainLooper()).idle()
         controller.destroy()
         shadowOf(Looper.getMainLooper()).idle()
@@ -132,8 +207,11 @@ class ProjectBImeServiceTest {
         root.measure(wSpec, hSpec)
         val expected = dp(40 + 4 * 54)
         assertEquals(expected, root.measuredHeight)
+        val effectOverlay = assertNotNull(findView(EffectOverlayView::class.java, root))
+        assertEquals(expected, effectOverlay.measuredHeight)
         val overlay = root.getChildAt(root.childCount - 1)
         assertEquals(expected, overlay.measuredHeight)
+        assertTrue(root.indexOfChild(effectOverlay) < root.indexOfChild(overlay))
 
         service.onToolbarButton(vn.projectb.keyboard.view.ToolbarButton.EMOJI)
         root.measure(wSpec, hSpec)
@@ -444,6 +522,210 @@ class ProjectBImeServiceTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    @Test
+    fun keyPreviewShowsOnNormalFieldAndIsSuppressedOnPasswordField() {
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            val root = service.onCreateInputView() as ViewGroup
+            val keyboard = findKeyboard(root)
+            keyboard.currentNavInset = { 0 }
+            val effectOverlay = assertNotNull(findView(EffectOverlayView::class.java, root))
+
+            service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+            idle()
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(2_000, View.MeasureSpec.AT_MOST),
+            )
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+
+            // Ô nhập thường: chạm phím chữ hiện bong bóng phóng to, nhấc tay thì ẩn.
+            tapKey(keyboard, MotionEvent.ACTION_DOWN, 250f, 27f)
+            assertTrue(effectOverlay.isPreviewShowing)
+            tapKey(keyboard, MotionEvent.ACTION_UP, 250f, 27f)
+            assertFalse(effectOverlay.isPreviewShowing)
+
+            // Ô mật khẩu: luôn ẩn bong bóng phím kể cả khi đeo tai nghe (maskCharacters = false).
+            service.onStartInputView(
+                EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD },
+                restarting = false,
+            )
+            idle()
+            tapKey(keyboard, MotionEvent.ACTION_DOWN, 250f, 27f)
+            assertFalse(effectOverlay.isPreviewShowing)
+            tapKey(keyboard, MotionEvent.ACTION_UP, 250f, 27f)
+
+            shadowOf(service.getSystemService(AudioManager::class.java)).addOutputDevice(
+                AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_WIRED_HEADPHONES).build(),
+                /* notifyAudioDeviceCallbacks = */ true,
+            )
+            idle()
+            tapKey(keyboard, MotionEvent.ACTION_DOWN, 250f, 27f)
+            assertFalse(effectOverlay.isPreviewShowing, "Ô mật khẩu phải ẩn bong bóng ngay cả khi đeo tai nghe")
+            tapKey(keyboard, MotionEvent.ACTION_UP, 250f, 27f)
+
+            // Tắt cài đặt phóng to phím trên ô thường cũng không hiện bong bóng.
+            service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+            runBlocking { SettingsRepository.get(context).update { it.copy(keyPopupEnabled = false) } }
+            waitUntil { !currentSettings(service).keyPopupEnabled }
+            tapKey(keyboard, MotionEvent.ACTION_DOWN, 250f, 27f)
+            assertFalse(effectOverlay.isPreviewShowing)
+            tapKey(keyboard, MotionEvent.ACTION_UP, 250f, 27f)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun keyPressPlaysSoundWhenEnabledAndStaysSilentWhenDisabled() {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onCreateInputView()
+            service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+            idle()
+
+            val playerField = ProjectBImeService::class.java.getDeclaredField("soundPlayer").apply { isAccessible = true }
+            val player = assertNotNull(playerField.get(service) as? KeySoundPlayer)
+            val played = mutableListOf<Pair<Int, Float>>()
+            player.systemEffectPlayer = { fx, vol ->
+                played += fx to vol
+                audioManager.playSoundEffect(fx, vol)
+            }
+
+            // Mặc định soundEnabled = false: gõ phím không phát âm.
+            service.onKey(KeySpec(label = "a"))
+            service.onKey(KeySpec(code = KeyCode.SPACE))
+            service.onBackspace()
+            assertTrue(played.isEmpty())
+
+            runBlocking {
+                SettingsRepository.get(context).update {
+                    it.copy(soundEnabled = true, soundPack = SoundPack.SYSTEM.id, soundVolume = 80)
+                }
+            }
+            waitUntil { currentSettings(service).soundEnabled }
+
+            service.onKey(KeySpec(label = "a"))
+            service.onKey(KeySpec(code = KeyCode.SPACE))
+            service.onKey(KeySpec(code = KeyCode.BACKSPACE))
+            service.onKey(KeySpec(code = KeyCode.ENTER))
+            service.onBackspace()
+            service.onPopupCharacter(KeySpec(label = "a"), "á")
+
+            assertEquals(
+                listOf(
+                    AudioManager.FX_KEYPRESS_STANDARD to 0.8f,
+                    AudioManager.FX_KEYPRESS_SPACEBAR to 0.8f,
+                    AudioManager.FX_KEYPRESS_DELETE to 0.8f,
+                    AudioManager.FX_KEYPRESS_RETURN to 0.8f,
+                    AudioManager.FX_KEYPRESS_DELETE to 0.8f,
+                    AudioManager.FX_KEYPRESS_STANDARD to 0.8f,
+                ),
+                played,
+            )
+
+            // Đổi sang gói âm đóng gói phải nạp sẵn SoundPool khi soundEnabled = true.
+            runBlocking {
+                SettingsRepository.get(context).update { it.copy(soundPack = SoundPack.MECHANICAL.id) }
+            }
+            waitUntil { currentSettings(service).soundPack == SoundPack.MECHANICAL.id && player.currentSoundPool != null }
+
+            played.clear()
+            runBlocking {
+                SettingsRepository.get(context).update { it.copy(soundEnabled = false, soundPack = SoundPack.SYSTEM.id) }
+            }
+            waitUntil { !currentSettings(service).soundEnabled }
+            service.onKey(KeySpec(label = "b"))
+            assertTrue(played.isEmpty())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun animatedBackgroundAndEffectsFollowImeLifecycle() {
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            runBlocking {
+                SettingsRepository.get(context).update { it.copy(keyEffect = KeyEffectType.STAR.name) }
+            }
+            val root = service.onCreateInputView() as ViewGroup
+            val keyboard = findKeyboard(root)
+            keyboard.currentNavInset = { 0 }
+            waitUntil { currentSettings(service).keyEffect == KeyEffectType.STAR.name }
+
+            val bgField = ProjectBImeService::class.java.getDeclaredField("themeBackground").apply { isAccessible = true }
+            val firstBg = assertNotNull(bgField.get(service) as? KeyboardBackgroundDrawable)
+            val anim = FakeAnimatableDrawable()
+            firstBg.setPreviewAnimatedDrawable(anim)
+            assertFalse(anim.isRunning)
+
+            service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+            assertTrue(anim.isRunning)
+
+            val effectOverlay = assertNotNull(findView(EffectOverlayView::class.java, root))
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(2_000, View.MeasureSpec.AT_MOST),
+            )
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+            tapKey(keyboard, MotionEvent.ACTION_DOWN, 250f, 27f)
+            assertTrue(effectOverlay.engine.hasActiveEffects)
+            assertTrue(effectOverlay.isPreviewShowing)
+
+            service.onFinishInputView(true)
+            assertFalse(anim.isRunning)
+            assertFalse(effectOverlay.engine.hasActiveEffects)
+            assertFalse(effectOverlay.isPreviewShowing)
+
+            service.onWindowShown()
+            assertTrue(anim.isRunning)
+
+            tapKey(keyboard, MotionEvent.ACTION_DOWN, 250f, 27f)
+            service.onWindowHidden()
+            assertFalse(anim.isRunning)
+            assertFalse(effectOverlay.engine.hasActiveEffects)
+            assertFalse(effectOverlay.isPreviewShowing)
+
+            // Tạo lại input view phải dừng nền động cũ trước khi thay thế.
+            service.onWindowShown()
+            assertTrue(anim.isRunning)
+            service.onCreateInputView()
+            assertFalse(anim.isRunning)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    private fun tapKey(keyboard: KeyboardView, action: Int, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        val ev = MotionEvent.obtain(now, now, action, x, y, 0)
+        keyboard.onTouchEvent(ev)
+        ev.recycle()
+    }
+
+    private fun currentSettings(service: ProjectBImeService): KeyboardSettings {
+        val field = ProjectBImeService::class.java.getDeclaredField("settings").apply { isAccessible = true }
+        return field.get(service) as KeyboardSettings
+    }
+
+    private class FakeAnimatableDrawable : Drawable(), Animatable {
+        private var running = false
+        override fun start() { running = true }
+        override fun stop() { running = false }
+        override fun isRunning(): Boolean = running
+        override fun draw(canvas: Canvas) = Unit
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
