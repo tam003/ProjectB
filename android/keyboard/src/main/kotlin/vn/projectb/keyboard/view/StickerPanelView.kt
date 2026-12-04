@@ -123,6 +123,8 @@ class StickerPanelView(
         emptyBox.visibility = if (text == null) View.GONE else View.VISIBLE
         openAppButton.visibility = if (offerImport) View.VISIBLE else View.GONE
         grid.visibility = if (text == null) View.VISIBLE else View.GONE
+        // Khi lưới bị thay bằng thông báo (chưa mở khoá máy), dừng ảnh động để tránh chạy ngầm.
+        animateGrid(text == null && isShown)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -133,8 +135,12 @@ class StickerPanelView(
     // Bảng bị ẩn (về bàn phím chữ) mà ảnh động vẫn chạy thì tốn pin vô ích.
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
+        animateGrid(isVisible && grid.visibility == View.VISIBLE)
+    }
+
+    private fun animateGrid(running: Boolean) {
         for (i in 0 until grid.childCount) {
-            (grid.getChildViewHolder(grid.getChildAt(i)) as? CellAdapter.Holder)?.animate(isVisible)
+            (grid.getChildViewHolder(grid.getChildAt(i)) as? CellAdapter.Holder)?.animate(running)
         }
     }
 
@@ -218,6 +224,8 @@ class StickerPanelView(
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val item = items[position]
             holder.job?.cancel()
+            // Dừng ảnh động trước khi gỡ drawable phòng trường hợp gán lại tại chỗ (không qua recycle).
+            holder.animate(false)
             holder.image.setImageDrawable(null)
             holder.error.visibility = View.GONE
             holder.missing = false
@@ -231,7 +239,7 @@ class StickerPanelView(
                     holder.error.visibility = View.VISIBLE
                 } else {
                     holder.image.setImageDrawable(drawable)
-                    holder.animate(holder.cell.isAttachedToWindow && isShown)
+                    holder.animate(holder.cell.isAttachedToWindow && grid.isShown)
                 }
             }
         }
@@ -245,7 +253,7 @@ class StickerPanelView(
             holder.image.setImageDrawable(null)
         }
 
-        override fun onViewAttachedToWindow(holder: Holder) = holder.animate(isShown)
+        override fun onViewAttachedToWindow(holder: Holder) = holder.animate(grid.isShown)
 
         override fun onViewDetachedFromWindow(holder: Holder) = holder.animate(false)
     }

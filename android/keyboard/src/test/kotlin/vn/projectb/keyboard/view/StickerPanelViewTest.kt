@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
+import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -100,8 +101,12 @@ class StickerPanelViewTest {
         layout()
         assertEquals(View.VISIBLE, panel.grid.visibility)
         assertEquals(3, panel.grid.childCount)
+        val firstCell = panel.grid.getChildAt(0) as ViewGroup
+        val errorView = firstCell.getChildAt(1) as TextView
+        assertEquals(View.VISIBLE, errorView.visibility)
+        assertEquals("⚠", errorView.text.toString())
         // File không có: ô hiện dấu lỗi, chạm vào báo để xoá khỏi kho chứ không gửi.
-        panel.grid.getChildAt(0).performClick()
+        firstCell.performClick()
         assertEquals(listOf("missing 1"), events)
     }
 
@@ -128,8 +133,8 @@ class StickerPanelViewTest {
         panel.showItems(listOf(first, second))
         layout()
 
-        val firstDrawable = ((panel.grid.findViewHolderForAdapterPosition(1)!!.itemView as ViewGroup).getChildAt(0) as ImageView).drawable
-        assertNotNull(firstDrawable)
+        val secondDrawable = ((panel.grid.findViewHolderForAdapterPosition(1)!!.itemView as ViewGroup).getChildAt(0) as ImageView).drawable
+        assertNotNull(secondDrawable)
 
         // Chạm mục 2 làm tăng useCount/lastUsedAt và đưa lên đầu: DiffUtil chỉ di chuyển vị trí, giữ nguyên drawable.
         panel.showItems(listOf(second.copy(useCount = 1, lastUsedAt = 100L), first))
@@ -137,7 +142,7 @@ class StickerPanelViewTest {
 
         val movedCell = panel.grid.findViewHolderForAdapterPosition(0)!!.itemView as ViewGroup
         val movedDrawable = (movedCell.getChildAt(0) as ImageView).drawable
-        assertSame(firstDrawable, movedDrawable)
+        assertSame(secondDrawable, movedDrawable)
 
         panel.grid.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
         panel.grid.findViewHolderForAdapterPosition(1)!!.itemView.performClick()
