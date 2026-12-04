@@ -50,6 +50,12 @@ class InMemoryUserStore : UserStore {
 
     override fun isBlocked(word: String): Boolean = norm(word) in blocked
 
+    override fun unigramCountNormalized(word: String): Int = unigrams[word] ?: 0
+
+    override fun isBlockedNormalized(word: String): Boolean = word in blocked
+
+    override fun bigramRowNormalized(prev: String): Map<String, Int> = bigrams[prev] ?: emptyMap()
+
     override fun record(prev: String?, word: String) {
         val w = norm(word)
         unigrams.merge(w, 1, Int::plus)

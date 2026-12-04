@@ -253,8 +253,9 @@ class InputControllerSuggestionTest {
 
     @Test
     fun suggestionErrorsAreSwallowed() {
+        // Gợi ý cho chữ đang soạn luôn tra từ đã học theo tiền tố: kho hỏng ở đó thì mỗi phím đều ném lỗi.
         suggester.user = object : UserStore by InMemoryUserStore() {
-            override fun isBlocked(word: String): Boolean = throw IllegalStateException("hỏng")
+            override fun completions(prefix: String, limit: Int): List<String> = throw IllegalStateException("hỏng")
         }
         val errors = mutableListOf<RuntimeException>()
         controller.onSuggestionError = { errors += it }

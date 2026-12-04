@@ -77,24 +77,7 @@ class DictionaryBenchmarkTest {
         }
         // Từ dài nhất (7 chữ cái) sinh nhiều ứng viên sửa nhất: cả gợi ý lẫn tự sửa đều phải duyệt hết.
         val inputs = listOf("nghiêng", "nguyễnn", "khuyếch", "ngườii", "trường", "nghieng")
-        fun once(input: String) {
-            suggester.suggest("của", input, Language.VI)
-            suggester.autocorrect("của", input, Language.VI)
-        }
-        repeat(WARMUP_ROUNDS) { inputs.forEach(::once) }
-        val times = LongArray(ROUNDS * inputs.size)
-        var n = 0
-        repeat(ROUNDS) {
-            inputs.forEach { input ->
-                val start = System.nanoTime()
-                once(input)
-                times[n++] = System.nanoTime() - start
-            }
-        }
-        times.sort()
-        val meanMs = times.average() / 1e6
-        val p99Ms = times[times.size * 99 / 100] / 1e6
-        println("Từ tiếng Việt dài, gợi ý + tự sửa: trung bình %.3f ms, p99 %.3f ms".format(meanMs, p99Ms))
+        val (meanMs, _) = time("Từ tiếng Việt dài, gợi ý + tự sửa", suggester, "của", inputs, includeEnglish = false)
         assertTrue(meanMs < 10.0, "trung bình $meanMs ms")
     }
 
@@ -105,10 +88,38 @@ class DictionaryBenchmarkTest {
             vietnamese = load(viFile)
             english = load(enFile)
         }
-        val inputs = listOf("k", "kh", "kho", "khong", "khôn", "ng", "nguoi", "đư", "được", "tôi", "viet", "khôg", "thanh", "win", "a")
+        val (meanMs, p99Ms) = time("Gợi ý + tự sửa", suggester, "tôi", INPUTS)
+        // Ngưỡng rộng: spec đòi dưới 5ms trên điện thoại tầm trung; máy tính chạy JVM nhanh hơn nhiều.
+        assertTrue(meanMs < 5.0, "trung bình $meanMs ms")
+        assertTrue(p99Ms < 20.0, "p99 $p99Ms ms")
+    }
+
+    @Test
+    fun learnedDataKeepsTypingFast() {
+        assumeTrue(viFile.exists() && enFile.exists())
+        val vi = load(viFile)
+        val en = load(enFile)
+        val words = ((0 until vi.size).map(vi::word) + (0 until en.size).map(en::word)).take(LEARNED_WORDS)
+        val learned = InMemoryUserStore().apply {
+            load(UserSnapshot(unigrams = words.associateWith { 3 }, bigrams = words.zipWithNext().associateWith { 2 }))
+        }
+        fun suggester(store: UserStore) = Suggester(store).apply {
+            vietnamese = vi
+            english = en
+        }
+        // Chữ đầu tiên sau "của" có nhiều ứng viên nhất: mỗi ứng viên tra dữ liệu học một lần.
+        time("t sau của, kho rỗng", suggester(InMemoryUserStore()), "của", listOf("t"))
+        time("t sau của, $LEARNED_WORDS từ học", suggester(learned), "của", listOf("t"))
+        val (meanMs, p99Ms) = time("Gợi ý + tự sửa, $LEARNED_WORDS từ học", suggester(learned), "tôi", INPUTS)
+        assertTrue(meanMs < 5.0, "trung bình $meanMs ms")
+        assertTrue(p99Ms < 20.0, "p99 $p99Ms ms")
+    }
+
+    /** Mỗi lần: gợi ý rồi tự sửa như khi chốt từ. Trả (trung bình, p99) theo ms và in ra. */
+    private fun time(label: String, suggester: Suggester, prev: String, inputs: List<String>, includeEnglish: Boolean = true): Pair<Double, Double> {
         fun once(input: String) {
-            suggester.suggest("tôi", input, Language.VI, includeEnglish = true)
-            suggester.autocorrect("tôi", input, Language.VI)
+            suggester.suggest(prev, input, Language.VI, includeEnglish)
+            suggester.autocorrect(prev, input, Language.VI)
         }
         repeat(WARMUP_ROUNDS) { inputs.forEach(::once) }
         val times = LongArray(ROUNDS * inputs.size)
@@ -123,13 +134,13 @@ class DictionaryBenchmarkTest {
         times.sort()
         val meanMs = times.average() / 1e6
         val p99Ms = times[times.size * 99 / 100] / 1e6
-        println("Gợi ý + tự sửa: trung bình %.3f ms, p99 %.3f ms".format(meanMs, p99Ms))
-        // Ngưỡng rộng: spec đòi dưới 5ms trên điện thoại tầm trung; máy tính chạy JVM nhanh hơn nhiều.
-        assertTrue(meanMs < 5.0, "trung bình $meanMs ms")
-        assertTrue(p99Ms < 20.0, "p99 $p99Ms ms")
+        println("$label: trung bình %.3f ms, p99 %.3f ms".format(meanMs, p99Ms))
+        return meanMs to p99Ms
     }
 
     private companion object {
+        val INPUTS = listOf("k", "kh", "kho", "khong", "khôn", "ng", "nguoi", "đư", "được", "tôi", "viet", "khôg", "thanh", "win", "a")
+        const val LEARNED_WORDS = 20_000
         const val MAX_ASSET_BYTES = 4L * 1024 * 1024
         const val WARMUP_ROUNDS = 200
         const val ROUNDS = 200

@@ -1,6 +1,7 @@
 package vn.projectb.data
 
 import android.content.Context
+import android.os.Looper
 import android.util.Log
 import androidx.room.Room
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -35,7 +36,11 @@ class UserData private constructor(val userStore: RoomUserStore, val shortcuts: 
                 SupervisorJob() + CoroutineExceptionHandler { _, e -> Log.e(TAG, "Không ghi được dữ liệu học", e) },
             )
             val writer = Dispatchers.IO.limitedParallelism(1)
-            return UserData(RoomUserStore(db.learning(), scope, writer), ShortcutRepository(db.shortcuts()))
+            // load() nạp ảnh chụp vào bộ nhớ đệm không khoá: gọi từ luồng khác thì ném lỗi, load() trả false, không nạp.
+            val store = RoomUserStore(db.learning(), scope, writer) {
+                check(Looper.myLooper() == Looper.getMainLooper()) { "RoomUserStore.load() phải gọi từ luồng chính" }
+            }
+            return UserData(store, ShortcutRepository(db.shortcuts()))
         }
     }
 }

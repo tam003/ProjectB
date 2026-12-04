@@ -21,6 +21,22 @@ interface UserStore {
 
     fun isBlocked(word: String): Boolean
 
+    /**
+     * Như [unigramCount] nhưng [word] đã ở dạng [normalize] (từ trong từ điển): bỏ bước chuẩn hoá, vì mỗi phím gợi ý
+     * tra hàng trăm từ. Kho tự chuẩn hoá khi lưu nên ghi đè được để tra thẳng.
+     */
+    fun unigramCountNormalized(word: String): Int = unigramCount(word)
+
+    /** Như [isBlocked] với [word] đã ở dạng [normalize]. */
+    fun isBlockedNormalized(word: String): Boolean = isBlocked(word)
+
+    /**
+     * Số lần gõ mỗi từ sau [prev] (cả hai đã ở dạng [normalize], chưa lọc [LEARNED_MIN]), để gợi ý tra một hàng thay vì
+     * mỗi ứng viên một lần. Chỉ đọc, chỉ dùng trong lần gọi hiện tại. Null nếu kho không trả được cả hàng: khi đó dùng
+     * [bigramCount].
+     */
+    fun bigramRowNormalized(prev: String): Map<String, Int>? = null
+
     fun record(prev: String?, word: String)
 
     fun addPersonal(word: String)

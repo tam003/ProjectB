@@ -24,7 +24,10 @@ class RoomUserStore(
     private val cache: InMemoryUserStore = InMemoryUserStore(),
     private val maxUnigrams: Int = MAX_UNIGRAMS,
     private val maxBigrams: Int = MAX_BIGRAMS,
-    /** Gọi ngay khi [load] quay lại sau lúc đọc Room, trước khi chạm bộ nhớ đệm; vd. kiểm tra đang ở luồng chính. */
+    /**
+     * Gọi ngay khi [load] quay lại sau lúc đọc Room, trước khi chạm bộ nhớ đệm; vd. kiểm tra đang ở luồng chính. Ném lỗi
+     * thì [load] trả `false` và không nạp gì.
+     */
     private val checkThread: () -> Unit = {},
 ) : UserStore by cache {
     var isLoaded: Boolean = false

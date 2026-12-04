@@ -194,4 +194,80 @@ class RealDictionarySuggestionTest {
         assertEquals("Anh", top(null, "Anh", Language.EN).first())
         assertEquals("Minh", top(null, "Minh", Language.EN).first())
     }
+
+    @Test
+    fun englishNameRuleNeedsACapital() {
+        for (prefix in listOf("goi", "hom", "num", "mem", "lat", "phon", "phot", "tra", "thu")) {
+            assertNotEquals(prefix, top(null, prefix, Language.EN).first(), prefix)
+        }
+        assertEquals("Thu", top(null, "Thu", Language.EN).first())
+    }
+
+    @Test
+    fun capitalisedPluralsDoNotBecomePossessives() {
+        // Tên riêng số nhiều (Bostons, Kennedys) cũng không bị sửa thành số ít.
+        assertNull(suggester.autocorrect(null, "Bostons", Language.EN))
+        assertNull(suggester.autocorrect(null, "Kennedys", Language.EN))
+        assertTrue("Boston's" !in top(null, "Bostons", Language.EN), top(null, "Bostons", Language.EN).toString())
+    }
+
+    /** Dấu phụ đã gõ giữ nguyên (chỉ cho uơ → ươ): chữ bỏ dấu thanh của chữ sửa trùng với chữ gõ. */
+    private fun sameMarks(typed: String, fixed: String): Boolean {
+        val bare = Toneless.stripTones(typed.lowercase())
+        val fixedBare = Toneless.stripTones(fixed.lowercase())
+        return fixedBare == bare || fixedBare == bare.replace("uơ", "ươ")
+    }
+
+    @Test
+    fun wrongToneFixKeepsTheTypedMarksExactly() {
+        val wrong = mapOf(
+            "dâù" to "đầu", "lôị" to "lợi", "đoí" to "đối", "gìo" to "giờ", "thoì" to "thời", "dựơc" to "được", "daọ" to "đạo",
+        )
+        for ((typed, notMeant) in wrong) {
+            val fixed = suggester.autocorrect(null, typed, Language.VI)
+            assertNotEquals(notMeant, fixed, typed)
+            assertTrue(fixed == null || sameMarks(typed, fixed), "$typed → $fixed")
+        }
+        assertEquals("được", suggester.autocorrect(null, "đuợc", Language.VI))
+    }
+
+    @Test
+    fun misplacedToneRanksTheSameToneFirst() {
+        assertEquals("giá", top(null, "gía").first())
+        assertEquals("quý", top(null, "qúy").first())
+        assertEquals("mười", top(null, "mưòi").first())
+        assertEquals("giá", suggester.autocorrect(null, "gía", Language.VI))
+        assertEquals("quý", suggester.autocorrect(null, "qúy", Language.VI))
+    }
+
+    @Test
+    fun misplacedToneSweepNeverPicksAnotherWord() {
+        val (fixed, none, wrong) = misplacedToneSweep()
+        assertEquals(emptyList(), wrong.take(20), "${wrong.size} sai từ, $fixed sửa đúng, $none không sửa")
+        // Còn lại chỉ là chữ hai chữ cái (aó, uỉ): ngắn hơn MIN_CORRECT_LENGTH nên không bao giờ tự sửa.
+        assertTrue(fixed * 100 >= (fixed + none) * 95, "$fixed sửa đúng, $none không sửa")
+    }
+
+    /** Từ trong 3000 từ đầu có dấu thanh, dời dấu sang nguyên âm khác (không thành âm tiết hợp lệ): (sửa đúng, không sửa, sai từ). */
+    private fun misplacedToneSweep(): Triple<Int, Int, List<String>> {
+        val vi = suggester.vietnamese!!
+        var fixed = 0
+        var none = 0
+        val wrong = ArrayList<String>()
+        for (word in topWords(vi, 3000)) {
+            val tone = Toneless.toneOf(word) ?: continue
+            val bare = Toneless.stripTones(word)
+            for (i in bare.indices) {
+                if (bare[i] !in "aăâeêioôơuưy") continue
+                val variant = java.text.Normalizer.normalize(bare.substring(0, i + 1) + tone + bare.substring(i + 1), java.text.Normalizer.Form.NFC)
+                if (variant == word || vi.idOf(variant) >= 0 || vn.projectb.vietnamese.VietnameseText.isSyllable(variant)) continue
+                when (suggester.autocorrect(null, variant, Language.VI)) {
+                    null -> none++
+                    word -> fixed++
+                    else -> wrong += "$variant → ${suggester.autocorrect(null, variant, Language.VI)} (đúng: $word)"
+                }
+            }
+        }
+        return Triple(fixed, none, wrong)
+    }
 }

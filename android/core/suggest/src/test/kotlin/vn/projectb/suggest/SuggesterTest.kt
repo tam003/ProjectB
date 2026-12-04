@@ -148,4 +148,41 @@ class SuggesterTest {
     fun noDictionaryStillOffersTypedWord() {
         assertEquals(listOf(Suggestion("abc", SuggestionKind.TYPED, 0.0)), Suggester().suggest(null, "abc", Language.VI))
     }
+
+    /** Đếm các lần tra phải chuẩn hoá chữ (chậm) và các lần tra từ đã học theo tiền tố. */
+    private class CountingStore(private val inner: InMemoryUserStore = InMemoryUserStore()) : UserStore by inner {
+        var normalizingLookups = 0
+        var completionCalls = 0
+
+        override fun unigramCount(word: String): Int = inner.unigramCount(word).also { normalizingLookups++ }
+
+        override fun bigramCount(prev: String, word: String): Int = inner.bigramCount(prev, word).also { normalizingLookups++ }
+
+        override fun isBlocked(word: String): Boolean = inner.isBlocked(word).also { normalizingLookups++ }
+
+        override fun completions(prefix: String, limit: Int): List<String> = inner.completions(prefix, limit).also { completionCalls++ }
+    }
+
+    @Test
+    fun dictionaryCandidatesSkipNormalizingLookups() {
+        val store = CountingStore().apply { repeat(3) { record("xin", "chào") } }
+        val s = suggester(store)
+        assertEquals("chào", s.suggest("xin", "ch", Language.VI).first().text)
+        s.suggest("không", "", Language.VI)
+        s.suggest(null, "khôg", Language.VI)
+        assertEquals(0, store.normalizingLookups)
+    }
+
+    @Test
+    fun autocorrectReusesTheStripJustShown() {
+        val store = CountingStore()
+        val s = suggester(store)
+        s.suggest("xin", "khôg", Language.VI)
+        val calls = store.completionCalls
+        assertEquals("không", s.autocorrect("xin", "khôg", Language.VI))
+        assertEquals(calls, store.completionCalls)
+        // Từ trước khác thì thanh gợi ý có thể khác: phải tính lại.
+        assertEquals("không", s.autocorrect(null, "khôg", Language.VI))
+        assertTrue(store.completionCalls > calls)
+    }
 }
