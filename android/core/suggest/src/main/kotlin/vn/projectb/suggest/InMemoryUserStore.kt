@@ -8,6 +8,9 @@ class InMemoryUserStore : UserStore {
     private val bigrams = HashMap<String, HashMap<String, Int>>()
     private val personal = TreeSet<String>()
     private val blocked = HashSet<String>()
+    private var changes = 0L
+
+    override val revision: Long get() = changes
 
     fun load(snapshot: UserSnapshot) {
         clearLearned()
@@ -57,18 +60,21 @@ class InMemoryUserStore : UserStore {
     override fun bigramRowNormalized(prev: String): Map<String, Int> = bigrams[prev] ?: emptyMap()
 
     override fun record(prev: String?, word: String) {
+        changes++
         val w = norm(word)
         unigrams.merge(w, 1, Int::plus)
         if (prev != null) bigrams.getOrPut(norm(prev)) { HashMap() }.merge(w, 1, Int::plus)
     }
 
     override fun addPersonal(word: String) {
+        changes++
         val w = norm(word)
         personal += w
         blocked -= w
     }
 
     override fun removeWord(word: String) {
+        changes++
         val w = norm(word)
         personal -= w
         unigrams.remove(w)
@@ -78,6 +84,7 @@ class InMemoryUserStore : UserStore {
     }
 
     override fun clearLearned() {
+        changes++
         unigrams.clear()
         bigrams.clear()
         personal.clear()

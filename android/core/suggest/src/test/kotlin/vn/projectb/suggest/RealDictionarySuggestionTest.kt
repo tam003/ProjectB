@@ -270,4 +270,35 @@ class RealDictionarySuggestionTest {
         }
         return Triple(fixed, none, wrong)
     }
+
+    @Test
+    fun toneLessUoIsReadAsUo() {
+        val cases = mapOf("huơng" to "hương", "xuơng" to "xương", "tuơi" to "tươi", "luơn" to "lươn", "buơn" to "bươn", "nguơi" to "ngươi")
+        for ((typed, word) in cases) {
+            if (suggester.vietnamese!!.idOf(word) < 0) continue
+            assertEquals(word, top(null, typed).first(), typed)
+            assertEquals(word, suggester.autocorrect(null, typed, Language.VI), typed)
+        }
+        // Mọi từ không dấu thanh có ươ trong 3000 từ đầu: gõ thiếu móc của u (uơ) vẫn sửa đúng.
+        val vi = suggester.vietnamese!!
+        val failures = topWords(vi, 3000).filter { "ươ" in it && Toneless.toneOf(it) == null }.mapNotNull { word ->
+            val typed = word.replace("ươ", "uơ")
+            val fixed = suggester.autocorrect(null, typed, Language.VI)
+            if (fixed == word) null else "$typed → $fixed"
+        }
+        assertEquals(emptyList(), failures)
+    }
+
+    @Test
+    fun oldStylePrefixStillCompletesClosedSyllables() {
+        for (style in listOf(false, true)) {
+            suggester.newToneStyle = style
+            val hoa = if (style) "hoà" else "hòa"
+            val strip = top(null, hoa)
+            assertTrue(hoa in strip && ("hoàn" in strip || "hoàng" in strip), "$hoa: $strip")
+            val hoaSac = if (style) "hoá" else "hóa"
+            val sac = top(null, hoaSac)
+            assertTrue(hoaSac in sac && sac.any { it.startsWith("hoán") }, "$hoaSac: $sac")
+        }
+    }
 }

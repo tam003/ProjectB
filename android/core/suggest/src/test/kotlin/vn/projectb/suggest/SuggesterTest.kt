@@ -185,4 +185,27 @@ class SuggesterTest {
         assertEquals("không", s.autocorrect(null, "khôg", Language.VI))
         assertTrue(store.completionCalls > calls)
     }
+
+    @Test
+    fun blockingAWordAfterTheStripStopsItsAutocorrect() {
+        val store = InMemoryUserStore()
+        val s = suggester(store)
+        s.suggest(null, "khôg", Language.VI)
+        assertEquals("không", s.autocorrect(null, "khôg", Language.VI))
+        s.suggest(null, "khôg", Language.VI)
+        // Người dùng xoá "không" khỏi gợi ý sau khi thanh gợi ý đã tính, không tính lại trước dấu cách.
+        store.removeWord("không")
+        assertEquals(null, s.autocorrect(null, "khôg", Language.VI))
+    }
+
+    @Test
+    fun stripShownWithEnglishIsNotReusedForAutocorrect() {
+        val store = CountingStore()
+        val s = suggester(store)
+        s.suggest("xin", "khôg", Language.VI, includeEnglish = true)
+        val calls = store.completionCalls
+        assertEquals("không", s.autocorrect("xin", "khôg", Language.VI))
+        // Tự sửa tính trên thanh gợi ý không có tiếng Anh, như khi thanh gợi ý bị ẩn.
+        assertTrue(store.completionCalls > calls)
+    }
 }

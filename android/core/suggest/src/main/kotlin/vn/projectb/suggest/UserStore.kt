@@ -37,6 +37,12 @@ interface UserStore {
      */
     fun bigramRowNormalized(prev: String): Map<String, Int>? = null
 
+    /**
+     * Tăng mỗi lần dữ liệu học đổi (ghi, xoá, chặn, nạp). Gợi ý dựa vào đây để biết kết quả đã tính còn đúng không;
+     * null nếu kho không đếm được, khi đó không dùng lại kết quả nào.
+     */
+    val revision: Long? get() = null
+
     fun record(prev: String?, word: String)
 
     fun addPersonal(word: String)

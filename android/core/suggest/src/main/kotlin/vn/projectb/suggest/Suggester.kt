@@ -25,9 +25,9 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
      * [includeEnglish]: đang gõ tiếng Việt mà chữ đang soạn không phải tiếng Việt thì gợi ý cả từ tiếng Anh.
      */
     fun suggest(previousWord: String?, composing: String, language: Language, includeEnglish: Boolean = false): List<Suggestion> {
-        val inputs = Inputs(vietnamese, english, user, newToneStyle)
+        val inputs = inputs()
         return compute(previousWord, composing, language, includeEnglish)
-            .also { lastStrip = LastStrip(previousWord, composing, language, inputs, it) }
+            .also { lastStrip = LastStrip(previousWord, composing, language, includeEnglish, inputs, it) }
     }
 
     private fun compute(previousWord: String?, composing: String, language: Language, includeEnglish: Boolean): List<Suggestion> {
@@ -37,8 +37,9 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         if (composing.isEmpty()) return predictNext(prev, learned, dictionaries)
         val raw = composing.lowercase(Locale.ROOT)
         val typed = canonical(raw)
-        // Người gõ kiểu mới đang ở "hoà" có thể sắp gõ "hoàn": tra cả chữ gõ nguyên văn lẫn dạng chuẩn của từ điển.
-        val prefixes = if (raw == typed) listOf(typed) else listOf(typed, raw)
+        // Kiểu cũ dời dấu khi có phụ âm cuối (hòa nhưng hoàn): "hòa" hay "hoà" đều có thể sắp thành "hoàn", nên tra cả
+        // chữ gõ nguyên văn, dạng chuẩn của từ điển lẫn dạng dấu kiểu mới.
+        val prefixes = listOf(typed, raw, VietnameseText.withToneStyle(typed, newStyle = true)).distinct()
         val typedKey = Toneless.key(typed)
         val match = when {
             typedKey == typed -> Match.TONELESS
@@ -69,9 +70,12 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
                 for (id in dict.idsWithKey(typedKey)) {
                     val word = dict.word(id)
                     var bonus = 0.0
-                    if (typedTone != null && Toneless.toneOf(word) == typedTone) {
-                        bonus += SAME_TONE_BONUS
-                        if (hasMarksOf(typedBare, Toneless.stripTones(word))) bonus += SAME_TONE_BONUS
+                    if (Toneless.toneOf(word) == typedTone) {
+                        val sameMarks = hasMarksOf(typedBare, Toneless.stripTones(word))
+                        // Chưa gõ dấu thanh: chỉ từ đúng dấu phụ đã gõ (huơng → hương) mới được đẩy lên, không phải mọi
+                        // từ không dấu thanh cùng khoá.
+                        if (typedTone != null) bonus += SAME_TONE_BONUS
+                        if (sameMarks) bonus += if (typedTone != null) SAME_TONE_BONUS else 2 * SAME_TONE_BONUS
                     }
                     pool.offer(word, typed, score(dict, id, prevId, learned) + bonus)
                 }
@@ -165,9 +169,11 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
      */
     private fun shownStrip(previousWord: String?, typed: String, language: Language): List<Suggestion> {
         val last = lastStrip
-        val inputs = Inputs(vietnamese, english, user, newToneStyle)
-        if (last != null && last.previousWord == previousWord && last.composing == typed && last.language == language &&
-            last.inputs == inputs
+        val inputs = inputs()
+        // Thanh gợi ý có tiếng Anh (chữ không phải tiếng Việt) không dùng lại: tự sửa không được tuỳ vào thanh gợi ý có hiện
+        // hay không.
+        if (last != null && inputs.revision != null && last.previousWord == previousWord && last.composing == typed &&
+            last.language == language && !last.includeEnglish && last.inputs == inputs
         ) {
             return last.result
         }
@@ -207,8 +213,8 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
      * hơn nghìn phép sửa.
      */
     private fun corrections(typed: String, prev: String?, dict: Dictionary, capitalized: Boolean): List<Candidate> {
-        val key = CorrectionKey(typed, prev, dict, capitalized, Inputs(vietnamese, english, user, newToneStyle))
-        lastCorrections?.let { (oldKey, result) -> if (oldKey == key) return result }
+        val key = CorrectionKey(typed, prev, dict, capitalized, inputs())
+        lastCorrections?.let { (oldKey, result) -> if (key.inputs.revision != null && oldKey == key) return result }
         return computeCorrections(typed, prev, dict, capitalized).also { lastCorrections = key to it }
     }
 
@@ -379,13 +385,25 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
     /** [word] ở dạng chuẩn (từ điển, dữ liệu học); kho tự chuẩn hoá khi lưu nên chữ kiểu mới cũng đã thành dạng này. */
     private fun isBlocked(word: String): Boolean = user.isBlockedNormalized(word)
 
-    /** Những thứ quyết định kết quả [suggest] ngoài tham số: đổi một cái thì thanh gợi ý cũ không còn đúng. */
-    private data class Inputs(val vietnamese: Dictionary?, val english: Dictionary?, val user: UserStore, val newToneStyle: Boolean)
+    /**
+     * Những thứ quyết định kết quả [suggest] ngoài tham số: đổi một cái thì thanh gợi ý cũ không còn đúng. [revision]
+     * theo dõi dữ liệu học (chặn từ sau khi thanh gợi ý đã tính); null thì không dùng lại kết quả nào.
+     */
+    private data class Inputs(
+        val vietnamese: Dictionary?,
+        val english: Dictionary?,
+        val user: UserStore,
+        val revision: Long?,
+        val newToneStyle: Boolean,
+    )
+
+    private fun inputs() = Inputs(vietnamese, english, user, user.revision, newToneStyle)
 
     private class LastStrip(
         val previousWord: String?,
         val composing: String,
         val language: Language,
+        val includeEnglish: Boolean,
         val inputs: Inputs,
         val result: List<Suggestion>,
     )
