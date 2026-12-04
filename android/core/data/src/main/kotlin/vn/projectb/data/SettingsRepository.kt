@@ -15,7 +15,6 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import vn.projectb.vietnamese.InputMethod
 
 class SettingsRepository(private val store: DataStore<Preferences>) {
     val settings: Flow<KeyboardSettings> = store.data.map { it.toSettings() }.distinctUntilChanged()
@@ -64,6 +63,13 @@ private object Keys {
     val CLIPBOARD = booleanPreferencesKey("clipboard_enabled")
     val CLIPBOARD_MAX = intPreferencesKey("clipboard_max_items")
     val CLIPBOARD_EXPIRY = intPreferencesKey("clipboard_expiry_minutes")
+    val HEIGHT_PERCENT = intPreferencesKey("keyboard_height_percent")
+    val TEXT_PERCENT = intPreferencesKey("key_text_percent")
+    val KEY_GAP = intPreferencesKey("key_gap_dp")
+    val ONE_HANDED = stringPreferencesKey("one_handed")
+    val ONE_HANDED_SIDE = stringPreferencesKey("one_handed_side")
+    val NUMBER_ROW = booleanPreferencesKey("number_row")
+    val HAPTICS = booleanPreferencesKey("haptics_enabled")
 }
 
 // Giá trị ngoài khoảng (file sửa tay, phiên bản cũ) được kéo về khoảng hợp lệ khi đọc, không làm hỏng bàn phím.
@@ -71,8 +77,7 @@ private fun Preferences.toSettings(): KeyboardSettings {
     val defaults = KeyboardSettings()
     return KeyboardSettings(
         vietnameseEnabled = this[Keys.VIETNAMESE] ?: defaults.vietnameseEnabled,
-        inputMethod = this[Keys.METHOD]?.let { name -> InputMethod.entries.firstOrNull { it.name == name } }
-            ?: defaults.inputMethod,
+        inputMethod = enumOrDefault(this[Keys.METHOD], defaults.inputMethod),
         newToneStyle = this[Keys.NEW_TONE_STYLE] ?: defaults.newToneStyle,
         restoreInvalid = this[Keys.RESTORE_INVALID] ?: defaults.restoreInvalid,
         telexWAsU = this[Keys.TELEX_W_AS_U] ?: defaults.telexWAsU,
@@ -87,8 +92,21 @@ private fun Preferences.toSettings(): KeyboardSettings {
         clipboardEnabled = this[Keys.CLIPBOARD] ?: defaults.clipboardEnabled,
         clipboardMaxItems = (this[Keys.CLIPBOARD_MAX] ?: defaults.clipboardMaxItems).coerceIn(1, MAX_CLIPBOARD_ITEMS),
         clipboardExpiryMinutes = (this[Keys.CLIPBOARD_EXPIRY] ?: defaults.clipboardExpiryMinutes).coerceAtLeast(0),
+        keyboardHeightPercent = (this[Keys.HEIGHT_PERCENT] ?: defaults.keyboardHeightPercent)
+            .coerceIn(KeyboardSettings.MIN_SIZE_PERCENT, KeyboardSettings.MAX_SIZE_PERCENT),
+        keyTextPercent = (this[Keys.TEXT_PERCENT] ?: defaults.keyTextPercent)
+            .coerceIn(KeyboardSettings.MIN_SIZE_PERCENT, KeyboardSettings.MAX_SIZE_PERCENT),
+        keyGapDp = (this[Keys.KEY_GAP] ?: defaults.keyGapDp)
+            .coerceIn(KeyboardSettings.MIN_KEY_GAP_DP, KeyboardSettings.MAX_KEY_GAP_DP),
+        oneHanded = enumOrDefault(this[Keys.ONE_HANDED], defaults.oneHanded),
+        oneHandedSide = enumOrDefault(this[Keys.ONE_HANDED_SIDE], defaults.oneHandedSide),
+        numberRow = this[Keys.NUMBER_ROW] ?: defaults.numberRow,
+        hapticsEnabled = this[Keys.HAPTICS] ?: defaults.hapticsEnabled,
     )
 }
+
+private inline fun <reified E : Enum<E>> enumOrDefault(name: String?, default: E): E =
+    name?.let { stored -> enumValues<E>().firstOrNull { it.name == stored } } ?: default
 
 private const val MAX_CLIPBOARD_ITEMS = 500
 
@@ -108,4 +126,11 @@ private fun MutablePreferences.write(settings: KeyboardSettings) {
     this[Keys.CLIPBOARD] = settings.clipboardEnabled
     this[Keys.CLIPBOARD_MAX] = settings.clipboardMaxItems
     this[Keys.CLIPBOARD_EXPIRY] = settings.clipboardExpiryMinutes
+    this[Keys.HEIGHT_PERCENT] = settings.keyboardHeightPercent
+    this[Keys.TEXT_PERCENT] = settings.keyTextPercent
+    this[Keys.KEY_GAP] = settings.keyGapDp
+    this[Keys.ONE_HANDED] = settings.oneHanded.name
+    this[Keys.ONE_HANDED_SIDE] = settings.oneHandedSide.name
+    this[Keys.NUMBER_ROW] = settings.numberRow
+    this[Keys.HAPTICS] = settings.hapticsEnabled
 }

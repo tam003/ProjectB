@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.File
 import kotlinx.coroutines.flow.first
@@ -90,5 +91,57 @@ class SettingsRepositoryTest {
         assertEquals(0, settings.clipboardExpiryMinutes)
         repository.update { it.copy(longPressMs = 10) }
         assertEquals(KeyboardSettings.MIN_LONG_PRESS_MS, repository.settings.first().longPressMs)
+    }
+
+    @Test
+    fun layoutSettingsPersist() = runTest {
+        val repository = SettingsRepository(store())
+        repository.update {
+            it.copy(keyboardHeightPercent = 120, keyTextPercent = 90, keyGapDp = 5, numberRow = true, hapticsEnabled = false)
+                .withOneHanded(OneHanded.LEFT)
+        }
+        val saved = repository.settings.first()
+        assertEquals(120, saved.keyboardHeightPercent)
+        assertEquals(90, saved.keyTextPercent)
+        assertEquals(5, saved.keyGapDp)
+        assertEquals(true, saved.numberRow)
+        assertEquals(false, saved.hapticsEnabled)
+        assertEquals(OneHanded.LEFT, saved.oneHanded)
+        assertEquals(HandSide.LEFT, saved.oneHandedSide)
+    }
+
+    @Test
+    fun outOfRangeLayoutValuesAreClamped() = runTest {
+        val store = store()
+        store.edit {
+            it[intPreferencesKey("keyboard_height_percent")] = 500
+            it[intPreferencesKey("key_text_percent")] = 10
+            it[intPreferencesKey("key_gap_dp")] = -4
+            it[stringPreferencesKey("one_handed")] = "MIDDLE"
+            it[stringPreferencesKey("one_handed_side")] = "UP"
+        }
+        val settings = SettingsRepository(store).settings.first()
+        assertEquals(130, settings.keyboardHeightPercent)
+        assertEquals(80, settings.keyTextPercent)
+        assertEquals(0, settings.keyGapDp)
+        assertEquals(OneHanded.OFF, settings.oneHanded)
+        assertEquals(HandSide.RIGHT, settings.oneHandedSide)
+    }
+
+    // File cài đặt của bản M2b không có khoá mới: giữ giá trị cũ, phần mới lấy mặc định.
+    @Test
+    fun oldFileKeepsValuesAndGetsNewDefaults() = runTest {
+        val store = store()
+        store.edit {
+            it[stringPreferencesKey("input_method")] = "VNI"
+            it[intPreferencesKey("long_press_ms")] = 300
+        }
+        val settings = SettingsRepository(store).settings.first()
+        assertEquals(InputMethod.VNI, settings.inputMethod)
+        assertEquals(300, settings.longPressMs)
+        assertEquals(100, settings.keyboardHeightPercent)
+        assertEquals(3, settings.keyGapDp)
+        assertEquals(true, settings.hapticsEnabled)
+        assertEquals(false, settings.numberRow)
     }
 }
