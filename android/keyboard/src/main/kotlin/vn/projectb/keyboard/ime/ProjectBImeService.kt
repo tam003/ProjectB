@@ -306,6 +306,10 @@ class ProjectBImeService :
             selecting = false
             toolbarRequested = false
             showPanel(Panel.KEYBOARD)
+        } else {
+            // onFinishInputView đã huỷ luồng theo dõi: khởi động lại cùng ô nhập thì nối lại bảng đang mở.
+            watchClipboard()
+            watchStickers()
         }
         updateAutoCaps()
         render()
@@ -675,7 +679,6 @@ class ProjectBImeService :
                 stickerPanel = it
             }
             view.setPadding(0, 0, 0, keyboard.navigationInset)
-            scope.launch(Dispatchers.IO) { mediaSender.cleanSendCache() }
         }
         // INVISIBLE chứ không GONE: bàn phím giữ chiều cao cho thân, bảng MATCH_PARENT cao đúng bằng nó.
         keyboard.visibility = if (target == Panel.KEYBOARD) View.VISIBLE else View.INVISIBLE
@@ -792,6 +795,8 @@ class ProjectBImeService :
             view.showMessage(if (UserManagerCompat.isUserUnlocked(this)) "Đang mở kho sticker…" else "Mở khoá máy để dùng sticker")
             return
         }
+        // Chỉ dọn cache gửi ảnh cũ sau khi máy đã mở khoá để tránh chạm vào bộ nhớ CE lúc Direct Boot.
+        scope.launch(Dispatchers.IO) { mediaSender.cleanSendCache() }
         stickerJob = scope.launch {
             data.media.items
                 .catch { e -> Log.w(TAG, "Không đọc được kho sticker", e) }
@@ -808,12 +813,14 @@ class ProjectBImeService :
         scope.launch {
             val prepared = mediaSender.prepare(item, file, accepted)
             if (session != fieldSession) return@launch
+            // Ô nhập đã tách kết nối trong lúc chuẩn bị: bỏ qua để không bật nhầm bảng chia sẻ.
+            val connection = currentInputConnection ?: return@launch
             when (prepared) {
                 MediaSender.Prepared.Missing ->
                     Toast.makeText(this@ProjectBImeService, "Không gửi được ảnh này", Toast.LENGTH_SHORT).show()
                 is MediaSender.Prepared.Share -> shareMedia(prepared, info)
                 is MediaSender.Prepared.Commit ->
-                    if (mediaSender.commit(prepared, currentInputConnection, info)) {
+                    if (mediaSender.commit(prepared, connection, info)) {
                         data.media.markUsed(item.id)
                     } else {
                         val share = try {

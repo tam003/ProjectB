@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -101,6 +102,7 @@ private fun ImageReceiverField() {
     val scope = rememberCoroutineScope()
     var received by remember { mutableStateOf<ImageBitmap?>(null) }
     var receivedMime by remember { mutableStateOf<String?>(null) }
+    var decodeJob by remember { mutableStateOf<Job?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Nhận ảnh: bấm GIF trên bàn phím rồi chạm một ảnh", style = MaterialTheme.typography.labelLarge)
         BasicTextField(
@@ -113,10 +115,12 @@ private fun ImageReceiverField() {
                 .contentReceiver { content ->
                     if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
                     val desc = content.clipMetadata.clipDescription
-                    receivedMime = if (desc.mimeTypeCount > 0) desc.getMimeType(0) else null
                     content.consume { item ->
                         val uri = item.uri ?: return@consume false
-                        scope.launch {
+                        receivedMime = if (desc.mimeTypeCount > 0) desc.getMimeType(0) else null
+                        // Huỷ lần giải mã trước khi người dùng gửi ảnh mới liên tiếp, tránh ảnh cũ ghi đè ảnh mới.
+                        decodeJob?.cancel()
+                        decodeJob = scope.launch {
                             // Ảnh từ FileProvider của chính APK này nên đọc được không cần cấp quyền thêm.
                             received = withContext(Dispatchers.IO) {
                                 try {

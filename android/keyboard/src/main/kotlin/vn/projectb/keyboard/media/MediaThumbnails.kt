@@ -92,6 +92,7 @@ class ThumbnailCache(
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val cache = LruCache<Long, Drawable>(MAX_ENTRIES)
+    private var generation = 0
 
     /** [onResult] chạy trên luồng của [scope] (luồng chính của bàn phím). */
     fun load(id: Long, file: File, sizePx: Int, onResult: (Drawable?) -> Unit): Job? {
@@ -99,14 +100,19 @@ class ThumbnailCache(
             onResult(it)
             return null
         }
+        val gen = generation
         return scope.launch {
             val drawable = withContext(io) { MediaThumbnails.decode(resources, file, sizePx) }
-            if (drawable != null) cache.put(id, drawable)
+            if (drawable != null && gen == generation) cache.put(id, drawable)
             onResult(drawable)
         }
     }
 
-    fun clear() = cache.evictAll()
+    fun clear() {
+        // Tăng thế hệ để tác vụ giải mã đang chạy dở không ghi ngược lại vào bộ đệm đã xoá.
+        generation++
+        cache.evictAll()
+    }
 
     private companion object {
         // Vài màn lưới 4 cột; ảnh đã thu theo cỡ ô nên mỗi mục chỉ vài chục KB.

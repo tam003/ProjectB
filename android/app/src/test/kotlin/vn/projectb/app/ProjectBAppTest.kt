@@ -2,8 +2,15 @@ package vn.projectb.app
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -16,7 +23,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
@@ -26,8 +38,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import vn.projectb.data.MediaDao
+import vn.projectb.data.MediaImporter
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
+import vn.projectb.data.MediaRepository
 import vn.projectb.data.MediaSource
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
@@ -166,5 +181,48 @@ class ProjectBAppTest {
         compose.onNodeWithText("Xoá ảnh này khỏi kho?").assertExists()
         compose.onNodeWithText("Xoá").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Chưa có mục nào.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun stickerScreenReenablesImportButtonWhenImportIsCancelled() {
+        val dir = File(context.cacheDir, "sticker-screen-cancel-test").apply { deleteRecursively(); mkdirs() }
+        val sources = File(context.cacheDir, "sticker-screen-cancel-src").apply { deleteRecursively(); mkdirs() }
+        val cancellingDao = object : MediaDao {
+            override fun observeAll() = flowOf(emptyList<MediaItem>())
+            override fun observeCount() = flowOf(0)
+            override suspend fun findBySha(sha256: String): MediaItem? = throw CancellationException("huỷ thử")
+            override suspend fun insert(item: MediaItem) = -1L
+            override suspend fun markUsed(id: Long, now: Long) = Unit
+            override suspend fun delete(id: Long) = Unit
+        }
+        val media = MediaRepository(cancellingDao, dir)
+        val gifFile = File(sources, "sample.gif").apply {
+            writeBytes("GIF89a".toByteArray() + byteArrayOf(10, 0, 10, 0) + ByteArray(20))
+        }
+        val uri = Uri.fromFile(gifFile)
+        val importer = MediaImporter(context.contentResolver, media, io = Dispatchers.Unconfined)
+        val registryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    @Suppress("UNCHECKED_CAST")
+                    dispatchResult(requestCode, listOf(uri) as O)
+                }
+            }
+        }
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                    StickerScreen(media, importer, onBack = {})
+                }
+            }
+        }
+        compose.onNodeWithText("Nhập từ máy").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Nhập từ máy").assertIsEnabled()
     }
 }

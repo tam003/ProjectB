@@ -3,7 +3,9 @@ package vn.projectb.data
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -81,6 +83,28 @@ class MediaRepositoryTest {
         val stored = repository.items.first().single()
         val file = repository.fileOf(stored).apply { writeText("x") }
         repository.delete(stored)
+        assertEquals(0, repository.count.first())
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun deleteStillRemovesFileWhenCoroutineCancelledAfterDbDelete() = runTest {
+        val realDao = db.media()
+        lateinit var job: Job
+        val cancellingDao = object : MediaDao by realDao {
+            override suspend fun delete(id: Long) {
+                realDao.delete(id)
+                job.cancel()
+            }
+        }
+        val repository = MediaRepository(cancellingDao, dir) { now }
+        repository.add(item("a", addedAt = 1))
+        val stored = repository.items.first().single()
+        val file = repository.fileOf(stored).apply { writeText("x") }
+
+        job = launch { repository.delete(stored) }
+        job.join()
+
         assertEquals(0, repository.count.first())
         assertFalse(file.exists())
     }

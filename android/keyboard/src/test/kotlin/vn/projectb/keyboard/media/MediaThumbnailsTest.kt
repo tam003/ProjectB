@@ -8,8 +8,11 @@ import android.graphics.drawable.Drawable
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
@@ -120,5 +123,34 @@ class MediaThumbnailsTest {
         cache.load(9L, file, 96) { afterClear = it }
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(afterClear)
+    }
+
+    @Test
+    fun clearPreventsInFlightDecodeFromRepopulatingCache() {
+        val pendingIo = mutableListOf<Runnable>()
+        val deferredIo = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                pendingIo += block
+            }
+        }
+        val cache = ThumbnailCache(context.resources, scope, io = deferredIo)
+        val file = png(50, 50, "inflight.png")
+        var loaded: Drawable? = null
+        cache.load(11L, file, 96) { loaded = it }
+        assertEquals(1, pendingIo.size)
+
+        // clear() xảy ra khi tác vụ giải mã vẫn đang chờ trên IO.
+        cache.clear()
+        pendingIo.removeAt(0).run()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNotNull(loaded)
+        file.delete()
+        var reloaded: Drawable? = loaded
+        cache.load(11L, file, 96) { reloaded = it }
+        assertEquals(1, pendingIo.size)
+        pendingIo.removeAt(0).run()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(reloaded)
     }
 }

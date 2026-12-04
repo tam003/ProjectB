@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Looper
+import android.os.UserManager
 import android.text.InputType
 import android.util.LruCache
 import android.view.View
@@ -47,6 +48,7 @@ import vn.projectb.keyboard.view.StickerPanelView
 import vn.projectb.keyboard.view.ToolbarButton
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -344,5 +346,68 @@ class ProjectBImeServiceStickerTest {
         assertNull(MediaLinks.allowedRoute("settings/other"))
         assertTrue((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
         assertTrue((intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK) != 0)
+    }
+
+    @Test
+    fun directBootShowsUnlockMessageWithoutInitializingMediaSender() {
+        val userManager = service.getSystemService(UserManager::class.java)!!
+        shadowOf(userManager).setUserUnlocked(false)
+        start()
+
+        service.onToolbarButton(ToolbarButton.STICKER)
+        idle()
+
+        val panel = assertNotNull(find(StickerPanelView::class.java))
+        waitUntil { panel.message.text.toString() == "Mở khoá máy để dùng sticker" }
+        val delegateField = ProjectBImeService::class.java.getDeclaredField("mediaSender\$delegate").apply { isAccessible = true }
+        val lazy = delegateField.get(service) as Lazy<*>
+        assertFalse(lazy.isInitialized())
+    }
+
+    @Test
+    fun resubscribesStickerPanelAfterFinishAndRestartInputView() {
+        start(InputType.TYPE_CLASS_TEXT)
+        val data = awaitUserData()
+        service.onToolbarButton(ToolbarButton.STICKER)
+        val panel = assertNotNull(find(StickerPanelView::class.java))
+        waitUntil { panel.message.text.toString() == "Chưa có sticker nào" }
+
+        service.onFinishInputView(true)
+        val sameInfo = EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }
+        service.onStartInputView(sameInfo, restarting = true)
+        idle()
+
+        seedGif(data)
+        waitUntil { panel.grid.visibility == View.VISIBLE && panel.grid.adapter?.itemCount == 1 }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test
+    fun nullInputConnectionDropsSendWithoutCommitOrShare() {
+        val connection = RecordingConnection(View(service), accept = true)
+        val info = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            packageName = "com.zing.zalo"
+            EditorInfoCompat.setContentMimeTypes(this, arrayOf("image/gif"))
+        }
+        start(mimeTypes = arrayOf("image/gif"), packageName = "com.zing.zalo", connection = connection)
+        val data = awaitUserData()
+        val item = seedGif(data)
+
+        // Gắn EditorInfo nhưng không còn InputConnection: giả lập ô nhập đã tách trước khi gửi.
+        service.onCreateInputMethodInterface().startInput(null, info)
+        idle()
+        assertNotNull(service.currentInputEditorInfo)
+        assertNull(service.currentInputConnection)
+
+        stickerListener().onSendMedia(item)
+        repeat(20) {
+            idle()
+            Thread.sleep(15)
+        }
+
+        assertEquals(0, connection.commitCount)
+        assertNull(shadowOf(ApplicationProvider.getApplicationContext<Application>()).peekNextStartedActivity())
+        assertEquals(0, runBlocking { data.media.findBySha(item.sha256)!! }.useCount)
     }
 }

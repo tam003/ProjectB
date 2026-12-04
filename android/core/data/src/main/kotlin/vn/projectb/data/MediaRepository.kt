@@ -2,6 +2,7 @@ package vn.projectb.data
 
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
@@ -24,9 +25,9 @@ class MediaRepository(
 
     suspend fun markUsed(id: Long) = dao.markUsed(id, clock())
 
-    // Xoá bản ghi trước: bàn phím không bao giờ thấy một ô có bản ghi mà file đã bị xoá dở.
+    // Xoá bản ghi trước: bàn phím không bao giờ thấy một ô có bản ghi mà file đã bị xoá dở. NonCancellable để thoát màn hình ngay vẫn dọn xong file.
     suspend fun delete(item: MediaItem) {
         dao.delete(item.id)
-        withContext(Dispatchers.IO) { fileOf(item).delete() }
+        withContext(NonCancellable + Dispatchers.IO) { fileOf(item).delete() }
     }
 }

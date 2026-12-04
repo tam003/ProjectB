@@ -120,7 +120,12 @@ class MediaImporter(
                 val buffer = ByteArray(BUFFER_BYTES)
                 var total = 0L
                 while (true) {
-                    val read = stream.read(buffer)
+                    val read = try {
+                        stream.read(buffer)
+                    } catch (_: IOException) {
+                        // Lỗi đọc từ nguồn chỉ làm hỏng ảnh này, không chặn cả đợt nhập; lỗi ghi xuống kho vẫn ném ra ngoài.
+                        return CopyResult.UNREADABLE
+                    }
                     if (read < 0) break
                     total += read
                     if (total > MAX_SOURCE_BYTES) return CopyResult.TOO_LARGE

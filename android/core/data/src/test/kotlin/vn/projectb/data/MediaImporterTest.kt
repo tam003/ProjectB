@@ -13,6 +13,8 @@ import android.os.ParcelFileDescriptor
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -20,6 +22,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
@@ -226,5 +229,28 @@ class MediaImporterTest {
         val winnerFile = racingRepo.fileOf(winner)
         assertTrue(winnerFile.isFile, "File của luồng thắng cuộc không được bị xoá")
         assertContentEquals(bytes, winnerFile.readBytes())
+    }
+
+    @Test
+    fun midStreamReadIoExceptionCountsAsUnreadableAndContinuesBatch() = runTest {
+        val failingUri = Uri.parse("content://failing.stream/item")
+        val failingStream = object : InputStream() {
+            private var calls = 0
+            override fun read(): Int = throw IOException("lỗi đọc giữa chừng")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (calls++ == 0) {
+                    b[off] = 'G'.code.toByte()
+                    return 1
+                }
+                throw IOException("lỗi đọc giữa chừng")
+            }
+        }
+        shadowOf(context.contentResolver).registerInputStream(failingUri, failingStream)
+
+        val result = importer.import(listOf(failingUri, raw("ok.gif", gifBytes())))
+        assertEquals(MediaImporter.Result(added = 1, unreadable = 1), result)
+        assertEquals(1, repository.count.first())
+        val names = repository.dir.listFiles().orEmpty().map { it.name }
+        assertTrue(names.all { it.endsWith(".gif") || it.endsWith(".webp") }, names.toString())
     }
 }

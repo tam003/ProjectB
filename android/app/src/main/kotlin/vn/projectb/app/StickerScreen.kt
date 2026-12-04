@@ -74,13 +74,14 @@ fun StickerScreen(media: MediaRepository, importer: MediaImporter, onBack: () ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         importing = true
         scope.launch {
-            result = try {
-                SettingsSummaries.importResult(importer.import(uris))
+            try {
+                result = SettingsSummaries.importResult(importer.import(uris))
             } catch (e: IOException) {
                 Log.w(TAG, "Không nhập được sticker/GIF", e)
-                "Không nhập được: bộ nhớ máy đầy hoặc lỗi ghi file"
+                result = "Không nhập được: bộ nhớ máy đầy hoặc lỗi ghi file"
+            } finally {
+                importing = false
             }
-            importing = false
         }
     }
 
