@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
+import vn.projectb.network.KeyboardApiClient
 import vn.projectb.vietnamese.InputMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -149,6 +150,8 @@ class SettingsRepositoryTest {
         assertEquals(false, settings.soundEnabled)
         assertEquals(SoundPack.SYSTEM.id, settings.soundPack)
         assertEquals(KeyboardSettings.DEFAULT_SOUND_VOLUME, settings.soundVolume)
+        assertEquals(KeyboardApiClient.DEFAULT_BASE_URL, settings.serverBaseUrl)
+        assertEquals(false, settings.wifiOnlyDownload)
     }
 
     @Test
@@ -228,5 +231,32 @@ class SettingsRepositoryTest {
         assertEquals(BuiltInThemes.ID_SYSTEM, sanitized.themeId)
         assertEquals(BuiltInThemes.ID_LIGHT, sanitized.lightThemeId)
         assertEquals(BuiltInThemes.ID_DARK, sanitized.darkThemeId)
+    }
+
+    @Test
+    fun storeSettingsDefaultPersistNormalizeAndRejectInvalidUrls() = runTest {
+        val store = store()
+        val repository = SettingsRepository(store)
+        val defaults = repository.settings.first()
+        assertEquals(KeyboardApiClient.DEFAULT_BASE_URL, defaults.serverBaseUrl)
+        assertFalse(defaults.wifiOnlyDownload)
+
+        repository.update {
+            it.copy(
+                serverBaseUrl = "  https://selfhost.example.vn/  ",
+                wifiOnlyDownload = true,
+            )
+        }
+        val saved = repository.settings.first()
+        assertEquals("https://selfhost.example.vn", saved.serverBaseUrl)
+        assertTrue(saved.wifiOnlyDownload)
+
+        for (badUrl in listOf("file:///etc/passwd", "javascript:alert(1)", "   ", "not-a-url")) {
+            repository.update { it.copy(serverBaseUrl = badUrl) }
+            assertEquals(KeyboardApiClient.DEFAULT_BASE_URL, repository.settings.first().serverBaseUrl, badUrl)
+        }
+
+        store.edit { it[stringPreferencesKey("server_base_url")] = "content://evil/path" }
+        assertEquals(KeyboardApiClient.DEFAULT_BASE_URL, repository.settings.first().serverBaseUrl)
     }
 }

@@ -38,7 +38,9 @@ ksp {
 dependencies {
     api(project(":core:vietnamese"))
     api(project(":core:suggest"))
+    api(project(":core:network"))
     api(libs.kotlinx.coroutines.core)
+    api(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.room.runtime)
@@ -50,4 +52,6 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.room.testing)
+    testImplementation(libs.androidx.work.testing)
+    testImplementation(libs.ktor.client.mock)
 }

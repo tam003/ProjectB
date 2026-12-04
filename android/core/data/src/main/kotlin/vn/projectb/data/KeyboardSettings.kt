@@ -1,5 +1,6 @@
 package vn.projectb.data
 
+import vn.projectb.network.KeyboardApiClient
 import vn.projectb.vietnamese.EngineConfig
 import vn.projectb.vietnamese.InputMethod
 
@@ -39,6 +40,8 @@ data class KeyboardSettings(
     val soundEnabled: Boolean = false,
     val soundPack: String = SoundPack.SYSTEM.id,
     val soundVolume: Int = DEFAULT_SOUND_VOLUME,
+    val serverBaseUrl: String = KeyboardApiClient.DEFAULT_BASE_URL,
+    val wifiOnlyDownload: Boolean = false,
 ) {
     fun toEngineConfig() = EngineConfig(
         method = inputMethod,

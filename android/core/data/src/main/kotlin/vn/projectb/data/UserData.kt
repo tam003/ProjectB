@@ -11,17 +11,21 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * Dữ liệu riêng của người dùng: từ đã học, gõ tắt, emoji gần đây, bộ nhớ tạm, sticker/GIF. Một instance cho cả tiến trình (IME và
- * app cài đặt chạy chung). CSDL nằm ở vùng credential-protected mặc định: chỉ gọi [get] khi
- * `UserManager.isUserUnlocked`, lúc Direct Boot file chưa mở được.
+ * Dữ liệu riêng của người dùng: từ đã học, gõ tắt, emoji gần đây, bộ nhớ tạm, sticker/GIF, bộ và tag.
+ * Một instance cho cả tiến trình (IME và app cài đặt chạy chung). CSDL nằm ở vùng credential-protected mặc định:
+ * chỉ gọi [get] khi `UserManager.isUserUnlocked`, lúc Direct Boot file chưa mở được.
  */
 class UserData private constructor(
+    private val db: KeyboardDatabase,
     val userStore: RoomUserStore,
     val shortcuts: ShortcutRepository,
     val clipboard: ClipboardRepository,
     val emoji: EmojiRepository,
     val media: MediaRepository,
     val themes: ThemeRepository,
+    val packs: PackRepository,
+    val tags: TagRepository,
+    val storage: StorageStatsRepository,
 ) {
     companion object {
         private const val TAG = "UserData"
@@ -33,9 +37,15 @@ class UserData private constructor(
             instance ?: create(context.applicationContext).also { instance = it }
         }
 
+        internal fun resetForTest() = synchronized(this) {
+            instance?.db?.close()
+            instance = null
+        }
+
         @OptIn(ExperimentalCoroutinesApi::class)
         private fun create(context: Context): UserData {
             val db = Room.databaseBuilder(context, KeyboardDatabase::class.java, "keyboard_user.db")
+                .addMigrations(KeyboardDatabase.MIGRATION_4_5)
                 .addCallback(KeyboardDatabase.seedDefaults)
                 .build()
             // Lỗi ghi (đầy bộ nhớ...) chỉ được ghi log: để lọt ra là sập bàn phím.
@@ -47,13 +57,22 @@ class UserData private constructor(
             val store = RoomUserStore(db.learning(), scope, writer) {
                 check(Looper.myLooper() == Looper.getMainLooper()) { "RoomUserStore.load() phải gọi từ luồng chính" }
             }
+            val media = MediaRepository(db.media(), MediaStorage.dir(context))
+            val themes = ThemeRepository(db.themes(), ThemeStorage.dir(context))
+            val packs = PackRepository(db.packs())
+            val tags = TagRepository(db.tags())
+            val storage = StorageStatsRepository(context, media, packs)
             return UserData(
-                store,
-                ShortcutRepository(db.shortcuts()),
-                ClipboardRepository(db.clipboard()),
-                EmojiRepository(db.emoji()),
-                MediaRepository(db.media(), MediaStorage.dir(context)),
-                ThemeRepository(db.themes(), ThemeStorage.dir(context)),
+                db = db,
+                userStore = store,
+                shortcuts = ShortcutRepository(db.shortcuts()),
+                clipboard = ClipboardRepository(db.clipboard()),
+                emoji = EmojiRepository(db.emoji()),
+                media = media,
+                themes = themes,
+                packs = packs,
+                tags = tags,
+                storage = storage,
             )
         }
     }

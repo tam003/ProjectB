@@ -92,6 +92,65 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun migrate4To5PreservesMediaAndThemesAndAddsPackTagTables() {
+        helper.createDatabase(DB, 4).use { db ->
+            db.execSQL(
+                "INSERT INTO media_item(kind, source, localPath, mime, width, height, sizeBytes, sha256, useCount, lastUsedAt, addedAt) " +
+                    "VALUES('STICKER', 'LOCAL_IMPORT', 'old.webp', 'image/webp', 512, 512, 1234, 'sha-old-1', 4, 200, 100)",
+            )
+            db.execSQL(
+                "INSERT INTO custom_theme(id, name, source, isDark, dirName, createdAt, updatedAt) " +
+                    "VALUES('custom:t1', 'Chủ đề cũ', 'USER', 1, 'dir-t1', 10, 20)",
+            )
+        }
+        val db = helper.runMigrationsAndValidate(DB, 5, true, KeyboardDatabase.MIGRATION_4_5)
+        db.query(
+            "SELECT kind, source, localPath, mime, width, height, sizeBytes, sha256, useCount, lastUsedAt, addedAt, " +
+                "name, remoteId, previewUrl, fullUrl, isFavorite FROM media_item WHERE sha256 = 'sha-old-1'",
+        ).use {
+            assertTrue(it.moveToFirst())
+            assertEquals("STICKER", it.getString(0))
+            assertEquals("LOCAL_IMPORT", it.getString(1))
+            assertEquals("old.webp", it.getString(2))
+            assertEquals("image/webp", it.getString(3))
+            assertEquals(512, it.getInt(4))
+            assertEquals(512, it.getInt(5))
+            assertEquals(1234L, it.getLong(6))
+            assertEquals("sha-old-1", it.getString(7))
+            assertEquals(4, it.getInt(8))
+            assertEquals(200L, it.getLong(9))
+            assertEquals(100L, it.getLong(10))
+            assertEquals("", it.getString(11))
+            assertTrue(it.isNull(12))
+            assertTrue(it.isNull(13))
+            assertTrue(it.isNull(14))
+            assertEquals(0, it.getInt(15))
+        }
+        db.query("SELECT name, dirName FROM custom_theme WHERE id = 'custom:t1'").use {
+            assertTrue(it.moveToFirst())
+            assertEquals("Chủ đề cũ", it.getString(0))
+            assertEquals("dir-t1", it.getString(1))
+        }
+        for (table in listOf("pack", "pack_item", "tag", "item_tag")) {
+            db.query("SELECT COUNT(*) FROM $table").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0), table)
+            }
+        }
+        // Xác nhận sau nâng cấp có thể lưu mục đánh dấu online với localPath và sha256 đều NULL.
+        db.execSQL(
+            "INSERT INTO media_item(kind, source, localPath, mime, width, height, sizeBytes, sha256, useCount, lastUsedAt, addedAt, " +
+                "name, remoteId, previewUrl, fullUrl, isFavorite) " +
+                "VALUES('GIF', 'GIPHY', NULL, 'image/gif', 320, 240, 0, NULL, 0, NULL, 300, 'Mèo', 'g-1', 'https://a/p.gif', 'https://a/f.gif', 1)",
+        )
+        db.query("SELECT COUNT(*) FROM media_item").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(2, it.getInt(0))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migration-test.db"
     }

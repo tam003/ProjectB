@@ -15,6 +15,7 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import vn.projectb.network.KeyboardApiClient
 
 class SettingsRepository(private val store: DataStore<Preferences>) {
     val settings: Flow<KeyboardSettings> = store.data.map { it.toSettings() }.distinctUntilChanged()
@@ -79,6 +80,8 @@ private object Keys {
     val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
     val SOUND_PACK = stringPreferencesKey("sound_pack")
     val SOUND_VOLUME = intPreferencesKey("sound_volume")
+    val SERVER_BASE_URL = stringPreferencesKey("server_base_url")
+    val WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("wifi_only_download")
 }
 
 // Giá trị ngoài khoảng (file sửa tay, phiên bản cũ) được kéo về khoảng hợp lệ khi đọc, không làm hỏng bàn phím.
@@ -121,6 +124,9 @@ private fun Preferences.toSettings(): KeyboardSettings {
         soundPack = soundPackOrDefault(this[Keys.SOUND_PACK], defaults.soundPack),
         soundVolume = (this[Keys.SOUND_VOLUME] ?: defaults.soundVolume)
             .coerceIn(KeyboardSettings.MIN_SOUND_VOLUME, KeyboardSettings.MAX_SOUND_VOLUME),
+        serverBaseUrl = this[Keys.SERVER_BASE_URL]?.let { KeyboardApiClient.normalizeBaseUrl(it) }
+            ?: defaults.serverBaseUrl,
+        wifiOnlyDownload = this[Keys.WIFI_ONLY_DOWNLOAD] ?: defaults.wifiOnlyDownload,
     )
 }
 
@@ -177,4 +183,7 @@ private fun MutablePreferences.write(settings: KeyboardSettings) {
     this[Keys.SOUND_ENABLED] = settings.soundEnabled
     this[Keys.SOUND_PACK] = settings.soundPack
     this[Keys.SOUND_VOLUME] = settings.soundVolume
+    this[Keys.SERVER_BASE_URL] = KeyboardApiClient.normalizeBaseUrl(settings.serverBaseUrl)
+        ?: KeyboardApiClient.DEFAULT_BASE_URL
+    this[Keys.WIFI_ONLY_DOWNLOAD] = settings.wifiOnlyDownload
 }

@@ -201,7 +201,10 @@ class ThemeRepository(
         }
     }
 
-    suspend fun importKbTheme(input: InputStream): ImportThemeResult = withContext(io) {
+    suspend fun importKbTheme(
+        input: InputStream,
+        source: String = ThemeSource.IMPORTED,
+    ): ImportThemeResult = withContext(io) {
         when (val read = KbThemeArchive.read(input)) {
             is KbThemeReadResult.Error -> ImportThemeResult.Error(read.reason)
             is KbThemeReadResult.Success -> {
@@ -220,7 +223,7 @@ class ThemeRepository(
                     null
                 }
                 try {
-                    val saved = saveNew(read.spec, imageBytes, ThemeSource.IMPORTED)
+                    val saved = saveNew(read.spec, imageBytes, source)
                     ImportThemeResult.Success(saved)
                 } catch (_: IOException) {
                     ImportThemeResult.Error("Không lưu được chủ đề vào bộ nhớ")
