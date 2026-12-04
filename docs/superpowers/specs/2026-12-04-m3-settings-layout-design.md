@@ -88,7 +88,7 @@ Mỗi màn hình con có thanh trên với nút quay lại và tên nhóm. Nội
   - "Một tay": nút chọn ba ô Trái / Tắt / Phải.
   - Nút "Khôi phục mặc định" cho riêng các mục của màn hình này.
 - **Phím**
-  - "Hàng số trên bàn phím chữ" (công tắc; ghi chú: kiểu gõ VNI luôn có hàng số).
+  - "Hàng số trên bàn phím chữ" (công tắc). Chỉ tắt được khi kiểu gõ là Telex hoặc VIQR; khi kiểu gõ là VNI, công tắc hiện bật và bị khoá, kèm ghi chú "Kiểu gõ VNI dùng số để bỏ dấu nên luôn có hàng số" (người dùng chốt).
   - "Hiện số và ký hiệu ở góc phím" (đã có, chuyển từ `SetupScreen`).
   - "Thời gian nhấn giữ" (đã có).
   - Dòng chữ nhỏ mô tả cử chỉ (đã có).
@@ -122,6 +122,7 @@ Ba giá trị trong `KeyboardSettings` (4.6) áp vào `KeyboardView`:
 - phần thanh trên cùng cộng các hàng phím (không tính khoảng đệm thanh điều hướng) không vượt quá 50% chiều cao cửa sổ, ở cả màn hình dọc và ngang;
 - hàng phím không thấp hơn 36dp khi dọc, 30dp khi ngang;
 - nếu hai điều trên mâu thuẫn (màn hình quá thấp) thì giữ mức tối thiểu;
+- giới hạn 50% chỉ chặn phần tăng thêm: không bao giờ kéo hàng thấp hơn chiều cao mặc định (100%). Điện thoại nằm ngang thấp (khoảng 360dp) ở mức mặc định đã hơi quá 50%; bàn phím của người không chỉnh gì giữ nguyên như M2b (quyết định của Claude khi viết kế hoạch, để không phá các kiểm tra chiều cao hiện có);
 - số hàng tính theo bố cục đang hiện (5 hàng khi có hàng số), nên cùng một phần trăm có thể cho hàng thấp hơn ở VNI;
 - app cài đặt không báo việc kẹp: trên máy nhỏ, kéo thanh trượt quá một mức thì bàn phím không cao thêm nữa, khung xem trước cho thấy đúng điều đó vì dùng cùng hàm.
 
