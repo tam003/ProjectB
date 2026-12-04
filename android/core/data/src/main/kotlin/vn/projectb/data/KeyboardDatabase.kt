@@ -1,5 +1,6 @@
 package vn.projectb.data
 
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
@@ -22,15 +23,40 @@ data class PersonalWord(@PrimaryKey val word: String, val blocked: Boolean)
 @Entity(tableName = "shortcut")
 data class ShortcutEntity(@PrimaryKey val abbreviation: String, val expansion: String)
 
+/** [emoji] là đúng chuỗi đã chèn (kể cả màu da). */
+@Entity(tableName = "recent_emoji")
+data class RecentEmoji(@PrimaryKey val emoji: String, val usedAt: Long)
+
+/** Màu da người dùng chọn lần gần nhất cho emoji [base]. */
+@Entity(tableName = "emoji_tone")
+data class EmojiTone(@PrimaryKey val base: String, val toned: String)
+
+// text là duy nhất: chép lại cùng chữ chỉ đưa mục cũ lên đầu, không thêm bản trùng.
+@Entity(tableName = "clipboard_item", indices = [Index(value = ["text"], unique = true)])
+data class ClipboardItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val text: String,
+    val pinned: Boolean,
+    val createdAt: Long,
+)
+
 @Database(
-    entities = [LearnedUnigram::class, LearnedBigram::class, PersonalWord::class, ShortcutEntity::class],
-    version = 1,
+    entities = [
+        LearnedUnigram::class, LearnedBigram::class, PersonalWord::class, ShortcutEntity::class,
+        RecentEmoji::class, EmojiTone::class, ClipboardItem::class,
+    ],
+    version = 2,
     exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 abstract class KeyboardDatabase : RoomDatabase() {
     abstract fun learning(): LearningDao
 
     abstract fun shortcuts(): ShortcutDao
+
+    abstract fun emoji(): EmojiDao
+
+    abstract fun clipboard(): ClipboardDao
 
     companion object {
         /** Lần đầu tạo CSDL thì chép danh sách gõ tắt mặc định; từ đó người dùng sửa, xoá tuỳ ý. */

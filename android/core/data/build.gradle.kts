@@ -15,7 +15,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    // MigrationTestHelper đọc schema đã xuất (schemas/<lớp CSDL>/<phiên bản>.json) như asset của test.
+    sourceSets {
+        getByName("test").assets.srcDir("$projectDir/schemas")
+    }
 }
+
+// KSP xuất schema vào schemas/ không qua output mặc định của task asset nên phải nối phụ thuộc rõ để lần chạy đầu đã đóng gói 2.json.
+tasks.matching { it.name == "mergeDebugUnitTestAssets" }.configureEach { dependsOn("kspDebugKotlin") }
+tasks.matching { it.name == "mergeReleaseUnitTestAssets" }.configureEach { dependsOn("kspReleaseKotlin") }
 
 kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
@@ -39,4 +47,5 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room.testing)
 }
