@@ -59,4 +59,20 @@ class FakeEditorTest {
         editor.replaceBeforeCursor(1, "")
         assertEquals("the ", editor.text)
     }
+
+    @Test
+    fun cursorKeysMoveAndEditsAreRecorded() {
+        val editor = FakeEditor("abc")
+        editor.pressCursorKey(CursorKey.LEFT, select = false)
+        editor.pressCursorKey(CursorKey.LEFT, select = false)
+        editor.commit("X")
+        assertEquals("aXbc", editor.text)
+        editor.pressCursorKey(CursorKey.END, select = false)
+        editor.commit("!")
+        assertEquals("aXbc!", editor.text)
+        editor.pressCursorKey(CursorKey.HOME, select = true)
+        assertEquals(listOf(CursorKey.LEFT to false, CursorKey.LEFT to false, CursorKey.END to false, CursorKey.HOME to true), editor.cursorKeys)
+        editor.performEdit(EditAction.COPY)
+        assertEquals(listOf(EditAction.COPY), editor.edits)
+    }
 }

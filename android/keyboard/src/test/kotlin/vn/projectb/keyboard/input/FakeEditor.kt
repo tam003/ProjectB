@@ -16,6 +16,11 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
     var enterCount = 0
         private set
 
+    /** Các phím di chuyển đã gửi, kèm cờ chọn. */
+    val cursorKeys = mutableListOf<Pair<CursorKey, Boolean>>()
+
+    val edits = mutableListOf<EditAction>()
+
     /** Số lần đọc qua IPC mà `ImeEditor` thật sẽ làm (đọc chữ quanh con trỏ, đọc vùng chọn khi xoá lùi). */
     var reads = 0
 
@@ -97,6 +102,24 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
 
     override fun performEnter() {
         enterCount++
+    }
+
+    // Ô nhập giả không có vùng chọn: phím kèm chọn chỉ được ghi lại, không dời con trỏ.
+    override fun pressCursorKey(key: CursorKey, select: Boolean) {
+        check(composeStart < 0) { "pressCursorKey khi còn vùng soạn '$composing'" }
+        cursorKeys += key to select
+        if (select) return
+        when (key) {
+            CursorKey.LEFT -> moveCursor(maxOf(0, cursor - 1))
+            CursorKey.RIGHT -> moveCursor(minOf(buffer.length, cursor + 1))
+            CursorKey.HOME -> moveCursor(0)
+            CursorKey.END -> moveCursor(buffer.length)
+            CursorKey.UP, CursorKey.DOWN -> Unit
+        }
+    }
+
+    override fun performEdit(action: EditAction) {
+        edits += action
     }
 
     override fun textBeforeCursor(n: Int): String? {

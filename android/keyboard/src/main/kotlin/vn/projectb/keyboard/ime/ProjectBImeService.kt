@@ -30,7 +30,9 @@ import kotlinx.coroutines.launch
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
+import vn.projectb.keyboard.input.CursorKey
 import vn.projectb.keyboard.input.CursorTracker
+import vn.projectb.keyboard.input.EditAction
 import vn.projectb.keyboard.input.EditorPort
 import vn.projectb.keyboard.input.FieldPolicy
 import vn.projectb.keyboard.input.Graphemes
@@ -463,6 +465,36 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
             } else {
                 sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
             }
+            cursor.onUnknownEdit()
+        }
+
+        override fun pressCursorKey(key: CursorKey, select: Boolean) {
+            val ic = currentInputConnection ?: return
+            val code = when (key) {
+                CursorKey.LEFT -> KeyEvent.KEYCODE_DPAD_LEFT
+                CursorKey.RIGHT -> KeyEvent.KEYCODE_DPAD_RIGHT
+                CursorKey.UP -> KeyEvent.KEYCODE_DPAD_UP
+                CursorKey.DOWN -> KeyEvent.KEYCODE_DPAD_DOWN
+                CursorKey.HOME -> KeyEvent.KEYCODE_MOVE_HOME
+                CursorKey.END -> KeyEvent.KEYCODE_MOVE_END
+            }
+            val meta = if (select) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
+            val now = SystemClock.uptimeMillis()
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta))
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, meta))
+            // Con trỏ đi bao xa do ô nhập quyết (theo cụm chữ, theo dòng): chờ onUpdateSelection báo lại.
+            cursor.onUnknownEdit()
+        }
+
+        override fun performEdit(action: EditAction) {
+            val ic = currentInputConnection ?: return
+            val id = when (action) {
+                EditAction.SELECT_ALL -> android.R.id.selectAll
+                EditAction.COPY -> android.R.id.copy
+                EditAction.CUT -> android.R.id.cut
+                EditAction.PASTE -> android.R.id.paste
+            }
+            ic.performContextMenuAction(id)
             cursor.onUnknownEdit()
         }
 

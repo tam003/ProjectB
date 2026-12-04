@@ -1,5 +1,11 @@
 package vn.projectb.keyboard.input
 
+/** Phím di chuyển con trỏ gửi tới ô nhập như phím thật (DPAD, Home, End). */
+enum class CursorKey { LEFT, RIGHT, UP, DOWN, HOME, END }
+
+/** Lệnh sửa văn bản của ô nhập (menu ngữ cảnh). */
+enum class EditAction { SELECT_ALL, COPY, CUT, PASTE }
+
 /** Phần của ô nhập mà bộ soạn từ cần. Tách khỏi `InputConnection` để test được trên JVM. */
 interface EditorPort {
     fun setComposing(text: String)
@@ -50,6 +56,14 @@ interface EditorPort {
      * Không đọc chữ quanh con trỏ trong [block]: có ô nhập (Chromium) trả chữ cũ khi đang gộp lệnh.
      */
     fun batchEdit(block: () -> Unit)
+
+    /**
+     * Gửi phím di chuyển như bàn phím thật: ô nhập tự đi theo cụm chữ (không cắt đôi emoji), theo dòng, và [select]
+     * (giữ Shift) thì mở rộng vùng chọn. Chỉ gọi khi không có vùng soạn.
+     */
+    fun pressCursorKey(key: CursorKey, select: Boolean)
+
+    fun performEdit(action: EditAction)
 
     companion object {
         // Đủ cho cụm emoji dài nhất hay gặp (gia đình nhiều người kèm màu da).
