@@ -1,0 +1,174 @@
+package vn.projectb.data
+
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.media.ExifInterface
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowContentResolver
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MediaImporterTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private lateinit var db: KeyboardDatabase
+    private lateinit var repository: MediaRepository
+    private lateinit var importer: MediaImporter
+    private lateinit var sources: File
+
+    @Before
+    fun open() {
+        db = Room.inMemoryDatabaseBuilder(context, KeyboardDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor { it.run() }
+            .setTransactionExecutor { it.run() }
+            .build()
+        val dir = File(context.cacheDir, "media-import-test").apply { deleteRecursively() }
+        repository = MediaRepository(db.media(), dir) { 42L }
+        // Dispatchers.Unconfined: chạy ngay trên luồng test, Room in-memory ở trên cũng chạy đồng bộ.
+        importer = MediaImporter(context.contentResolver, repository, clock = { 42L }, io = Dispatchers.Unconfined)
+        sources = File(context.cacheDir, "import-sources").apply { deleteRecursively(); mkdirs() }
+    }
+
+    @After
+    fun close() = db.close()
+
+    private fun png(name: String, width: Int, height: Int): Uri {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val file = File(sources, name)
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        return Uri.fromFile(file)
+    }
+
+    private fun raw(name: String, bytes: ByteArray): Uri = Uri.fromFile(File(sources, name).apply { writeBytes(bytes) })
+
+    private fun gifBytes(extra: Int = 0): ByteArray =
+        "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(10, 0, 20, 0) + ByteArray(40 + extra) { 7 }
+
+    @Test
+    fun largeStaticImageBecomesWebpWithLongestSide512() = runTest {
+        val result = importer.import(listOf(png("big.png", 1024, 768)))
+        assertEquals(MediaImporter.Result(added = 1), result)
+        val item = repository.items.first().single()
+        assertEquals(MediaKind.STICKER, item.kind)
+        assertEquals("image/webp", item.mime)
+        assertEquals(512 to 384, item.width to item.height)
+        val file = repository.fileOf(item)
+        assertEquals("${item.sha256}.webp", file.name)
+        val head = file.readBytes().copyOf(12)
+        assertEquals("RIFF", String(head, 0, 4, Charsets.US_ASCII))
+        assertEquals("WEBP", String(head, 8, 4, Charsets.US_ASCII))
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        assertEquals(512, bounds.outWidth)
+    }
+
+    @Test
+    fun smallStaticImageKeepsItsSize() = runTest {
+        importer.import(listOf(png("small.png", 200, 100)))
+        val item = repository.items.first().single()
+        assertEquals(200 to 100, item.width to item.height)
+    }
+
+    @Test
+    fun gifIsStoredByteForByte() = runTest {
+        val bytes = gifBytes()
+        importer.import(listOf(raw("a.gif", bytes)))
+        val item = repository.items.first().single()
+        assertEquals(MediaKind.GIF, item.kind)
+        assertEquals("image/gif", item.mime)
+        assertEquals(10 to 20, item.width to item.height)
+        assertEquals(bytes.size.toLong(), item.sizeBytes)
+        assertContentEquals(bytes, repository.fileOf(item).readBytes())
+    }
+
+    @Test
+    fun gifOver8MbIsSkipped() = runTest {
+        val result = importer.import(listOf(raw("huge.gif", gifBytes(extra = MediaImporter.MAX_ANIMATED_BYTES.toInt()))))
+        assertEquals(MediaImporter.Result(tooLarge = 1), result)
+        assertEquals(0, repository.count.first())
+    }
+
+    @Test
+    fun importingTheSameImageTwiceCountsAsAlreadyThere() = runTest {
+        val uri = raw("a.gif", gifBytes())
+        importer.import(listOf(uri))
+        assertEquals(MediaImporter.Result(duplicates = 1), importer.import(listOf(uri)))
+        assertEquals(1, repository.count.first())
+    }
+
+    @Test
+    fun unreadableInputIsSkippedAndNoTempFileStays() = runTest {
+        val result = importer.import(
+            listOf(raw("junk.png", "không phải ảnh".toByteArray()), Uri.fromFile(File(sources, "missing.gif")), raw("ok.gif", gifBytes())),
+        )
+        assertEquals(MediaImporter.Result(added = 1, unreadable = 2), result)
+        val names = repository.dir.listFiles().orEmpty().map { it.name }
+        assertTrue(names.all { it.endsWith(".gif") || it.endsWith(".webp") }, names.toString())
+    }
+
+    @Test
+    fun extremeAspectRatioClampsScaledDimensionToAtLeastOne() = runTest {
+        val result = importer.import(listOf(png("banner.png", 1025, 1)))
+        assertEquals(MediaImporter.Result(added = 1), result)
+        val item = repository.items.first().single()
+        assertEquals(512 to 1, item.width to item.height)
+    }
+
+    @Test
+    fun exifOrientationRotatesAndFlipsStaticImage() = runTest {
+        val bitmap = Bitmap.createBitmap(20, 10, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        val file = File(sources, "rotated.jpg")
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        bitmap.recycle()
+        ExifInterface(file.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_TRANSPOSE.toString())
+            saveAttributes()
+        }
+
+        val result = importer.import(listOf(Uri.fromFile(file)))
+        assertEquals(MediaImporter.Result(added = 1), result)
+        val item = repository.items.first().single()
+        assertEquals(10 to 20, item.width to item.height)
+    }
+
+    @Test
+    fun illegalArgumentFromResolverCountsAsUnreadable() = runTest {
+        val provider = object : ContentProvider() {
+            override fun onCreate() = true
+            override fun query(uri: Uri, p: Array<out String>?, s: String?, sa: Array<out String>?, so: String?): Cursor? = null
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? = throw IllegalArgumentException("bad uri")
+        }
+        ShadowContentResolver.registerProviderInternal("bad.illegal", provider)
+        val result = importer.import(listOf(Uri.parse("content://bad.illegal/item")))
+        assertEquals(MediaImporter.Result(unreadable = 1), result)
+        assertEquals(0, repository.count.first())
+    }
+}
