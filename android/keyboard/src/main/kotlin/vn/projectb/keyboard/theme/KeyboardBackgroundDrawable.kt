@@ -40,12 +40,13 @@ class KeyboardBackgroundDrawable(
 
     /** Đặt ảnh xem trước trực tiếp (dùng trong Trình tạo theme khi ảnh chưa lưu xuống đĩa). */
     fun setPreviewBitmap(bitmap: Bitmap?) {
-        if (loadedBitmap === bitmap) return
+        if (loadedBitmap === bitmap && pendingJob == null && loadedKey == null) return
+        val changed = loadedBitmap !== bitmap
         pendingJob?.cancel()
         pendingJob = null
         loadedBitmap = bitmap
         loadedKey = null
-        invalidateSelf()
+        if (changed) invalidateSelf()
     }
 
     override fun onBoundsChange(bounds: Rect) {
@@ -64,7 +65,6 @@ class KeyboardBackgroundDrawable(
         when (bg.type) {
             ThemeBackgroundType.SOLID -> drawSolid(canvas, b, bg.color)
             ThemeBackgroundType.GRADIENT -> {
-                if (shader == null) shader = createGradient(b, bg.color, bg.gradientEnd, bg.gradientAngle)
                 fillPaint.shader = shader
                 fillPaint.alpha = drawableAlpha
                 canvas.drawRect(b, fillPaint)
@@ -127,8 +127,17 @@ class KeyboardBackgroundDrawable(
         }
         if (bg.type != ThemeBackgroundType.IMAGE) return
 
-        val file = bg.imageFile ?: return
-        val c = cache ?: return
+        val file = bg.imageFile
+        val c = cache
+        if (file == null || c == null) {
+            pendingJob?.cancel()
+            pendingJob = null
+            if (loadedKey != null) {
+                loadedKey = null
+                loadedBitmap = null
+            }
+            return
+        }
         val key = BackgroundBitmapCache.CacheKey(file.path, bg.updatedAt, b.width(), b.height(), bg.blurRadius)
         if (key == loadedKey && loadedBitmap?.isRecycled == false) return
         // Khi đổi sang ảnh khác thì xoá ảnh cũ ngay; nếu chỉ đổi kích thước cùng tệp thì giữ tạm để đỡ chớp.
@@ -147,6 +156,7 @@ class KeyboardBackgroundDrawable(
         loadedKey = key
         pendingJob = c.request(file, bg.updatedAt, b.width(), b.height(), bg.blurRadius) { bmp ->
             if (loadedKey == key) {
+                pendingJob = null
                 loadedBitmap = bmp
                 invalidateSelf()
             }

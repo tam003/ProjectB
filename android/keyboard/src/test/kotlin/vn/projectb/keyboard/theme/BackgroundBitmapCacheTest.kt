@@ -307,6 +307,73 @@ class BackgroundBitmapCacheTest {
         scope.cancel()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun switchingToPreviewThemeAndClearingPreviewCancelsInFlightLoadAndDropsOldFileBitmap() {
+        val file = createPngFile("old_theme.png", 200, 100, Color.RED)
+        val io = StandardTestDispatcher()
+        val main = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + io)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = io, main = main)
+        val drawable = KeyboardBackgroundDrawable(cache)
+        drawable.setBounds(0, 0, 120, 60)
+
+        val fileTheme = ResolvedKeyboardTheme.fromSpec(
+            "custom:old",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(
+                    type = ThemeBackgroundType.IMAGE,
+                    color = "#FF000000",
+                    imageFile = file.name,
+                    blurRadius = 0,
+                    dimAlpha = 0,
+                ),
+            ),
+            imageFile = file,
+            updatedAt = 1L,
+        )
+        val previewTheme = ResolvedKeyboardTheme.fromSpec(
+            "draft",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(
+                    type = ThemeBackgroundType.IMAGE,
+                    color = "#FF112233",
+                    dimAlpha = 0,
+                ),
+            ),
+            imageFile = null,
+            hasPreviewBitmap = true,
+        )
+
+        // Bắt đầu nạp ảnh nền bất đồng bộ (chưa chạy io/main), rồi đổi sang theme preview và đặt preview = null.
+        drawable.setTheme(fileTheme)
+        drawable.setTheme(previewTheme)
+        drawable.setPreviewBitmap(null)
+
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+
+        val canvasBitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(canvasBitmap)
+        drawable.draw(canvas)
+        assertEquals(0xFF112233.toInt(), canvasBitmap.getPixel(60, 30))
+
+        // Nếu theme cũ đã nạp xong bitmap vào cache, khi chuyển sang previewTheme (imageFile == null)
+        // cũng phải xoá bitmap cũ của file để vẽ màu dự phòng thay vì ảnh của theme cũ.
+        drawable.setTheme(fileTheme)
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+        drawable.draw(canvas)
+        assertEquals(Color.RED, canvasBitmap.getPixel(60, 30))
+
+        drawable.setTheme(previewTheme)
+        drawable.draw(canvas)
+        assertEquals(0xFF112233.toInt(), canvasBitmap.getPixel(60, 30))
+
+        canvasBitmap.recycle()
+        scope.cancel()
+    }
+
     private fun createPngFile(name: String, width: Int, height: Int, color: Int): File {
         val file = File(tmp.root, name)
         val src = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
