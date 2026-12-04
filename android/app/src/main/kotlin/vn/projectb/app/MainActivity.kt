@@ -16,7 +16,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import vn.projectb.data.SettingsRepository
@@ -35,19 +34,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) {
-                    var showShortcuts by rememberSaveable { mutableStateOf(false) }
-                    if (showShortcuts) {
-                        ShortcutScreen(repository = userData.shortcuts, onBack = { showShortcuts = false })
-                    } else {
-                        SetupScreen(
-                            step = setupStep,
-                            repository = repository,
-                            userData = userData,
-                            onOpenImeSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
-                            onShowImePicker = { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
-                            onOpenShortcuts = { showShortcuts = true },
-                        )
-                    }
+                    ProjectBApp(
+                        setupStep = setupStep,
+                        repository = repository,
+                        userData = userData,
+                        actions = AppActions(
+                            openImeSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
+                            showImePicker = { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
+                        ),
+                    )
                 }
             }
         }
