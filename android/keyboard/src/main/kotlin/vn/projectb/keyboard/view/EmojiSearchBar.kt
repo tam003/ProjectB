@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import vn.projectb.keyboard.R
 import vn.projectb.keyboard.input.Graphemes
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 /** Ô tìm emoji ở thanh trên cùng. Giữ chuỗi tìm ở đây: chữ gõ vào ô này không đi qua ô nhập của app. */
 class EmojiSearchBar(context: Context) : LinearLayout(context) {
@@ -25,7 +26,7 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
     var query: String = ""
         private set
 
-    private val palette = KeyboardPalette.of(context)
+    private var theme = ResolvedKeyboardTheme.default(context)
     private val barHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
     private val queryView = TextView(context).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -37,7 +38,7 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
     private val adapter = EmojiCellAdapter(
         cellWidth = barHeight,
         cellHeight = barHeight,
-        textColor = palette.text,
+        textColor = theme.topBarText,
         onClick = { listener?.onSearchResultPicked(it) },
     ).apply { textSizeSp = 22f }
 
@@ -53,17 +54,23 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
         text = "✕"
         contentDescription = "Đóng tìm emoji"
         gravity = Gravity.CENTER
-        setTextColor(palette.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         setOnClickListener { listener?.onSearchClosed() }
     }
 
     init {
         orientation = HORIZONTAL
-        setBackgroundColor(palette.background)
         addView(queryView, LayoutParams(0, barHeight, 2f))
         addView(results, LayoutParams(0, barHeight, 5f))
         addView(closeButton, LayoutParams(barHeight, barHeight))
+        setTheme(theme)
+    }
+
+    fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        theme = newTheme
+        setBackgroundColor(newTheme.topBarBg)
+        closeButton.setTextColor(newTheme.topBarText)
+        adapter.setTextColor(newTheme.topBarText)
         showQuery()
     }
 
@@ -93,10 +100,10 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
     private fun showQuery() {
         if (query.isEmpty()) {
             queryView.text = "🔍 Tìm emoji"
-            queryView.setTextColor(palette.hint)
+            queryView.setTextColor(theme.hint)
         } else {
             queryView.text = "🔍 $query"
-            queryView.setTextColor(palette.text)
+            queryView.setTextColor(theme.topBarText)
         }
     }
 }

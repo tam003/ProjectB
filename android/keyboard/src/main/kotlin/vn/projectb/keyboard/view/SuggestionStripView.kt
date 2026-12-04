@@ -13,6 +13,8 @@ import android.view.View
 import androidx.annotation.VisibleForTesting
 import androidx.core.view.ViewCompat
 import vn.projectb.keyboard.R
+import vn.projectb.keyboard.theme.FontCatalog
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import vn.projectb.suggest.Suggestion
 
 /** Thanh gợi ý 3 ô phía trên bàn phím. Không có gợi ý thì service cho thanh công cụ thay chỗ (xem [TopBarMode]). */
@@ -32,14 +34,14 @@ class SuggestionStripView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val stripHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
     private val padding = 8f * density
-    private val palette = KeyboardPalette.of(context)
+    private var theme = ResolvedKeyboardTheme.default(context)
     private val labelSize = 16f * density
 
     // Không viết 16f * density trong apply: TextPaint có trường density riêng (mặc định 1) nên chữ chỉ còn 16px.
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         textSize = labelSize
-        color = palette.text
+        color = theme.topBarText
     }
     private val boldPaint = TextPaint(textPaint).apply { typeface = Typeface.DEFAULT_BOLD }
 
@@ -66,6 +68,17 @@ class SuggestionStripView(context: Context) : View(context) {
         }
     }
 
+    fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        theme = newTheme
+        val tf = FontCatalog.typeface(context, newTheme.fontId)
+        textPaint.color = newTheme.topBarText
+        textPaint.typeface = tf
+        boldPaint.color = newTheme.topBarText
+        boldPaint.typeface = Typeface.create(tf, Typeface.BOLD)
+        updateLabels()
+        invalidate()
+    }
+
     fun setSuggestions(suggestions: List<Suggestion>) {
         val arranged = SuggestionSlots.arrange(suggestions)
         if (arranged == slots) return
@@ -88,18 +101,18 @@ class SuggestionStripView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(palette.background)
+        canvas.drawColor(theme.topBarBg)
         if (slots.all { it == null }) return
         val slotWidth = width / SuggestionSlots.COUNT.toFloat()
         val baseline = height / 2f - (textPaint.descent() + textPaint.ascent()) / 2
         for (i in slots.indices) {
             val left = i * slotWidth
             if (i == pressedSlot) {
-                fillPaint.color = palette.pressed
+                fillPaint.color = theme.pressed
                 canvas.drawRect(left, 0f, left + slotWidth, height.toFloat(), fillPaint)
             }
             if (i > 0) {
-                fillPaint.color = palette.divider
+                fillPaint.color = theme.divider
                 canvas.drawRect(left - density / 2, height * 0.25f, left + density / 2, height * 0.75f, fillPaint)
             }
             val label = labels[i] ?: continue

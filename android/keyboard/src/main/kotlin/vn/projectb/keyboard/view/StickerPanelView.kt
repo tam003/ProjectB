@@ -1,5 +1,6 @@
 package vn.projectb.keyboard.view
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.drawable.Animatable
 import android.util.TypedValue
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Job
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
 import vn.projectb.keyboard.media.ThumbnailCache
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 /** Bảng sticker/GIF thay chỗ vùng phím: lưới ảnh, chạm để gửi (spec §4.1). */
 class StickerPanelView(
@@ -41,9 +43,16 @@ class StickerPanelView(
     var listener: Listener? = null
 
     private val density = resources.displayMetrics.density
-    private val palette = KeyboardPalette.of(context)
+    private var theme = ResolvedKeyboardTheme.default(context)
     private val adapter = CellAdapter()
     private val layoutManager = GridLayoutManager(context, MIN_COLUMNS)
+
+    private val titleView = TextView(context).apply {
+        text = "Sticker và GIF"
+        gravity = Gravity.CENTER_VERTICAL
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        setPadding((12 * density).toInt(), 0, 0, 0)
+    }
 
     @VisibleForTesting
     internal val grid = RecyclerView(context).apply {
@@ -55,7 +64,6 @@ class StickerPanelView(
     @VisibleForTesting
     internal val message = TextView(context).apply {
         gravity = Gravity.CENTER
-        setTextColor(palette.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         val pad = (24 * density).toInt()
         setPadding(pad, 0, pad, 0)
@@ -81,15 +89,7 @@ class StickerPanelView(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(palette.background)
-        val title = TextView(context).apply {
-            text = "Sticker và GIF"
-            gravity = Gravity.CENTER_VERTICAL
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setPadding((12 * density).toInt(), 0, 0, 0)
-        }
-        addView(title, LayoutParams(LayoutParams.MATCH_PARENT, (HEADER_DP * density).toInt()))
+        addView(titleView, LayoutParams(LayoutParams.MATCH_PARENT, (HEADER_DP * density).toInt()))
         val middle = FrameLayout(context).apply {
             addView(grid, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(emptyBox, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -102,7 +102,21 @@ class StickerPanelView(
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
+        setTheme(theme)
         showMessage(null)
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        theme = newTheme
+        setBackgroundColor(newTheme.panelScrim)
+        titleView.setTextColor(newTheme.text)
+        message.setTextColor(newTheme.text)
+        for (btn in listOf(openAppButton, alphabetButton, backspaceButton)) {
+            btn.setTextColor(newTheme.functionText)
+            btn.setBackgroundColor(newTheme.effectiveFunctionKeyFill)
+        }
+        adapter.notifyDataSetChanged()
     }
 
     /** Kho trống thì hiện lời mời mở app để nhập. */
@@ -148,9 +162,7 @@ class StickerPanelView(
         text = label
         contentDescription = description
         gravity = Gravity.CENTER
-        setTextColor(palette.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-        setBackgroundColor(palette.functionKey)
         setOnClickListener { onClick() }
     }
 
@@ -207,7 +219,7 @@ class StickerPanelView(
             val error = TextView(parent.context).apply {
                 text = "⚠"
                 gravity = Gravity.CENTER
-                setTextColor(palette.hint)
+                setTextColor(theme.hint)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 visibility = View.GONE
             }
@@ -227,6 +239,7 @@ class StickerPanelView(
             // Dừng ảnh động trước khi gỡ drawable phòng trường hợp gán lại tại chỗ (không qua recycle).
             holder.animate(false)
             holder.image.setImageDrawable(null)
+            holder.error.setTextColor(theme.hint)
             holder.error.visibility = View.GONE
             holder.missing = false
             holder.boundId = item.id

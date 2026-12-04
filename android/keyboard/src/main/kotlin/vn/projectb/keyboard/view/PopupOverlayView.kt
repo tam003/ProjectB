@@ -10,6 +10,8 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.annotation.VisibleForTesting
 import vn.projectb.keyboard.layout.PopupLayout
+import vn.projectb.keyboard.theme.FontCatalog
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 /**
  * Lớp phủ trên cả thanh trên cùng và bàn phím, vẽ bảng ô nổi (bảng nhấn giữ, chọn màu da, thao tác mục bộ nhớ tạm).
@@ -24,11 +26,11 @@ class PopupOverlayView(context: Context) : View(context) {
     private var onPick: ((Int) -> Unit)? = null
 
     private val density = resources.displayMetrics.density
-    private val palette = KeyboardPalette.of(context)
+    private var theme = ResolvedKeyboardTheme.default(context)
     private val bigText = 22f * density
     private val smallText = 15f * density
     private val gap = 2f * density
-    private val radius = 6f * density
+    private var radius = theme.cornerRadiusDp * density
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
@@ -36,6 +38,13 @@ class PopupOverlayView(context: Context) : View(context) {
     private val there = IntArray(2)
 
     val isShowing: Boolean get() = layout != null
+
+    fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        theme = newTheme
+        radius = newTheme.cornerRadiusDp * density
+        textPaint.typeface = FontCatalog.typeface(context, newTheme.fontId)
+        invalidate()
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // Cha (FrameLayout gốc của IME) là WRAP_CONTENT nên đo lượt đầu bằng AT_MOST: dùng getDefaultSize sẽ nở hết
@@ -95,15 +104,15 @@ class PopupOverlayView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         val l = layout ?: return
         rect.set(offsetX + l.left - gap, offsetY + l.top - gap, offsetX + l.left + l.width + gap, offsetY + l.top + l.height + gap)
-        fill.color = palette.divider
+        fill.color = theme.divider
         canvas.drawRoundRect(rect, radius, radius, fill)
         for (i in l.labels.indices) {
             val cell = l.cell(i)
             rect.set(offsetX + cell.left + gap, offsetY + cell.top + gap, offsetX + cell.right - gap, offsetY + cell.bottom - gap)
-            fill.color = if (i == selected) palette.accent else palette.key
+            fill.color = if (i == selected) theme.popupAccent else theme.popupBg
             canvas.drawRoundRect(rect, radius, radius, fill)
             val label = l.labels[i]
-            textPaint.color = palette.text
+            textPaint.color = theme.popupText
             // Nhãn chữ (Ghim, Xoá) dài hơn một ký tự nên nhỏ hơn để vừa ô.
             textPaint.textSize = if (label.codePointCount(0, label.length) > 2) smallText else bigText
             val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2

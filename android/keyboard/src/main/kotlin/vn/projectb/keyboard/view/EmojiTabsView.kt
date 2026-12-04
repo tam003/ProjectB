@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.ViewCompat
 import vn.projectb.keyboard.emoji.EmojiGroup
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 sealed interface EmojiTab {
     val icon: String
@@ -51,7 +52,7 @@ class EmojiTabsView(context: Context) : View(context) {
     private val tabs = EmojiTab.ALL
     private val density = resources.displayMetrics.density
     private val barHeight = (TAB_HEIGHT_DP * density).toInt()
-    private val palette = KeyboardPalette.of(context)
+    private var theme = ResolvedKeyboardTheme.default(context)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         textSize = 18f * density
@@ -64,6 +65,11 @@ class EmojiTabsView(context: Context) : View(context) {
         ViewCompat.setAccessibilityDelegate(this, accessibility)
     }
 
+    fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        theme = newTheme
+        invalidate()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(getDefaultSize(suggestedMinimumWidth, widthMeasureSpec), resolveSize(barHeight, heightMeasureSpec))
     }
@@ -71,16 +77,16 @@ class EmojiTabsView(context: Context) : View(context) {
     private fun cellWidth(): Float = width / tabs.size.toFloat()
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(palette.background)
+        // Không tô nền riêng để lớp phủ panelScrim của EmojiPanelView xuyên qua liền mạch.
         val cell = cellWidth()
         for ((i, tab) in tabs.withIndex()) {
             val center = i * cell + cell / 2
-            iconPaint.color = palette.text
+            iconPaint.color = theme.text
             iconPaint.alpha = if (tab == selected) 255 else 150
             val baseline = height / 2f - (iconPaint.descent() + iconPaint.ascent()) / 2
             canvas.drawText(tab.icon, center, baseline, iconPaint)
             if (tab == selected) {
-                fill.color = palette.accent
+                fill.color = theme.accent
                 canvas.drawRect(i * cell, height - 2 * density, (i + 1) * cell, height.toFloat(), fill)
             }
         }

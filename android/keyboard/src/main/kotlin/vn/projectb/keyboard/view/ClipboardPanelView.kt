@@ -17,6 +17,7 @@ import vn.projectb.data.ClipboardItem
 import vn.projectb.keyboard.R
 import vn.projectb.keyboard.layout.KeyBounds
 import vn.projectb.keyboard.layout.PopupLayout
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 /** Bảng bộ nhớ tạm thay chỗ vùng phím: chạm để dán, nhấn giữ để ghim/xoá. */
 class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView) : LinearLayout(context) {
@@ -37,9 +38,16 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
     var listener: Listener? = null
 
     private val density = resources.displayMetrics.density
-    private val palette = KeyboardPalette.of(context)
+    private var theme = ResolvedKeyboardTheme.default(context)
     private val popupCellHeight = resources.getDimension(R.dimen.popup_cell_height)
     private val adapter = RowAdapter()
+
+    private val titleView = TextView(context).apply {
+        text = "Bộ nhớ tạm"
+        gravity = Gravity.CENTER_VERTICAL
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        setPadding((HEADER_DP * density).toInt() / 3, 0, 0, 0)
+    }
 
     @VisibleForTesting
     internal val list = RecyclerView(context).apply {
@@ -51,7 +59,6 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
     @VisibleForTesting
     internal val message = TextView(context).apply {
         gravity = Gravity.CENTER
-        setTextColor(palette.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         val pad = (24 * density).toInt()
         setPadding(pad, 0, pad, 0)
@@ -69,18 +76,10 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(palette.background)
         val headerHeight = (HEADER_DP * density).toInt()
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            val title = TextView(context).apply {
-                text = "Bộ nhớ tạm"
-                gravity = Gravity.CENTER_VERTICAL
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setPadding(headerHeight / 3, 0, 0, 0)
-            }
-            addView(title, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            addView(titleView, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             addView(clearButton, LayoutParams((96 * density).toInt(), LayoutParams.MATCH_PARENT))
         }
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, headerHeight))
@@ -96,6 +95,20 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
+        setTheme(theme)
+    }
+
+    @SuppressLint("NotifyDataSetChanged")
+    fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        theme = newTheme
+        setBackgroundColor(newTheme.panelScrim)
+        titleView.setTextColor(newTheme.text)
+        message.setTextColor(newTheme.text)
+        for (btn in listOf(clearButton, alphabetButton, backspaceButton)) {
+            btn.setTextColor(newTheme.functionText)
+            btn.setBackgroundColor(newTheme.effectiveFunctionKeyFill)
+        }
+        adapter.notifyDataSetChanged()
     }
 
     fun setItems(items: List<ClipboardItem>) {
@@ -136,9 +149,7 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
         text = label
         contentDescription = description
         gravity = Gravity.CENTER
-        setTextColor(palette.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-        setBackgroundColor(palette.functionKey)
         setOnClickListener { onClick() }
     }
 
@@ -164,9 +175,7 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(pad, pad / 2, pad, pad / 2)
-                setTextColor(palette.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-                setBackgroundColor(palette.key)
             }
             val holder = Holder(view)
             view.setOnClickListener { holder.item()?.let { listener?.onPaste(it.text) } }
@@ -177,6 +186,8 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val item = items[position]
             holder.text.text = if (item.pinned) "📌 ${item.text}" else item.text
+            holder.text.setTextColor(theme.text)
+            holder.text.setBackgroundColor(theme.effectiveKeyFill)
         }
 
         private fun Holder.item(): ClipboardItem? = items.getOrNull(bindingAdapterPosition)

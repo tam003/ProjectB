@@ -12,11 +12,18 @@ import androidx.recyclerview.widget.RecyclerView
 internal class EmojiCellAdapter(
     private val cellWidth: Int,
     private val cellHeight: Int,
-    private val textColor: Int,
+    private var textColor: Int,
     private val onClick: (String) -> Unit,
     private val onLongClick: (View, String) -> Boolean = { _, _ -> false },
 ) : RecyclerView.Adapter<EmojiCellAdapter.Holder>() {
     class Holder(val text: TextView) : RecyclerView.ViewHolder(text)
+
+    @SuppressLint("NotifyDataSetChanged")
+    fun setTextColor(color: Int) {
+        if (textColor == color) return
+        textColor = color
+        notifyDataSetChanged()
+    }
 
     var items: List<String> = emptyList()
         // Danh sách thay cả loạt khi đổi nhóm, tính khác biệt không có lợi gì.
@@ -49,6 +56,7 @@ internal class EmojiCellAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         holder.text.text = items[position]
         holder.text.contentDescription = items[position]
+        holder.text.setTextColor(textColor)
         holder.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
     }
 

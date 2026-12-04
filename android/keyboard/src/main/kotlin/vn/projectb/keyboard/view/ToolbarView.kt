@@ -11,6 +11,7 @@ import android.view.View
 import androidx.annotation.VisibleForTesting
 import androidx.core.view.ViewCompat
 import vn.projectb.keyboard.R
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 /** [ready] = false: tính năng của mốc sau, bấm chỉ báo "sắp có". */
 enum class ToolbarButton(val icon: String, val description: String, val ready: Boolean) {
@@ -38,7 +39,7 @@ class ToolbarView(context: Context) : View(context) {
 
     private val density = resources.displayMetrics.density
     private val barHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
-    private val palette = KeyboardPalette.of(context)
+    private var theme = ResolvedKeyboardTheme.default(context)
     private val iconSize = 20f * density
     private val wordSize = 13f * density
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
@@ -51,6 +52,11 @@ class ToolbarView(context: Context) : View(context) {
         ViewCompat.setAccessibilityDelegate(this, accessibility)
     }
 
+    fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        theme = newTheme
+        invalidate()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         setMeasuredDimension(getDefaultSize(suggestedMinimumWidth, widthMeasureSpec), resolveSize(barHeight, heightMeasureSpec))
     }
@@ -60,19 +66,19 @@ class ToolbarView(context: Context) : View(context) {
     private fun indexAt(x: Float): Int = if (width <= 0) -1 else (x / cellWidth()).toInt().coerceIn(0, buttons.lastIndex)
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(palette.background)
+        canvas.drawColor(theme.topBarBg)
         val cell = cellWidth()
         for ((i, button) in buttons.withIndex()) {
             val left = i * cell
             if (i == pressed) {
-                fill.color = palette.pressed
+                fill.color = theme.pressed
                 canvas.drawRect(left, 0f, left + cell, height.toFloat(), fill)
             }
             // "GIF" là chữ, không phải emoji: nhỏ hơn và đậm để cân với các biểu tượng.
             val word = button.icon.length > 2
             iconPaint.textSize = if (word) wordSize else iconSize
             iconPaint.typeface = if (word) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            iconPaint.color = palette.text
+            iconPaint.color = theme.topBarText
             iconPaint.alpha = if (button.ready) 255 else 110
             val baseline = height / 2f - (iconPaint.descent() + iconPaint.ascent()) / 2
             canvas.drawText(button.icon, left + cell / 2, baseline, iconPaint)

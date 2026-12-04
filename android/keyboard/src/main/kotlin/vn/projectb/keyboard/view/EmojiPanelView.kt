@@ -17,6 +17,7 @@ import vn.projectb.keyboard.emoji.EmojiGroup
 import vn.projectb.keyboard.emoji.Kaomoji
 import vn.projectb.keyboard.layout.KeyBounds
 import vn.projectb.keyboard.layout.PopupLayout
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 /** Bảng emoji thay chỗ vùng phím. Bảng chọn màu da vẽ trên [overlay] để nổi lên trên các ô bên cạnh. */
 class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : LinearLayout(context) {
@@ -47,7 +48,7 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
     private var tones: Map<String, String> = emptyMap()
 
     private val density = resources.displayMetrics.density
-    private val palette = KeyboardPalette.of(context)
+    private var theme = ResolvedKeyboardTheme.default(context)
     private val cellSize = (CELL_DP * density).toInt()
     private val popupCellHeight = resources.getDimension(R.dimen.popup_cell_height)
     private var columns = 1
@@ -56,7 +57,7 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
     private val adapter = EmojiCellAdapter(
         cellWidth = ViewGroup.LayoutParams.MATCH_PARENT,
         cellHeight = cellSize,
-        textColor = palette.text,
+        textColor = theme.text,
         onClick = { listener?.onEmoji(it) },
         onLongClick = ::showTones,
     )
@@ -70,7 +71,6 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
     }
     private val message = TextView(context).apply {
         gravity = Gravity.CENTER
-        setTextColor(palette.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         visibility = View.GONE
     }
@@ -86,7 +86,6 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(palette.background)
         addView(tabsView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val middle = FrameLayout(context).apply {
             addView(grid, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -100,6 +99,19 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
+        setTheme(theme)
+    }
+
+    fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        theme = newTheme
+        setBackgroundColor(newTheme.panelScrim)
+        tabsView.setTheme(newTheme)
+        adapter.setTextColor(newTheme.text)
+        message.setTextColor(newTheme.text)
+        for (btn in listOf(alphabetButton, searchButton, backspaceButton)) {
+            btn.setTextColor(newTheme.functionText)
+            btn.setBackgroundColor(newTheme.effectiveFunctionKeyFill)
+        }
     }
 
     fun setCatalog(catalog: EmojiCatalog) {
@@ -189,9 +201,7 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
         text = label
         contentDescription = description
         gravity = Gravity.CENTER
-        setTextColor(palette.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        setBackgroundColor(palette.functionKey)
         setOnClickListener { onClick() }
     }
 

@@ -3,10 +3,13 @@ package vn.projectb.keyboard.view
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -33,6 +36,10 @@ import vn.projectb.keyboard.layout.KeyboardSizing
 import vn.projectb.keyboard.layout.LayoutSpec
 import vn.projectb.keyboard.layout.PlacedKey
 import vn.projectb.keyboard.layout.PopupLayout
+import vn.projectb.keyboard.theme.BackgroundBitmapCache
+import vn.projectb.keyboard.theme.FontCatalog
+import vn.projectb.keyboard.theme.KeyboardBackgroundDrawable
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 class KeyboardView(context: Context) : View(context) {
     interface Listener {
@@ -100,6 +107,17 @@ class KeyboardView(context: Context) : View(context) {
             requestLayout()
         }
 
+    /** false khi gắn trong IME (lớp cha vẽ nền liền mạch phủ cả thanh trên cùng); true ở khung xem trước. */
+    var drawOwnBackground: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    @get:VisibleForTesting
+    internal val currentTypeface: Typeface get() = textPaint.typeface ?: Typeface.DEFAULT
+
     private var state: State? = null
     private var geometry: KeyboardGeometry? = null
     private var labels: Map<KeySpec, String> = emptyMap()
@@ -112,17 +130,27 @@ class KeyboardView(context: Context) : View(context) {
     private var textScale = 1f
     private val popupCellHeight = resources.getDimension(R.dimen.popup_cell_height)
     private var gap = KeyboardSettings.DEFAULT_KEY_GAP_DP * density
-    private val radius = 6f * density
+    private var theme = ResolvedKeyboardTheme.default(context)
+    private var attachedCache: BackgroundBitmapCache? = null
+    private var ownBackground = KeyboardBackgroundDrawable().apply {
+        callback = this@KeyboardView
+        setTheme(theme)
+    }
+    private var radius = theme.cornerRadiusDp * density
+    private val shadowOffset = 1f * density
     private val hintInset = 5f * density
-    private val palette = KeyboardPalette.of(context)
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.RIGHT
         textSize = HINT_TEXT_DP * density
-        color = palette.hint
+        color = theme.hint
     }
     private val rect = RectF()
+    private val shadowRect = RectF()
+    private val borderRect = RectF()
 
     private val touch = KeyTouchHandler(
         touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
@@ -210,6 +238,36 @@ class KeyboardView(context: Context) : View(context) {
         accessibility.invalidateRoot()
     }
 
+    override fun verifyDrawable(who: Drawable): Boolean =
+        who === ownBackground || super.verifyDrawable(who)
+
+    fun setTheme(
+        newTheme: ResolvedKeyboardTheme,
+        backgroundCache: BackgroundBitmapCache? = null,
+        previewBitmap: Bitmap? = null,
+    ) {
+        theme = newTheme
+        radius = newTheme.cornerRadiusDp * density
+        val tf = FontCatalog.typeface(context, newTheme.fontId)
+        textPaint.typeface = tf
+        hintPaint.typeface = tf
+        hintPaint.color = newTheme.hint
+        borderPaint.color = newTheme.borderColor
+        borderPaint.strokeWidth = newTheme.borderWidthDp * density
+        if (backgroundCache != null && backgroundCache !== attachedCache) {
+            attachedCache = backgroundCache
+            ownBackground = KeyboardBackgroundDrawable(backgroundCache).apply {
+                callback = this@KeyboardView
+                setBounds(0, 0, width, height)
+            }
+        }
+        ownBackground.setTheme(newTheme)
+        if (newTheme.background.imageFile == null) {
+            ownBackground.setPreviewBitmap(previewBitmap)
+        }
+        invalidate()
+    }
+
     fun setAppearance(value: Appearance) {
         if (value == appearance) return
         appearance = value
@@ -258,6 +316,7 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         geometry = null
+        ownBackground.setBounds(0, 0, w, h)
     }
 
     private fun currentGeometry(): KeyboardGeometry? {
@@ -267,15 +326,32 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(palette.background)
+        if (drawOwnBackground) {
+            ownBackground.setBounds(0, 0, width, height)
+            ownBackground.draw(canvas)
+        }
         val s = state ?: return
         val g = currentGeometry() ?: return
         val pressed = touch.pressed
+        val drawShadow = theme.shadowEnabled && theme.keyOpacity > 0
+        val shadowAlpha = (theme.keyOpacity * 0x28 / 100).coerceIn(0, 0x28)
+        val borderInset = if (theme.borderEnabled) borderPaint.strokeWidth / 2f else 0f
         for (key in g.keys) {
             val b = key.bounds
             rect.set(b.left + gap, b.top + gap, b.right - gap, b.bottom - gap)
-            keyPaint.color = fillFor(key, key == pressed, s)
+            val isPressed = key == pressed
+            // Không dùng setShadowLayer để tránh lỗi/tắt tăng tốc phần cứng trên một số GPU Android.
+            if (drawShadow && !isPressed) {
+                shadowRect.set(rect.left, rect.top + shadowOffset, rect.right, rect.bottom + shadowOffset)
+                shadowPaint.color = shadowAlpha shl 24
+                canvas.drawRoundRect(shadowRect, radius, radius, shadowPaint)
+            }
+            keyPaint.color = fillFor(key, isPressed, s)
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
+            if (theme.borderEnabled) {
+                borderRect.set(rect.left + borderInset, rect.top + borderInset, rect.right - borderInset, rect.bottom - borderInset)
+                canvas.drawRoundRect(borderRect, radius, radius, borderPaint)
+            }
             drawLabel(canvas, labels[key.spec].orEmpty(), key.spec)
             if (s.showHints) {
                 key.spec.hint?.let { canvas.drawText(it, rect.right - hintInset, rect.top + hintInset + hintPaint.textSize, hintPaint) }
@@ -285,15 +361,16 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun fillFor(key: PlacedKey, pressed: Boolean, s: State): Int = when {
-        pressed -> palette.pressed
-        key.spec.code == KeyCode.SHIFT && s.shiftMode != ShiftState.Mode.OFF -> palette.accent
-        key.spec.code == KeyCode.SELECT && s.selecting -> palette.accent
-        key.spec.code == KeyCode.CHAR || key.spec.code == KeyCode.SPACE -> palette.key
-        else -> palette.functionKey
+        pressed -> theme.pressed
+        key.spec.code == KeyCode.SHIFT && s.shiftMode != ShiftState.Mode.OFF -> theme.accent
+        key.spec.code == KeyCode.SELECT && s.selecting -> theme.accent
+        key.spec.code == KeyCode.CHAR || key.spec.code == KeyCode.SPACE -> theme.effectiveKeyFill
+        else -> theme.effectiveFunctionKeyFill
     }
 
     private fun drawLabel(canvas: Canvas, label: String, spec: KeySpec) {
-        textPaint.color = palette.text
+        val isCharOrSpace = spec.code == KeyCode.CHAR || spec.code == KeyCode.SPACE
+        textPaint.color = if (isCharOrSpace) theme.text else theme.functionText
         val big = spec.code == KeyCode.CHAR && label.length == 1
         textPaint.textSize = (if (big) 22f else 15f) * density * textScale
         val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
@@ -304,7 +381,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawLockBar(canvas: Canvas) {
         val halfWidth = 8f * density
         val top = rect.centerY() + 11f * density
-        keyPaint.color = palette.text
+        keyPaint.color = theme.functionText
         canvas.drawRoundRect(rect.centerX() - halfWidth, top, rect.centerX() + halfWidth, top + 2f * density, density, density, keyPaint)
     }
 
