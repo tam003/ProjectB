@@ -45,6 +45,12 @@ interface EditorPort {
      */
     fun replaceBeforeCursor(length: Int, text: String)
 
+    /**
+     * Chạy [block] như một lần sửa: ô nhập chỉ báo (và app chỉ thấy) trạng thái cuối, không thấy bước giữa.
+     * Không đọc chữ quanh con trỏ trong [block]: có ô nhập (Chromium) trả chữ cũ khi đang gộp lệnh.
+     */
+    fun batchEdit(block: () -> Unit)
+
     companion object {
         // Đủ cho cụm emoji dài nhất hay gặp (gia đình nhiều người kèm màu da).
         const val DELETE_LOOKBACK = 64

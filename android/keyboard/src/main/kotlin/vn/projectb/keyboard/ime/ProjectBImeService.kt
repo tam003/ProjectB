@@ -341,6 +341,16 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener {
             }
             ic.endBatchEdit()
         }
+
+        override fun batchEdit(block: () -> Unit) {
+            val ic = currentInputConnection ?: return block()
+            ic.beginBatchEdit()
+            try {
+                block()
+            } finally {
+                ic.endBatchEdit()
+            }
+        }
     }
 
     private companion object {

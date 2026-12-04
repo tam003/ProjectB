@@ -29,6 +29,11 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
     var textBeforeReadable = true
     var textAfterReadable = true
 
+    /** Các trạng thái app thấy được: sau mỗi thao tác sửa nằm ngoài [batchEdit], và một lần khi [batchEdit] kết thúc. */
+    val visible = mutableListOf<String>()
+
+    private var batchDepth = 0
+
     val text: String get() = buffer.toString()
 
     val composing: String get() = if (composeStart < 0) "" else buffer.substring(composeStart, composeEnd)
@@ -60,6 +65,7 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
             composeStart = start
             composeEnd = start + text.length
         }
+        publish()
     }
 
     override fun finishComposing() {
@@ -71,6 +77,7 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         replaceComposing(text)
         composeStart = -1
         composeEnd = -1
+        publish()
     }
 
     // Như ImeEditor: luôn hỏi vùng chọn, còn chữ trước con trỏ thì chỉ đọc khi người gọi không đưa sẵn.
@@ -79,11 +86,13 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         if (cursor == 0) return
         buffer.deleteCharAt(cursor - 1)
         cursor--
+        publish()
     }
 
     override fun deleteAfterCursor(length: Int) {
         check(composeStart < 0) { "deleteAfterCursor khi còn vùng soạn '$composing'" }
         buffer.delete(cursor, minOf(buffer.length, cursor + length))
+        publish()
     }
 
     override fun performEnter() {
@@ -109,12 +118,14 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         if (recomposeStopsAfterDelete) {
             buffer.delete(start, cursor)
             cursor = start
+            publish()
             return false
         }
         buffer.replace(start, cursor, text)
         composeStart = start
         composeEnd = start + text.length
         cursor = composeEnd
+        publish()
         return true
     }
 
@@ -123,6 +134,21 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         check(composeStart < 0) { "replaceBeforeCursor khi còn vùng soạn '$composing'" }
         buffer.replace(cursor - length, cursor, text)
         cursor = cursor - length + text.length
+        publish()
+    }
+
+    override fun batchEdit(block: () -> Unit) {
+        batchDepth++
+        try {
+            block()
+        } finally {
+            batchDepth--
+            publish()
+        }
+    }
+
+    private fun publish() {
+        if (batchDepth == 0) visible += text
     }
 
     /** Thay vùng soạn (hoặc chèn ở con trỏ), đưa con trỏ về cuối chữ mới; trả về vị trí đầu chữ mới. */
