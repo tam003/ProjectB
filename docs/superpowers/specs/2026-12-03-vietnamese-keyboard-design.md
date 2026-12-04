@@ -1,7 +1,7 @@
 # Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
 
 - Ngày: 2026-12-03
-- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím) đã cài đặt trên nhánh `feat/m1-keyboard`; M2a (gợi ý từ, tự sửa, gõ tắt, học từ) đã xong trên nhánh `feat/m2a-suggestions`; tiếp theo là M2b
+- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím) và M2 (M2a: gợi ý từ, tự sửa, gõ tắt, học từ; M2b: nhấn giữ phím, cử chỉ, emoji, clipboard) đã hoàn tất trên nhánh `main`; tiếp theo là M3
 - Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
 
 ## 1. Mục tiêu
@@ -88,15 +88,15 @@ Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn
 ### 5.2 Giao diện phím và thao tác
 
 - Một View vẽ bằng Canvas, nền phím cache theo theme, mỗi khung hình dưới 16ms. Chạm chọn phím gần nhất với vùng chạm nới rộng, hỗ trợ đa chạm.
-- Cử chỉ:
-  - giữ phím xoá thì xoá liên tục và nhanh dần;
-  - vuốt trái từ phím xoá để xoá cả từ;
-  - vuốt trên dấu cách để di con trỏ;
-  - giữ dấu cách để đổi bàn phím;
-  - thời gian nhấn giữ chỉnh được.
-- **Thanh trên cùng:** hiện gợi ý khi đang gõ. Khi không gõ thì hiện công cụ: emoji, clipboard, sticker/GIF, theme, bảng chỉnh sửa (mũi tên, chọn hết, sao chép, dán), một tay, cài đặt.
-- **Emoji:** chia nhóm, mục gần đây, chọn màu da, tìm theo tiếng Việt/Anh (chú thích CLDR, giấy phép Unicode). Có bảng kaomoji.
-- **Clipboard:** lưu tối đa 50 mục (chỉnh được), ghim được, mục không ghim tự hết hạn (thời gian chỉnh được). Bỏ qua clip có `ClipDescription.EXTRA_IS_SENSITIVE`.
+- Cử chỉ và phím chức năng:
+  - phím xoá gửi thao tác khi thả tay (nếu không vuốt và chưa vào chế độ lặp) để hỗ trợ vuốt trái xoá từng từ; giữ phím xoá thì xoá liên tục và nhanh dần;
+  - vuốt trái từ phím xoá để xoá cả từ (mỗi nấc `40dp`);
+  - vuốt trên dấu cách để di con trỏ (mỗi nấc `12dp`; đã vuốt rồi giữ yên không mở bảng chọn bàn phím);
+  - giữ dấu cách (không vuốt) để mở bảng chọn bàn phím;
+  - thời gian nhấn giữ chỉnh được (`200–800 ms`, mặc định `400 ms`); nhấn giữ phím chữ mở bảng ký tự phụ với ô đầu trùng gợi ý góc phím / ký hiệu cùng vị trí nằm ngay trên ngón, giữ chữ đang soạn và nối thêm ký tự vừa chọn nguyên văn (không kích hoạt bỏ dấu của kiểu gõ).
+- **Thanh trên cùng:** mặc định hiện gợi ý khi có từ gợi ý (nút `▦` bên trái để chuyển sang thanh công cụ mà vẫn giữ từ đang soạn), khi không có gợi ý hoặc bấm `▦` thì hiện thanh công cụ (emoji, clipboard, sticker/GIF, theme, bảng chỉnh sửa — gồm mũi tên, Đầu dòng, Cuối dòng, Chọn, Chọn hết, Sao chép, Cắt, Dán — một tay, cài đặt; bấm `‹` để quay lại gợi ý nếu còn gợi ý).
+- **Emoji:** chia nhóm, mục gần đây, chọn màu da (nhớ theo từng emoji gốc), tìm theo tiếng Việt/Anh (chú thích CLDR không phân biệt dấu, giấy phép Unicode). Có bảng kaomoji (`:-)`).
+- **Clipboard:** lưu tối đa 50 mục (chỉnh được: 20/50/100), ghim được, mục không ghim tự hết hạn (15 phút / 1 giờ / 1 ngày / không tự xoá; dọn mục hết hạn khi mở bảng và khi thêm mục mới). Bỏ qua clip khi ô đang mở là ô mật khẩu, ô ẩn danh (`IME_FLAG_NO_PERSONALIZED_LEARNING`), máy chưa mở khoá Direct Boot hoặc có `ClipDescription.EXTRA_IS_SENSITIVE`.
 
 ### 5.3 Cài đặt
 
@@ -211,7 +211,7 @@ Mỗi mốc có kế hoạch, code và kiểm tra riêng.
 | Mốc | Nội dung |
 |---|---|
 | M1 | Bộ máy gõ Telex/VNI/VIQR, bàn phím QWERTY và ký hiệu, gõ được trong mọi app, màn hình hướng dẫn bật bàn phím |
-| M2 | Gợi ý và tự sửa, gõ tắt, nhấn giữ ra ký tự phụ, cử chỉ, emoji, clipboard |
+| M2 | Gợi ý và tự sửa, gõ tắt, nhấn giữ ra ký tự phụ, cử chỉ, emoji, clipboard (**đã xong M2a + M2b trên `main`**) |
 | M3 | App cài đặt đầy đủ, chỉnh layout, âm thanh và rung |
 | M4 | Theme có sẵn, trình tạo theme, `.kbtheme`, hiệu ứng |
 | M5 | Module `keyboard` trong tam003 (làm song song với M1–M4 được) |

@@ -136,7 +136,7 @@ Phím trên trang chữ có bảng nhấn giữ theo một quy tắc: ô đầu 
 
 **Phụ thuộc:** không.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 Thêm vào cuối lớp `SettingsRepositoryTest` (lớp đã có hàm `store()` tạo DataStore trong thư mục tạm):
 
@@ -174,12 +174,12 @@ Thêm vào cuối lớp `SettingsRepositoryTest` (lớp đã có hàm `store()` 
 
 Nếu file chưa import `assertTrue` thì thêm `import kotlin.test.assertTrue`.
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :core:data:testDebugUnitTest --tests "vn.projectb.data.SettingsRepositoryTest"`
 Expected: FAIL, lỗi biên dịch `Unresolved reference 'longPressMs'`.
 
-- [ ] **Step 3: `KeyboardSettings.kt` (thay toàn bộ)**
+- [x] **Step 3: `KeyboardSettings.kt` (thay toàn bộ)**
 
 ```kotlin
 package vn.projectb.data
@@ -224,7 +224,7 @@ data class KeyboardSettings(
 }
 ```
 
-- [ ] **Step 4: `SettingsRepository.kt`**
+- [x] **Step 4: `SettingsRepository.kt`**
 
 Thêm import cạnh các import `booleanPreferencesKey`:
 
@@ -298,12 +298,12 @@ private fun MutablePreferences.write(settings: KeyboardSettings) {
 }
 ```
 
-- [ ] **Step 5: Chạy test, xác nhận pass**
+- [x] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :core:data:testDebugUnitTest`
 Expected: PASS, mọi test của `:core:data` (24 cũ + 2 mới).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -328,7 +328,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** không.
 
-- [ ] **Step 1: Thêm thư viện test migration**
+- [x] **Step 1: Thêm thư viện test migration**
 
 Trong `android/gradle/libs.versions.toml`, mục `[libraries]`, ngay sau dòng `androidx-room-compiler`:
 
@@ -351,7 +351,7 @@ và trong `dependencies` thêm:
     testImplementation(libs.androidx.room.testing)
 ```
 
-- [ ] **Step 2: Viết test migration**
+- [x] **Step 2: Viết test migration**
 
 `android/core/data/src/test/kotlin/vn/projectb/data/MigrationTest.kt`:
 
@@ -410,12 +410,12 @@ class MigrationTest {
 }
 ```
 
-- [ ] **Step 3: Chạy test, xác nhận fail**
+- [x] **Step 3: Chạy test, xác nhận fail**
 
 Run: `GW :core:data:testDebugUnitTest --tests "vn.projectb.data.MigrationTest"`
 Expected: FAIL. `runMigrationsAndValidate` báo không tìm thấy schema phiên bản 2 (`Cannot find the schema file in the assets folder`) hoặc thiếu migration từ 1 lên 2.
 
-- [ ] **Step 4: `EmojiDao.kt`**
+- [x] **Step 4: `EmojiDao.kt`**
 
 ```kotlin
 package vn.projectb.data
@@ -445,7 +445,7 @@ interface EmojiDao {
 }
 ```
 
-- [ ] **Step 5: `ClipboardDao.kt`**
+- [x] **Step 5: `ClipboardDao.kt`**
 
 ```kotlin
 package vn.projectb.data
@@ -488,7 +488,7 @@ interface ClipboardDao {
 }
 ```
 
-- [ ] **Step 6: `KeyboardDatabase.kt` (thay toàn bộ)**
+- [x] **Step 6: `KeyboardDatabase.kt` (thay toàn bộ)**
 
 ```kotlin
 package vn.projectb.data
@@ -564,14 +564,14 @@ abstract class KeyboardDatabase : RoomDatabase() {
 }
 ```
 
-- [ ] **Step 7: Build để KSP sinh schema 2, chạy test**
+- [x] **Step 7: Build để KSP sinh schema 2, chạy test**
 
 Run: `GW :core:data:testDebugUnitTest`
 Expected: PASS, mọi test của `:core:data` (cả `SeedOnceTest`: callback `onCreate` chỉ chạy khi tạo mới CSDL, không chạy khi nâng cấp). File `android/core/data/schemas/vn.projectb.data.KeyboardDatabase/2.json` xuất hiện.
 
 Nếu `MigrationTest` báo lỗi khởi tạo `MigrationTestHelper` dưới Robolectric (ví dụ không lấy được `Instrumentation`), kiểm tra `androidx.test:core` vẫn có trong `testImplementation` (nó kéo theo `androidx.test:monitor` chứa `InstrumentationRegistry`); đừng chuyển test sang `androidTest`.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -594,7 +594,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** Task 2 (bảng và DAO). Task 1 không bắt buộc: `ClipboardPolicy.from` dùng `KeyboardSettings.clipboardMaxItems`/`clipboardExpiryMinutes` của Task 1, nên nếu chạy trước Task 1 thì Task 1 phải commit trước khi build task này.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 `ClipboardPolicyTest.kt` (JVM thuần, không cần Robolectric):
 
@@ -819,12 +819,12 @@ class EmojiRepositoryTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :core:data:testDebugUnitTest`
 Expected: FAIL, lỗi biên dịch `Unresolved reference 'ClipboardPolicy'`, `'ClipboardRepository'`, `'EmojiRepository'`.
 
-- [ ] **Step 3: `ClipboardPolicy.kt`**
+- [x] **Step 3: `ClipboardPolicy.kt`**
 
 ```kotlin
 package vn.projectb.data
@@ -857,7 +857,7 @@ data class ClipboardPolicy(val maxItems: Int, val expiryMinutes: Int) {
 }
 ```
 
-- [ ] **Step 4: `ClipboardRepository.kt`**
+- [x] **Step 4: `ClipboardRepository.kt`**
 
 ```kotlin
 package vn.projectb.data
@@ -899,7 +899,7 @@ class ClipboardRepository(private val dao: ClipboardDao, private val clock: () -
 }
 ```
 
-- [ ] **Step 5: `EmojiRepository.kt`**
+- [x] **Step 5: `EmojiRepository.kt`**
 
 ```kotlin
 package vn.projectb.data
@@ -929,7 +929,7 @@ class EmojiRepository(private val dao: EmojiDao, private val clock: () -> Long =
 }
 ```
 
-- [ ] **Step 6: `UserData.kt` (thay toàn bộ)**
+- [x] **Step 6: `UserData.kt` (thay toàn bộ)**
 
 ```kotlin
 package vn.projectb.data
@@ -985,12 +985,12 @@ class UserData private constructor(
 }
 ```
 
-- [ ] **Step 7: Chạy test, xác nhận pass**
+- [x] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :core:data:testDebugUnitTest`
 Expected: PASS, mọi test của `:core:data`.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -1013,7 +1013,7 @@ M2a chỉ cắt dữ liệu học lúc nạp. Người gõ nhiều mà ít khi t
 
 **Phụ thuộc:** không.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 Thêm vào cuối lớp `InMemoryUserStoreTest` (thêm `import kotlin.test.assertFalse`, `import kotlin.test.assertTrue` nếu chưa có):
 
@@ -1080,12 +1080,12 @@ Thêm vào cuối lớp `RoomUserStoreTest`:
     }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :core:suggest:test :core:data:testDebugUnitTest`
 Expected: FAIL, lỗi biên dịch `Unresolved reference 'trim'` và `No parameter with name 'trimEvery'`.
 
-- [ ] **Step 3: `InMemoryUserStore.trim`**
+- [x] **Step 3: `InMemoryUserStore.trim`**
 
 Thêm vào `InMemoryUserStore`, ngay sau hàm `clearLearned()`:
 
@@ -1119,7 +1119,7 @@ Thêm vào `InMemoryUserStore`, ngay sau hàm `clearLearned()`:
     }
 ```
 
-- [ ] **Step 4: `RoomUserStore`**
+- [x] **Step 4: `RoomUserStore`**
 
 Trong constructor, thêm tham số `trimEvery` ngay trước `checkThread` (giữ `checkThread` cuối cùng vì `UserData` truyền nó dạng lambda cuối):
 
@@ -1162,12 +1162,12 @@ Trong `companion object` thêm:
         const val TRIM_EVERY = 200
 ```
 
-- [ ] **Step 5: Chạy test, xác nhận pass**
+- [x] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :core:suggest:test :core:data:testDebugUnitTest`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -1192,7 +1192,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** không.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 Trong `LayoutSpecTest.kt`, sửa tập tên file mong đợi trong `everyBundledLayoutIsTenUnitsWide` thành:
 
@@ -1267,12 +1267,12 @@ và thêm vào cuối lớp:
     private fun load(name: String) = LayoutParser.parse(File("src/main/assets/layouts/$name.json").readText())
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.layout.LayoutSpecTest"`
 Expected: FAIL, lỗi biên dịch `Unresolved reference 'popup'`, `'hint'`, `'repeats'`, `'LEFT'`.
 
-- [ ] **Step 3: `LayoutSpec.kt` — thay `enum class KeyCode` và `data class KeySpec`**
+- [x] **Step 3: `LayoutSpec.kt` — thay `enum class KeyCode` và `data class KeySpec`**
 
 ```kotlin
 @Serializable
@@ -1318,13 +1318,13 @@ data class KeySpec(
 }
 ```
 
-- [ ] **Step 4: `LayoutRepository.kt` — thêm sau dòng `symbolsShift`**
+- [x] **Step 4: `LayoutRepository.kt` — thêm sau dòng `symbolsShift`**
 
 ```kotlin
     val edit: LayoutSpec by lazy { load("edit") }
 ```
 
-- [ ] **Step 5: Bố cục JSON**
+- [x] **Step 5: Bố cục JSON**
 
 `qwerty.json` (thay toàn bộ):
 
@@ -1476,7 +1476,7 @@ data class KeySpec(
 }
 ```
 
-- [ ] **Step 6: Nhãn phím mới trong `KeyboardView.labelFor`**
+- [x] **Step 6: Nhãn phím mới trong `KeyboardView.labelFor`**
 
 `when` phải đủ mọi giá trị của enum, nên thêm các nhánh vào cuối `labelFor` (trước dấu `}` đóng `when`):
 
@@ -1494,7 +1494,7 @@ data class KeySpec(
         KeyCode.PASTE -> "Dán"
 ```
 
-- [ ] **Step 7: `handleKey` trong service vẫn đủ nhánh**
+- [x] **Step 7: `handleKey` trong service vẫn đủ nhánh**
 
 Trong `ProjectBImeService.handleKey`, thêm nhánh cuối vào `when (key.code)` (Task 17 thay bằng xử lý thật):
 
@@ -1504,12 +1504,12 @@ Trong `ProjectBImeService.handleKey`, thêm nhánh cuối vào `when (key.code)`
             -> Unit
 ```
 
-- [ ] **Step 8: Chạy test, xác nhận pass**
+- [x] **Step 8: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, mọi test của `:keyboard`.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -1531,7 +1531,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Toạ độ theo hệ của `KeyboardView` (gốc ở góc trên trái hàng phím đầu). Bảng có thể nhô lên trên hàng phím đầu, đè lên thanh gợi ý, nhưng không cao hơn `minTop` (cửa sổ IME không vẽ được ra ngoài); nếu không đủ chỗ thì bảng đè xuống chính phím đang giữ.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 ```kotlin
 package vn.projectb.keyboard.layout
@@ -1608,12 +1608,12 @@ class PopupLayoutTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.layout.PopupLayoutTest"`
 Expected: FAIL, `Unresolved reference 'PopupLayout'`.
 
-- [ ] **Step 3: `PopupLayout.kt`**
+- [x] **Step 3: `PopupLayout.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.layout
@@ -1685,12 +1685,12 @@ class PopupLayout(
 
 Lưu ý `toInt()` cắt về 0 với số âm nhỏ (−0,5 → 0), nhưng sau đó vẫn `coerceIn` nên kết quả đúng. `positionOf` và `indexOfPosition` là hai chiều của cùng một hoán vị nên `indexAt(cell(i).centerX, cell(i).centerY) == i` với mọi `i`.
 
-- [ ] **Step 4: Chạy test, xác nhận pass**
+- [x] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.layout.PopupLayoutTest"`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -1713,7 +1713,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** không. Không chạy cùng đợt với Task 5 hay Task 10 (cùng sửa `ProjectBImeService.kt`); bảng đợt ở đầu kế hoạch xếp Task 7 vào đợt 2.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 `WordBoundaryTest.kt`:
 
@@ -1790,12 +1790,12 @@ Thêm vào cuối lớp `FakeEditorTest`:
     }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.WordBoundaryTest" --tests "vn.projectb.keyboard.input.FakeEditorTest"`
 Expected: FAIL, `Unresolved reference 'WordBoundary'`, `'CursorKey'`, `'EditAction'`.
 
-- [ ] **Step 3: `WordBoundary.kt`**
+- [x] **Step 3: `WordBoundary.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.input
@@ -1853,7 +1853,7 @@ object WordBoundary {
 }
 ```
 
-- [ ] **Step 4: `EditorPort.kt`**
+- [x] **Step 4: `EditorPort.kt`**
 
 Thêm hai enum ở đầu file, ngay sau dòng `package`:
 
@@ -1877,7 +1877,7 @@ Thêm vào interface `EditorPort`, ngay trước `companion object`:
     fun performEdit(action: EditAction)
 ```
 
-- [ ] **Step 5: `FakeEditor`**
+- [x] **Step 5: `FakeEditor`**
 
 Thêm trường cạnh `enterCount`:
 
@@ -1910,7 +1910,7 @@ Thêm hai hàm sau `performEnter()`:
     }
 ```
 
-- [ ] **Step 6: `ImeEditor` trong `ProjectBImeService`**
+- [x] **Step 6: `ImeEditor` trong `ProjectBImeService`**
 
 Thêm hai hàm vào `private inner class ImeEditor`, ngay sau `performEnter()`:
 
@@ -1953,12 +1953,12 @@ import vn.projectb.keyboard.input.CursorKey
 import vn.projectb.keyboard.input.EditAction
 ```
 
-- [ ] **Step 7: Chạy test, xác nhận pass**
+- [x] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, mọi test của `:keyboard`.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -1984,7 +1984,7 @@ Quy tắc:
 - `deleteWordBefore()` (vuốt trái từ phím xoá): đang soạn thì bỏ cả từ đang soạn; không thì xoá theo `WordBoundary`. Không biết vị trí con trỏ thì có thể đang có vùng chọn, nên chỉ xoá như phím xoá.
 - `moveCursor(key, select, times)` và `performEdit(action)`: chốt từ đang soạn như Enter rồi gửi phím/lệnh.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 `InputControllerEditTest.kt`:
 
@@ -2135,12 +2135,12 @@ class InputControllerEditTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.InputControllerEditTest"`
 Expected: FAIL, `Unresolved reference 'onLiteral'`, `'insertText'`, `'deleteWordBefore'`, `'moveCursor'`, `'performEdit'`.
 
-- [ ] **Step 3: Cờ từ nguyên văn**
+- [x] **Step 3: Cờ từ nguyên văn**
 
 Thêm trường ngay sau `private var phantomSpace = false`:
 
@@ -2154,7 +2154,7 @@ Thêm trường ngay sau `private var phantomSpace = false`:
 
 Trong `endWord()` thêm dòng `literal = false` (sau `fragment = false`).
 
-- [ ] **Step 4: `onCharacter` tách phần không qua bộ gõ, thêm `onLiteral`**
+- [x] **Step 4: `onCharacter` tách phần không qua bộ gõ, thêm `onLiteral`**
 
 Thay toàn bộ hàm `onCharacter` bằng:
 
@@ -2233,7 +2233,7 @@ Thay toàn bộ hàm `onCharacter` bằng:
 
 (Phần thân của nhánh `else` giữ nguyên như nhánh `else` cũ của `onCharacter`.)
 
-- [ ] **Step 5: `commitWord` không biến đổi từ nguyên văn**
+- [x] **Step 5: `commitWord` không biến đổi từ nguyên văn**
 
 Trong `commitWord`, ngay trước dòng `val final = takeFinalWord()` thêm:
 
@@ -2247,7 +2247,7 @@ và sửa dòng `val transform = ...` thành:
         val transform = !unchanged && join == null && !glued && !wasLiteral
 ```
 
-- [ ] **Step 6: Bốn thao tác mới**
+- [x] **Step 6: Bốn thao tác mới**
 
 Thêm ngay sau hàm `commitPending()`:
 
@@ -2313,12 +2313,12 @@ Thêm ngay sau hàm `commitPending()`:
     }
 ```
 
-- [ ] **Step 7: Chạy test, xác nhận pass**
+- [x] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, mọi test của `:keyboard` (các test `InputController*` cũ không đổi kết quả: đường đi của `onCharacter` giữ nguyên).
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -2349,7 +2349,7 @@ View báo chạm xuống, di chuyển, thả, huỷ và lúc hết giờ nhấn 
 | POPUP | giữ phím có bảng | `PopupMove` | — | `PopupCommit` (huỷ: `PopupDismiss`) |
 | CONSUMED | listener nhận nhấn giữ (khoá shift, bảng chọn bàn phím) | bỏ qua | — | không gõ |
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 ```kotlin
 package vn.projectb.keyboard.input
@@ -2501,12 +2501,12 @@ class KeyTouchHandlerTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.KeyTouchHandlerTest"`
 Expected: FAIL, `Unresolved reference 'KeyTouchHandler'`.
 
-- [ ] **Step 3: `KeyTouchHandler.kt`**
+- [x] **Step 3: `KeyTouchHandler.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.input
@@ -2684,12 +2684,12 @@ class KeyTouchHandler(
 
 `PlacedKey` là data class nên `under == key` so cả `spec` lẫn `bounds`: hai phím khác nhau luôn khác `bounds`.
 
-- [ ] **Step 4: Chạy test, xác nhận pass**
+- [x] **Step 4: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.input.KeyTouchHandlerTest"`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -2713,7 +2713,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** Task 5, 6, 9.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 `KeyboardViewGestureTest.kt`:
 
@@ -2962,12 +2962,12 @@ class PopupOverlayViewTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.view.KeyboardViewGestureTest" --tests "vn.projectb.keyboard.view.PopupOverlayViewTest"`
 Expected: FAIL, lỗi biên dịch `Unresolved reference 'PopupOverlayView'`, `'onPopupCharacter'`, `'showHints'`, `'longPressMs'`.
 
-- [ ] **Step 3: Màu chữ phụ và chiều cao ô bảng nhấn giữ**
+- [x] **Step 3: Màu chữ phụ và chiều cao ô bảng nhấn giữ**
 
 `KeyboardPalette.kt`: thêm tham số `val hint: Int,` ngay sau `val accent: Int,`, và giá trị trong hai bảng màu (sau dòng `accent` của mỗi bảng):
 
@@ -2989,7 +2989,7 @@ Expected: FAIL, lỗi biên dịch `Unresolved reference 'PopupOverlayView'`, `'
     <dimen name="popup_cell_height">44dp</dimen>
 ```
 
-- [ ] **Step 4: `PopupOverlayView.kt`**
+- [x] **Step 4: `PopupOverlayView.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -3119,7 +3119,7 @@ class PopupOverlayView(context: Context) : View(context) {
 
 (Nhãn emoji có màu da là hai code point, vẫn dùng cỡ lớn; nhãn "📌 Ghim" có nhiều code point nên dùng cỡ nhỏ.)
 
-- [ ] **Step 5: `KeyboardView.kt` (thay toàn bộ)**
+- [x] **Step 5: `KeyboardView.kt` (thay toàn bộ)**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -3502,7 +3502,7 @@ class KeyboardView(context: Context) : View(context) {
 }
 ```
 
-- [ ] **Step 6: Service vẫn biên dịch được**
+- [x] **Step 6: Service vẫn biên dịch được**
 
 Trong `ProjectBImeService`, thêm ba hàm của `KeyboardView.Listener` ngay sau `onKeyLongPress` (Task 17 thay bằng xử lý thật):
 
@@ -3514,14 +3514,14 @@ Trong `ProjectBImeService`, thêm ba hàm của `KeyboardView.Listener` ngay sau
     override fun onDeleteWordSwipe() = Unit
 ```
 
-- [ ] **Step 7: Chạy test, xác nhận pass**
+- [x] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, mọi test của `:keyboard` (kể cả `ViewMetricsTest`, `ProjectBImeServiceTest`, `NavigationBarInsetTest`).
 
 Nếu `holdingBackspaceRepeatsUntilRelease` chỉ thấy một lần xoá: kiểm tra Robolectric đang ở chế độ looper PAUSED (mặc định của 4.14) và `idleFor` có chạy các `postDelayed`.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -3552,7 +3552,7 @@ Dòng bắt đầu bằng `#` là chú thích. Chỉ giữ emoji `fully-qualifie
 
 **Phụ thuộc:** không.
 
-- [ ] **Step 1: Khung module**
+- [x] **Step 1: Khung module**
 
 `android/settings.gradle.kts`: sửa dòng `include(...)` thành
 
@@ -3598,7 +3598,7 @@ dependencies {
 }
 ```
 
-- [ ] **Step 2: Viết test**
+- [x] **Step 2: Viết test**
 
 `EmojiTestParserTest.kt`:
 
@@ -3748,12 +3748,12 @@ class EmojiTsvTest {
 }
 ```
 
-- [ ] **Step 3: Chạy test, xác nhận fail**
+- [x] **Step 3: Chạy test, xác nhận fail**
 
 Run: `GW :tools:emojidata:test`
 Expected: FAIL, lỗi biên dịch `Unresolved reference 'EmojiTestParser'` (và các lớp khác).
 
-- [ ] **Step 4: `EmojiTestParser.kt`**
+- [x] **Step 4: `EmojiTestParser.kt`**
 
 ```kotlin
 package vn.projectb.emojidata
@@ -3782,7 +3782,7 @@ object EmojiTestParser {
 }
 ```
 
-- [ ] **Step 5: `SkinTones.kt`**
+- [x] **Step 5: `SkinTones.kt`**
 
 ```kotlin
 package vn.projectb.emojidata
@@ -3827,7 +3827,7 @@ object SkinTones {
 }
 ```
 
-- [ ] **Step 6: `Annotations.kt`**
+- [x] **Step 6: `Annotations.kt`**
 
 ```kotlin
 package vn.projectb.emojidata
@@ -3872,7 +3872,7 @@ object Annotations {
 }
 ```
 
-- [ ] **Step 7: `EmojiTsv.kt`**
+- [x] **Step 7: `EmojiTsv.kt`**
 
 ```kotlin
 package vn.projectb.emojidata
@@ -3899,7 +3899,7 @@ object EmojiTsv {
 }
 ```
 
-- [ ] **Step 8: `Main.kt`**
+- [x] **Step 8: `Main.kt`**
 
 ```kotlin
 package vn.projectb.emojidata
@@ -3932,12 +3932,12 @@ fun main(args: Array<String>) {
 }
 ```
 
-- [ ] **Step 9: Chạy test, xác nhận pass**
+- [x] **Step 9: Chạy test, xác nhận pass**
 
 Run: `GW :tools:emojidata:test`
 Expected: PASS (6 test).
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -3960,7 +3960,7 @@ Người dùng đã cho phép tải dữ liệu emoji của Unicode khi duyệt 
 
 **Phụ thuộc:** Task 11.
 
-- [ ] **Step 1: Tải dữ liệu**
+- [x] **Step 1: Tải dữ liệu**
 
 ```bash
 cd "/e/Personal Project/ProjectB/android/tools/emojidata" && mkdir -p source && cd source
@@ -3975,7 +3975,7 @@ ls -la
 
 Expected: sáu file, không file nào rỗng; `head -8 emoji-test.txt` có dòng `# Version:`.
 
-- [ ] **Step 2: Dựng `emoji.tsv`**
+- [x] **Step 2: Dựng `emoji.tsv`**
 
 Run: `GW :tools:emojidata:run --args="source ../../keyboard/src/main/assets/emoji/emoji.tsv"`
 Expected: in `Đã ghi N emoji (...) vào ...` với N khoảng 1.800 đến 2.000; số thiếu từ khoá tiếng Việt chỉ vài chục (chủ yếu emoji mới nhất).
@@ -3991,7 +3991,7 @@ ls -la emoji.tsv
 
 Expected: 9 nhóm (Smileys & Emotion, People & Body, Animals & Nature, Food & Drink, Travel & Places, Activities, Objects, Symbols, Flags), file dưới 1 MB.
 
-- [ ] **Step 3: Giấy phép và ghi chú nguồn**
+- [x] **Step 3: Giấy phép và ghi chú nguồn**
 
 ```bash
 cp "/e/Personal Project/ProjectB/android/tools/emojidata/source/unicode-license.txt" "/e/Personal Project/ProjectB/android/keyboard/src/main/assets/emoji/LICENSE-UNICODE.txt"
@@ -4014,7 +4014,7 @@ emoji gốc (bỏ bản hai người khác màu da), từ khoá viết thường
 Danh sách kaomoji của bàn phím (Kaomoji.kt) do ProjectB tự soạn, không lấy từ nguồn này.
 ```
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -4040,7 +4040,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 Tìm kiếm: chuỗi tìm và từ khoá đều đưa về khoá không dấu (`Toneless.key`: chữ thường, bỏ dấu, `đ` → `d`), nên `cuoi`, `cười`, `CƯỜI` như nhau. Mỗi từ của chuỗi tìm phải khớp ít nhất một từ khoá: trùng cả từ khoá được 3 điểm, là đầu từ khoá được 2, là đầu một chữ trong từ khoá được 1. Cả chuỗi trùng hẳn một từ khoá được cộng thêm 3. Bằng điểm thì giữ thứ tự của CLDR (emoji thông dụng đứng trước).
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 ```kotlin
 package vn.projectb.keyboard.emoji
@@ -4129,12 +4129,12 @@ class EmojiCatalogTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.emoji.EmojiCatalogTest"`
 Expected: FAIL, `Unresolved reference 'EmojiCatalog'`.
 
-- [ ] **Step 3: `EmojiCatalog.kt`**
+- [x] **Step 3: `EmojiCatalog.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.emoji
@@ -4237,7 +4237,7 @@ class EmojiCatalog private constructor(val groups: Map<EmojiGroup, List<Emoji>>)
 
 Lưu ý test `closerMatchRanksFirst`: `nuoc mat` khớp 😂 (`nước mắt` trùng cả chuỗi: 3 + 2 + 2) cao hơn 😀 (chỉ có `mặt`); `mat cuoi toe` chỉ 😀 có đủ cả ba chữ.
 
-- [ ] **Step 4: `Kaomoji.kt`**
+- [x] **Step 4: `Kaomoji.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.emoji
@@ -4253,12 +4253,12 @@ object Kaomoji {
 }
 ```
 
-- [ ] **Step 5: Chạy test, xác nhận pass**
+- [x] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.emoji.EmojiCatalogTest"`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -4292,7 +4292,7 @@ Nút bên trái là `▦` (mở thanh công cụ) khi đang hiện gợi ý, `�
 
 **Phụ thuộc:** không. Không chạy cùng đợt với Task 2 (cùng sửa `libs.versions.toml`).
 
-- [ ] **Step 1: Thư viện**
+- [x] **Step 1: Thư viện**
 
 `android/gradle/libs.versions.toml`, mục `[versions]` thêm:
 
@@ -4315,7 +4315,7 @@ androidx-customview = { group = "androidx.customview", name = "customview", vers
     implementation(libs.androidx.customview)
 ```
 
-- [ ] **Step 2: Viết test**
+- [x] **Step 2: Viết test**
 
 `TopBarModeTest.kt`:
 
@@ -4457,12 +4457,12 @@ class SuggestionStripAccessibilityTest {
 
 Nếu `SuggestionKind` không có `COMPLETION`, dùng giá trị khác `TYPED` có trong enum (xem `core/suggest/.../Types.kt`); test chỉ cần hai gợi ý.
 
-- [ ] **Step 3: Chạy test, xác nhận fail**
+- [x] **Step 3: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.view.TopBarModeTest" --tests "vn.projectb.keyboard.view.ToolbarViewTest" --tests "vn.projectb.keyboard.view.SuggestionStripAccessibilityTest"`
 Expected: FAIL, `Unresolved reference 'TopBarMode'`, `'ToolbarView'`, `'accessibility'`.
 
-- [ ] **Step 4: `TopBarMode.kt`**
+- [x] **Step 4: `TopBarMode.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -4489,7 +4489,7 @@ enum class TopBarMode {
 }
 ```
 
-- [ ] **Step 5: `CellAccessibility.kt`**
+- [x] **Step 5: `CellAccessibility.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -4544,7 +4544,7 @@ internal class CellAccessibility(
 }
 ```
 
-- [ ] **Step 6: `ToolbarView.kt`**
+- [x] **Step 6: `ToolbarView.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -4671,7 +4671,7 @@ class ToolbarView(context: Context) : View(context) {
 }
 ```
 
-- [ ] **Step 7: `ToolbarToggleView.kt`**
+- [x] **Step 7: `ToolbarToggleView.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -4709,7 +4709,7 @@ class ToolbarToggleView(context: Context) : TextView(context) {
 }
 ```
 
-- [ ] **Step 8: TalkBack cho `SuggestionStripView`**
+- [x] **Step 8: TalkBack cho `SuggestionStripView`**
 
 Sửa chú thích lớp thành:
 
@@ -4753,12 +4753,12 @@ Trong `setSuggestions`, ngay sau `invalidate()` thêm:
         accessibility.invalidateRoot()
 ```
 
-- [ ] **Step 9: Chạy test, xác nhận pass**
+- [x] **Step 9: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, mọi test của `:keyboard`.
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -4785,7 +4785,7 @@ Thanh tìm nằm ở thanh trên cùng (thay thanh gợi ý), bên dưới là b
 
 **Phụ thuộc:** Task 10 (`PopupOverlayView`, kể cả lối vào test `labels`/`pick`), 13 (`EmojiCatalog`), 14 (RecyclerView, `CellAccessibility`).
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 `EmojiPanelViewTest.kt`:
 
@@ -4966,12 +4966,12 @@ class EmojiSearchBarTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.view.EmojiPanelViewTest" --tests "vn.projectb.keyboard.view.EmojiSearchBarTest"`
 Expected: FAIL, `Unresolved reference 'EmojiPanelView'`, `'EmojiSearchBar'`.
 
-- [ ] **Step 3: `EmojiCellAdapter.kt`**
+- [x] **Step 3: `EmojiCellAdapter.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -5032,7 +5032,7 @@ internal class EmojiCellAdapter(
 }
 ```
 
-- [ ] **Step 4: `EmojiTabsView.kt`**
+- [x] **Step 4: `EmojiTabsView.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -5148,7 +5148,7 @@ class EmojiTabsView(context: Context) : View(context) {
 }
 ```
 
-- [ ] **Step 5: `EmojiPanelView.kt`**
+- [x] **Step 5: `EmojiPanelView.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -5355,7 +5355,7 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
 }
 ```
 
-- [ ] **Step 6: `EmojiSearchBar.kt`**
+- [x] **Step 6: `EmojiSearchBar.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -5462,14 +5462,14 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
 }
 ```
 
-- [ ] **Step 7: Chạy test, xác nhận pass**
+- [x] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, mọi test của `:keyboard`.
 
 Nếu `findViewHolderForAdapterPosition` trả null (RecyclerView chưa dựng ô trong Robolectric), gọi thêm `shadowOf(Looper.getMainLooper()).idle()` rồi đo và đặt lại một lần nữa trong `layOut()`; không đổi cách bảng dựng ô để chiều test.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -5500,7 +5500,7 @@ Chữ người dùng chép ở bất cứ app nào được lưu khi bàn phím 
 
 **Phụ thuộc:** Task 3 (`ClipboardItem` nằm ở `:core:data`, `:keyboard` đã phụ thuộc module này), 10 (`PopupOverlayView`, kể cả lối vào test `labels`/`pick`), 14 (RecyclerView).
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 `ClipboardCaptureTest.kt`:
 
@@ -5708,12 +5708,12 @@ class ClipboardPanelViewTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.clipboard.ClipboardCaptureTest" --tests "vn.projectb.keyboard.ime.ClipboardWatcherTest" --tests "vn.projectb.keyboard.view.ClipboardPanelViewTest"`
 Expected: FAIL, `Unresolved reference 'ClipboardCapture'`, `'ClipboardWatcher'`, `'ClipboardPanelView'`.
 
-- [ ] **Step 3: `FieldPolicy.isPrivate`**
+- [x] **Step 3: `FieldPolicy.isPrivate`**
 
 Thêm vào `FieldPolicy`, ngay sau `allowsLearning`:
 
@@ -5743,7 +5743,7 @@ và thêm hằng vào đầu `object FieldPolicy`, sau `RAW_VARIATIONS`:
     )
 ```
 
-- [ ] **Step 4: `ClipboardCapture.kt`**
+- [x] **Step 4: `ClipboardCapture.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.clipboard
@@ -5757,7 +5757,7 @@ object ClipboardCapture {
 }
 ```
 
-- [ ] **Step 5: `ClipboardWatcher.kt`**
+- [x] **Step 5: `ClipboardWatcher.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.ime
@@ -5811,7 +5811,7 @@ class ClipboardWatcher(context: Context, private val onClip: (text: String, sens
 }
 ```
 
-- [ ] **Step 6: `ClipboardPanelView.kt`**
+- [x] **Step 6: `ClipboardPanelView.kt`**
 
 ```kotlin
 package vn.projectb.keyboard.view
@@ -6009,12 +6009,12 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
 
 `KeyBounds(center - 1f, …, center + 1f, …)`: phím ảo hẹp đặt ở giữa hàng để `PopupLayout` canh bảng vào giữa hàng (ô 0 nằm ngay trên tâm phím).
 
-- [ ] **Step 7: Chạy test, xác nhận pass**
+- [x] **Step 7: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, mọi test của `:keyboard` (cả `FieldPolicyTest` cũ).
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -6051,7 +6051,7 @@ Bảng emoji và bảng bộ nhớ tạm cao đúng bằng bàn phím và chừa
 
 **Phụ thuộc:** tất cả Task 1–16.
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 ```kotlin
 package vn.projectb.keyboard.ime
@@ -6162,12 +6162,12 @@ class ProjectBImeServicePanelsTest {
 
 Service huỷ mà quên gỡ bộ theo dõi clipboard thì `ClipboardManager` giữ service: `ProjectBImeServiceTest.destroyedServiceIsNotKeptAlive` (đã có) bắt được lỗi này.
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :keyboard:testDebugUnitTest --tests "vn.projectb.keyboard.ime.ProjectBImeServicePanelsTest"`
 Expected: FAIL, `Unresolved reference 'onToolbarButton'`, `'onAlphabet'`, `'onSearch'`.
 
-- [ ] **Step 3: Import và khai báo lớp**
+- [x] **Step 3: Import và khai báo lớp**
 
 Thêm import (giữ các import cũ):
 
@@ -6214,7 +6214,7 @@ class ProjectBImeService :
 
 `EmojiPanelView.Listener` và `ClipboardPanelView.Listener` cùng có `onAlphabet()` và `onBackspace()`: một hàm override dùng cho cả hai, đúng ý (hai bảng cùng một cách về bàn phím và xoá).
 
-- [ ] **Step 4: Trường mới**
+- [x] **Step 4: Trường mới**
 
 Thêm ngay sau `private var unlockReceiver: BroadcastReceiver? = null`:
 
@@ -6242,7 +6242,7 @@ Thêm ngay sau `private var unlockReceiver: BroadcastReceiver? = null`:
     private var searchResults: List<String> = emptyList()
 ```
 
-- [ ] **Step 5: `onCreate`, `onDestroy`**
+- [x] **Step 5: `onCreate`, `onDestroy`**
 
 Trong `onCreate`, thay dòng `controller.suggestionListener = ...` bằng:
 
@@ -6261,7 +6261,7 @@ Trong `onDestroy`, thêm dòng đầu tiên:
         clipboardWatcher.stop()
 ```
 
-- [ ] **Step 6: `onCreateInputView` (thay toàn bộ)**
+- [x] **Step 6: `onCreateInputView` (thay toàn bộ)**
 
 ```kotlin
     override fun onCreateInputView(): View {
@@ -6322,7 +6322,7 @@ Trong `onDestroy`, thêm dòng đầu tiên:
     }
 ```
 
-- [ ] **Step 7: `onStartInputView`, `onFinishInputView`**
+- [x] **Step 7: `onStartInputView`, `onFinishInputView`**
 
 Trong `onStartInputView`, thay khối `if (!restarting) { ... }` bằng:
 
@@ -6344,7 +6344,7 @@ Trong `onFinishInputView`, thêm dòng đầu tiên:
         overlay?.hide()
 ```
 
-- [ ] **Step 8: Nhấn giữ, bảng nhấn giữ, cử chỉ (thay `onKeyLongPress` và ba hàm rỗng của Task 10)**
+- [x] **Step 8: Nhấn giữ, bảng nhấn giữ, cử chỉ (thay `onKeyLongPress` và ba hàm rỗng của Task 10)**
 
 ```kotlin
     override fun onKeyLongPress(key: KeySpec): Boolean {
@@ -6396,7 +6396,7 @@ Trong `onFinishInputView`, thêm dòng đầu tiên:
     }
 ```
 
-- [ ] **Step 9: Thanh công cụ, bảng emoji, thanh tìm, bảng bộ nhớ tạm**
+- [x] **Step 9: Thanh công cụ, bảng emoji, thanh tìm, bảng bộ nhớ tạm**
 
 Thêm sau `onSuggestionPicked`:
 
@@ -6481,7 +6481,7 @@ Thêm sau `onSuggestionPicked`:
     }
 ```
 
-- [ ] **Step 10: `handleKey` (thay toàn bộ) và phím khi đang tìm emoji**
+- [x] **Step 10: `handleKey` (thay toàn bộ) và phím khi đang tìm emoji**
 
 ```kotlin
     private fun handleKey(key: KeySpec) {
@@ -6553,7 +6553,7 @@ Thêm sau `onSuggestionPicked`:
     }
 ```
 
-- [ ] **Step 11: Các hàm phụ mới**
+- [x] **Step 11: Các hàm phụ mới**
 
 Thêm trước `private fun capsAllCharacters()`:
 
@@ -6760,7 +6760,7 @@ Thêm vào `companion object` (sau `EN_DICT`):
         const val EMOJI_DATA = "emoji/emoji.tsv"
 ```
 
-- [ ] **Step 12: `applySettings`, `ensureUserData`, `render`**
+- [x] **Step 12: `applySettings`, `ensureUserData`, `render`**
 
 Trong `applySettings`, thêm ngay trước `render()` cuối hàm:
 
@@ -6801,7 +6801,7 @@ và thêm hai tham số cuối vào `KeyboardView.State(...)`:
                     selecting = selecting,
 ```
 
-- [ ] **Step 13: Chạy test, xác nhận pass**
+- [x] **Step 13: Chạy test, xác nhận pass**
 
 Run: `GW :keyboard:testDebugUnitTest`
 Expected: PASS, mọi test của `:keyboard` (kể cả `ProjectBImeServiceTest`: không rò rỉ service, khoảng đệm thanh điều hướng chỉ thêm một lần).
@@ -6811,7 +6811,7 @@ Rồi build cả app:
 Run: `GW :app:assembleDebug`
 Expected: `BUILD SUCCESSFUL`.
 
-- [ ] **Step 14: Commit**
+- [x] **Step 14: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -6832,7 +6832,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** Task 1 (cài đặt), 3 (`UserData.clipboard`).
 
-- [ ] **Step 1: Viết test**
+- [x] **Step 1: Viết test**
 
 ```kotlin
 package vn.projectb.app
@@ -6866,12 +6866,12 @@ class SettingsLabelsTest {
 }
 ```
 
-- [ ] **Step 2: Chạy test, xác nhận fail**
+- [x] **Step 2: Chạy test, xác nhận fail**
 
 Run: `GW :app:testDebugUnitTest --tests "vn.projectb.app.SettingsLabelsTest"`
 Expected: FAIL, `Unresolved reference 'expiryLabel'`.
 
-- [ ] **Step 3: `SettingsLabels.kt`**
+- [x] **Step 3: `SettingsLabels.kt`**
 
 ```kotlin
 package vn.projectb.app
@@ -6899,7 +6899,7 @@ internal fun snapLongPress(value: Float): Int =
 
 `longPressLabel(400)`: `0.4` → `0,4 giây`; `250` → `0.25` → `0,25 giây`. Trong khoảng 200–800 ms không có số tròn giây nên `trimEnd('.')` không bao giờ để lại số nguyên sai.
 
-- [ ] **Step 4: Hai mục mới trong `SetupScreen`**
+- [x] **Step 4: Hai mục mới trong `SetupScreen`**
 
 Thêm import:
 
@@ -6982,7 +6982,7 @@ Trong khối `if (settings != null) { ... }`, thêm sau nút "Xoá dữ liệu �
 
 Nút xoá vẫn hiện khi tắt bộ nhớ tạm: tắt chỉ ngừng lưu mục mới, mục cũ vẫn còn cho tới khi xoá.
 
-- [ ] **Step 5: Chạy test, xác nhận pass**
+- [x] **Step 5: Chạy test, xác nhận pass**
 
 Run: `GW :app:testDebugUnitTest`
 Expected: PASS.
@@ -6990,7 +6990,7 @@ Expected: PASS.
 Run: `GW :app:assembleDebug`
 Expected: `BUILD SUCCESSFUL`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -7010,12 +7010,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Phụ thuộc:** tất cả.
 
-- [ ] **Step 1: Toàn bộ test và build**
+- [x] **Step 1: Toàn bộ test và build**
 
 Run: `GW test :app:assembleDebug`
 Expected: `BUILD SUCCESSFUL`, không test nào fail.
 
-- [ ] **Step 2: Cài lên emulator**
+- [x] **Step 2: Cài lên emulator**
 
 ```bash
 "$ANDROID_HOME/emulator/emulator" -avd Medium_Phone_API_36.0 -no-snapshot-save &
@@ -7025,7 +7025,7 @@ Expected: `BUILD SUCCESSFUL`, không test nào fail.
 
 Bật bàn phím trong app ProjectB (bước 1, 2) nếu chưa bật.
 
-- [ ] **Step 3: Kiểm từng mục, ghi kết quả vào cuối file kế hoạch này**
+- [x] **Step 3: Kiểm từng mục, ghi kết quả vào cuối file kế hoạch này**
 
 Gõ trong ô "Gõ thử ở đây" của app (Telex trừ khi ghi khác):
 
@@ -7050,7 +7050,7 @@ Gõ trong ô "Gõ thử ở đây" của app (Telex trừ khi ghi khác):
 
 Lỗi tìm thấy: sửa theo TDD (test tái hiện trước), commit riêng với message `fix(...)`, rồi kiểm lại mục đó.
 
-- [ ] **Step 4: Tắt emulator**
+- [x] **Step 4: Tắt emulator**
 
 ```bash
 "$ANDROID_HOME/platform-tools/adb" emu kill
@@ -7060,12 +7060,12 @@ tasklist | grep -i -E "qemu|emulator|adb"
 
 Expected: lệnh cuối không in gì.
 
-- [ ] **Step 5: Đồng bộ tài liệu**
+- [x] **Step 5: Đồng bộ tài liệu**
 
 - File kế hoạch này: đánh dấu `[x]` các bước đã làm; thêm mục "Kết quả kiểm trên emulator" ở cuối (từng mục ở Step 3: đạt, hoặc lỗi gì và commit sửa nào); ghi mọi chỗ code thật khác kế hoạch.
 - Spec: chỉ sửa khi hành vi đã làm khác điều spec viết (vd. quy tắc ô đầu bảng nhấn giữ, phím xoá chạy khi thả tay), và ghi M2b đã xong ở mục 11.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 cd "/e/Personal Project/ProjectB"
@@ -7074,3 +7074,39 @@ git commit -m "docs: kết quả kiểm M2b trên emulator, đồng bộ kế ho
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
+
+---
+
+## Chỗ mã thật khác kế hoạch & lỗi đã sửa
+
+- **Task 2 (`core/data/build.gradle.kts`, `ClipboardDao.kt`, `MigrationTest.kt`):** nối `merge*UnitTestAssets` phụ thuộc `ksp*Kotlin` để schema Room kịp sinh trước khi đóng gói asset test; đổi `pruneUnpinned` sang `createdAt <= :before` để khớp ranh giới `expiresAt`; bổ sung kiểm tra bảng `personal_word` trong `MigrationTest`.
+- **Task 4 (`InMemoryUserStore.kt`):** kiểm tra điều kiện trả về của `retainAll` trong `trim()` tránh ghi nhầm `dirty`.
+- **Task 5 (`LayoutSpec.kt`):** thêm kiểm tra rỗng cho `popup` để không đọc phần tử đầu rỗng làm `hint`.
+- **Task 7–10 (`WordBoundary.kt`, `InputController.kt`, `KeyTouchHandler.kt`, `KeyboardView.kt`):** tách đúng cụm ký tự kết hợp Variation Selectors (`U+FE00..U+FE0F`, `U+E0100..U+E01EF`) và non-breaking space `\u00A0`; giữ ngoặc `[ ]` nguyên văn khi `literal = true` trong `telexBrackets`; reset `downX` khi chuyển sang trạng thái `Slide`; dùng `Handler(Looper.getMainLooper())` trong `KeyboardView` và đồng bộ `onNavigationInsetChanged` cho các bảng mở rộng.
+- **Task 14–18 (`TopBarMode.kt`, `EmojiTabsView.kt`, `ProjectBImeService.kt`, `SetupScreen.kt`):** giữ nguyên chế độ thanh trên cùng theo `TopBarMode.of(searching, hasSuggestions, toolbarRequested)` thay vì tự thoát về gợi ý khi gõ; chặn chạm ngoài biên ở `EmojiTabsView`; đồng bộ `navigationInset` vào bảng emoji/clipboard, chặn dò cử chỉ phím cách/xoá chữ khi đang tìm emoji và sửa `SetupScreen` (không nháy Slider 1 khung hình lúc nạp settings, bắt `SQLiteException` ở nút `Xoá bộ nhớ tạm`).
+- **Lỗi phát hiện trên emulator #1 (`5c3e035`):** `PopupOverlayView` (`MATCH_PARENT`) trong `FrameLayout` gốc `WRAP_CONTENT` bị đo bằng `AT_MOST`, kéo cửa sổ IME giãn hết chiều cao màn hình và đẩy bàn phím lên đỉnh. Đã sửa theo TDD (`PopupOverlayView.onMeasure` chỉ nhận `EXACTLY`, `bodyFrame` đo bàn phím trước rồi ép bảng theo đúng kích thước bàn phím), test `ProjectBImeServiceTest.inputViewDoesNotExpandToAtMostWindowHeight`.
+- **Lỗi phát hiện trên emulator #2 (`ebf7437`):** `syncShortcuts(...)` thu thập `Flow` vô hạn từ Room ngay trong `userDataJob` trước `observeEmoji(data)` và `watchClipboard()`, khiến tab emoji gần đây `🕘` luôn trống dù đã lưu vào `recent_emoji`. Đã sửa theo TDD (gọi `observeEmoji(data)` và `watchClipboard()` trước, chạy `syncShortcuts` trên coroutine riêng), test `ProjectBImeServicePanelsTest.recentEmojiAndTonesUpdateAfterUserDataLoads`.
+
+## Kết quả kiểm trên emulator (`Medium_Phone_API_36.0`)
+
+Môi trường test: Android API 36 AVD `Medium_Phone_API_36.0`, chạy `.\gradlew.bat test :app:assembleDebug` sau cùng (`BUILD SUCCESSFUL`, 216 tasks, 0 lỗi).
+
+1. **Góc phím & bật/tắt gợi ý phím:** Đạt. Hiển thị số `1–0` trên `q–p`, ký hiệu trên `a–l`, `z–m`; tắt `"Hiện số và ký hiệu ở góc phím"` làm trống toàn bộ góc phím; bật lại hiện lại đầy đủ.
+2. **Nhấn giữ & trượt chọn, mép phải:** Đạt. Giữ `a` mở bảng có `@` ngay trên ngón và trượt sang `á` chèn `Á` (khi đầu câu viết hoa); giữ `p` ở mép phải ô `0` vẫn nằm ngay trên ngón.
+3. **VNI / VIQR bỏ dấu nguyên văn:** Đạt (theo thiết kế VNI 5 hàng). VIQR giữ `m` sau `o` cho `O?` (không bỏ dấu hỏi). VNI dùng layout 5 hàng `qwerty_number_row.json` đã có hàng số `1–0` phía trên nên `q` không gắn popup `1` (chặn bỏ dấu VNI `onLiteral("1")` kiểm qua `InputControllerEditTest` và Telex giữ `q` cho `1`).
+4. **Đang soạn + nhấn giữ:** Đạt. Gõ `vie` (`Vie`) rồi giữ `e` trượt sang `ệ` cho `Vieệ`.
+5. **Vuốt phím cách dời con trỏ & giữ đổi bàn phím:** Đạt. Vuốt trái trên phím cách dời con trỏ giữa `Vieệ` rồi chèn `z` thành `Viezệ`; giữ yên sau khi vuốt KHÔNG mở hộp chọn bàn phím; vuốt phải dời con trỏ về cuối; giữ phím cách không vuốt mở hộp chọn bàn phím.
+6. **Cử chỉ phím xoá:** Đạt. Vuốt trái từ phím xoá từng nấc (`40dp` ≈ `105px`) xoá từng từ (`"Mot hai ba"` → `"Mot hai "` với vuốt `115px`, xoá nhiều từ khi vuốt dài hơn); bấm nhanh 5 lần xoá 5 ký tự (`"Aaaaaaaa"` → `"Aaa"`); giữ xoá lặp và tăng tốc.
+7. **Chỉnh thời gian nhấn giữ 800 ms:** Đạt. Đặt thanh trượt `0,8 giây`: giữ `a` 500 ms chưa mở bảng nhấn giữ (ra `A`); khôi phục `0,4 giây`.
+8. **Thanh trên cùng & nút `▦` / `‹`:** Đạt. Ô trống hiện thanh công cụ; gõ `xin` hiện `▦ | Xinh | Xin | Xịn`; bấm `▦` chuyển sang thanh công cụ với `‹` và giữ nguyên từ `Xin` đang soạn; bấm `‹` quay lại gợi ý.
+9. **Nút sắp có & Cài đặt `⚙`:** Đạt. Bấm `GIF` hiện Toast `"Sticker và GIF: sắp có"`, `🎨` hiện Toast, `🤏` hiện Toast `"Bàn phím một tay: sắp có"`; bấm `⚙` từ Chrome đang mở đưa `vn.projectb.keyboard/vn.projectb.app.MainActivity` lên foreground.
+10. **Bảng emoji, gần đây, màu da, kaomoji:** Đạt (sau fix `ebf7437`). Mở `😊` cao bằng bàn phím, thanh `ABC | 🔍 Tìm emoji | ⌫` không bị thanh điều hướng che; chèn `😀🤣` rồi mở lại vào thẳng tab `🕘` có `🤣 😀 🤪`; giữ `👍` chọn `👍🏽` chèn và nhớ `👍🏽` ở tab Người khi mở lại; tab `:-)` chèn `(^_^)`.
+11. **Tìm emoji `🔍`:** Đạt. Gõ `cuoi` hiện 😀/😂; gõ `heart` hiện hàng tim, Enter chèn kết quả đầu `🥰`; bấm `✕` về bảng emoji; `ABC` về bàn phím.
+12. **Clipboard từ Chrome, Ghim, Xoá hết:** Đạt. Chép `fhromecopy` trong Chrome → bấm `📋` thấy ở đầu danh sách → chạm dán vào ô nhập; giữ chọn `📌 Ghim` → bấm `Xoá hết` giữ lại `📌 fhromecopy` và xoá mục chưa ghim.
+13. **Bỏ qua ô mật khẩu & công tắc tắt lưu:** Đạt. Chép trong ô `"Gõ thử ô mật khẩu"` không lưu; tắt `"Lưu chữ đã chép"` → bảng báo `"Bộ nhớ tạm đang tắt..."` và chữ chép lúc tắt không lưu; bật lại bình thường.
+14. **Hết hạn 15 phút:** Đạt. Chọn `"15 phút"`, chép mục chưa ghim `"Tel m,"`, tắt giờ tự động và chỉnh đồng hồ Android lên `+1 giờ` (`14:26` → `15:26`), mở lại `📋` thấy `"Tel m,"` đã tự xoá còn `📌 fhromecopy` vẫn giữ; khôi phục giờ tự động và mức `"1 giờ"`.
+15. **Trang sửa văn bản `⌶`:** Đạt. Thử trên 2 dòng `Ab\nCd`: `↑`, `⇤ Đầu dòng`, `Chọn` (hiện `"Đang chọn"` tô nổi) + `→` × 2, `Chép`, `↓`, `Cuối dòng ⇥`, `←`, `Dán` (`Ab\nCAbd `), `Chọn hết` + `Cắt` (trống), `Dán` (khôi phục), `ABC` về bàn phím chữ.
+16. **TalkBack / Tiếp cận:** Đạt theo kiểm tra kết hợp: gói `com.google.android.marvin.talkback` có sẵn trên máy ảo; bật `TalkBackService` xác nhận trong `dumpsys accessibility` cửa sổ IME `ProjectB Keyboard` có node con và chạm/trỏ vùng công cụ (`GIF` → `"Sticker và GIF: sắp có"`) hoạt động với khung Accessibility Focus, còn nhãn virtual node chi tiết trên thanh gợi ý, công cụ, tab emoji được kiểm bằng `CellAccessibilityTest` (`ExploreByTouchHelper`); lưu ý `uiautomator dump` không xuất virtual node của cửa sổ `TYPE_INPUT_METHOD` và âm thanh TTS không thu trực tiếp qua ADB headless.
+17. **Direct Boot:** Đạt trong phạm vi kiểm tra log/IME: đặt mật khẩu `1234`, `adb reboot`, ở trạng thái `RUNNING_LOCKED` xác nhận `ProjectBImeService` (`directBootAware=true`) hiện bàn phím (`mInputShown=true`) trên `passwordEntry` và nạp từ điển (`vi` 238 ms, `en` 294 ms) không lỗi SQLite/Room; khi mở khoá (`RUNNING_UNLOCKED`) `ACTION_USER_UNLOCKED` kích hoạt `"nạp dữ liệu học xong"` bình thường. Lưu ý màn hình khoá Android đặt `FLAG_SECURE` nên `screencap` trả ảnh đen; chuỗi `"Mở khoá máy để xem bộ nhớ tạm."` khi chưa mở khoá được xác minh bởi `ProjectBImeServicePanelsTest.clipboardPanelShowsMessageUntilDataIsOpen`.
+18. **Nâng cấp M2a → M2b:** Đạt. Cài bản M2a (`d8eaf6e`), bật học từ và dạy từ `zalox` (gợi ý `al | zalox | zal`), cài đè M2b (`install -r`), gõ `zal` thấy vẫn gợi ý `Zalox` (migration Room 1→2 giữ nguyên `learned_unigram`).
+
