@@ -1,0 +1,8 @@
+{
+  "rows": [
+    { "keys": [ {"code":"home","width":2.5},{"code":"up","width":5},{"code":"end","width":2.5} ] },
+    { "keys": [ {"code":"left","width":5},{"code":"right","width":5} ] },
+    { "keys": [ {"code":"select","width":2.5},{"code":"down","width":5},{"code":"select_all","width":2.5} ] },
+    { "keys": [ {"code":"alphabet","width":2},{"code":"copy","width":2},{"code":"cut","width":2},{"code":"paste","width":2},{"code":"backspace","width":2} ] }
+  ]
+}

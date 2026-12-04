@@ -1,9 +1,47 @@
 {
   "rows": [
     { "keys": [ {"label":"1"},{"label":"2"},{"label":"3"},{"label":"4"},{"label":"5"},{"label":"6"},{"label":"7"},{"label":"8"},{"label":"9"},{"label":"0"} ] },
-    { "keys": [ {"label":"q"},{"label":"w"},{"label":"e"},{"label":"r"},{"label":"t"},{"label":"y"},{"label":"u"},{"label":"i"},{"label":"o"},{"label":"p"} ] },
-    { "indent": 0.5, "keys": [ {"label":"a"},{"label":"s"},{"label":"d"},{"label":"f"},{"label":"g"},{"label":"h"},{"label":"j"},{"label":"k"},{"label":"l"} ] },
-    { "keys": [ {"code":"shift","width":1.5},{"label":"z"},{"label":"x"},{"label":"c"},{"label":"v"},{"label":"b"},{"label":"n"},{"label":"m"},{"code":"backspace","width":1.5} ] },
-    { "keys": [ {"code":"symbols","width":1.5},{"code":"language"},{"label":","},{"code":"space","width":4},{"label":"."},{"code":"enter","width":1.5} ] }
+    { "keys": [
+      {"label":"q"},
+      {"label":"w"},
+      {"label":"e","popup":["è","é","ẻ","ẽ","ẹ","ê","ề","ế","ể","ễ","ệ"]},
+      {"label":"r"},
+      {"label":"t"},
+      {"label":"y","popup":["ỳ","ý","ỷ","ỹ","ỵ"]},
+      {"label":"u","popup":["ù","ú","ủ","ũ","ụ","ư","ừ","ứ","ử","ữ","ự"]},
+      {"label":"i","popup":["ì","í","ỉ","ĩ","ị"]},
+      {"label":"o","popup":["ò","ó","ỏ","õ","ọ","ô","ồ","ố","ổ","ỗ","ộ","ơ","ờ","ớ","ở","ỡ","ợ"]},
+      {"label":"p"}
+    ] },
+    { "indent": 0.5, "keys": [
+      {"label":"a","popup":["@","à","á","ả","ã","ạ","ă","ằ","ắ","ẳ","ẵ","ặ","â","ầ","ấ","ẩ","ẫ","ậ"]},
+      {"label":"s","popup":["#"]},
+      {"label":"d","popup":["₫","đ"]},
+      {"label":"f","popup":["_"]},
+      {"label":"g","popup":["&"]},
+      {"label":"h","popup":["-"]},
+      {"label":"j","popup":["+"]},
+      {"label":"k","popup":["("]},
+      {"label":"l","popup":[")"]}
+    ] },
+    { "keys": [
+      {"code":"shift","width":1.5},
+      {"label":"z","popup":["*"]},
+      {"label":"x","popup":["\""]},
+      {"label":"c","popup":["'"]},
+      {"label":"v","popup":[":"]},
+      {"label":"b","popup":[";"]},
+      {"label":"n","popup":["!"]},
+      {"label":"m","popup":["?"]},
+      {"code":"backspace","width":1.5}
+    ] },
+    { "keys": [
+      {"code":"symbols","width":1.5},
+      {"code":"language"},
+      {"label":",","popup":["!","?",";",":"]},
+      {"code":"space","width":4},
+      {"label":".","popup":["…","?","!",":"]},
+      {"code":"enter","width":1.5}
+    ] }
   ]
 }

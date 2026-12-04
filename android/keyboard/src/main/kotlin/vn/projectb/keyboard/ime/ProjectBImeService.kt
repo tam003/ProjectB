@@ -252,6 +252,9 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
                     Log.w(TAG, "Không lưu được chế độ tiếng Việt", e)
                 }
             }
+            KeyCode.LEFT, KeyCode.RIGHT, KeyCode.UP, KeyCode.DOWN, KeyCode.HOME, KeyCode.END,
+            KeyCode.SELECT, KeyCode.SELECT_ALL, KeyCode.COPY, KeyCode.CUT, KeyCode.PASTE,
+            -> Unit
         }
         if (key.code != KeyCode.SHIFT && (!controller.isComposing || capsAllCharacters())) updateAutoCaps()
     }

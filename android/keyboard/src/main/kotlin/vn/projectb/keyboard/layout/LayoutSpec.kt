@@ -15,6 +15,23 @@ enum class KeyCode {
     @SerialName("symbols_shift") SYMBOLS_SHIFT,
     @SerialName("alphabet") ALPHABET,
     @SerialName("language") LANGUAGE,
+
+    // Trang sửa văn bản.
+    @SerialName("left") LEFT,
+    @SerialName("right") RIGHT,
+    @SerialName("up") UP,
+    @SerialName("down") DOWN,
+    @SerialName("home") HOME,
+    @SerialName("end") END,
+    @SerialName("select") SELECT,
+    @SerialName("select_all") SELECT_ALL,
+    @SerialName("copy") COPY,
+    @SerialName("cut") CUT,
+    @SerialName("paste") PASTE,
+    ;
+
+    /** Giữ phím thì lặp lại thay vì nhấn giữ. */
+    val repeats: Boolean get() = this == BACKSPACE || this == LEFT || this == RIGHT || this == UP || this == DOWN
 }
 
 @Serializable
@@ -22,7 +39,12 @@ data class KeySpec(
     val label: String? = null,
     val code: KeyCode = KeyCode.CHAR,
     val width: Float = 1f,
-)
+    /** Ký tự trong bảng nhấn giữ; ô đầu tiên nằm ngay trên phím nên nhấn giữ rồi thả là ra nó. */
+    val popup: List<String> = emptyList(),
+) {
+    /** Chữ phụ vẽ ở góc phím: ô đầu của bảng nhấn giữ khi nó là số hay ký hiệu (chữ có dấu thì quá rối mắt). */
+    val hint: String? get() = popup.firstOrNull()?.takeUnless { it.isEmpty() || it.first().isLetter() }
+}
 
 @Serializable
 data class RowSpec(

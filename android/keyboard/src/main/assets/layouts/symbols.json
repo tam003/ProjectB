@@ -1,8 +1,29 @@
 {
   "rows": [
     { "keys": [ {"label":"1"},{"label":"2"},{"label":"3"},{"label":"4"},{"label":"5"},{"label":"6"},{"label":"7"},{"label":"8"},{"label":"9"},{"label":"0"} ] },
-    { "keys": [ {"label":"@"},{"label":"#"},{"label":"₫"},{"label":"_"},{"label":"&"},{"label":"-"},{"label":"+"},{"label":"("},{"label":")"},{"label":"/"} ] },
-    { "keys": [ {"code":"symbols_shift","width":1.5},{"label":"*"},{"label":"\""},{"label":"'"},{"label":":"},{"label":";"},{"label":"!"},{"label":"?"},{"code":"backspace","width":1.5} ] },
-    { "keys": [ {"code":"alphabet","width":1.5},{"code":"language"},{"label":","},{"code":"space","width":4},{"label":"."},{"code":"enter","width":1.5} ] }
+    { "keys": [
+      {"label":"@"},
+      {"label":"#"},
+      {"label":"₫","popup":["$","€","£","¥","¢"]},
+      {"label":"_"},
+      {"label":"&"},
+      {"label":"-","popup":["–","—","·"]},
+      {"label":"+","popup":["±"]},
+      {"label":"(","popup":["<","[","{"]},
+      {"label":")","popup":[">","]","}"]},
+      {"label":"/","popup":["\\","|"]}
+    ] },
+    { "keys": [
+      {"code":"symbols_shift","width":1.5},
+      {"label":"*","popup":["★","†"]},
+      {"label":"\"","popup":["“","”","„","«","»"]},
+      {"label":"'","popup":["‘","’","‚"]},
+      {"label":":"},
+      {"label":";"},
+      {"label":"!","popup":["¡"]},
+      {"label":"?","popup":["¿"]},
+      {"code":"backspace","width":1.5}
+    ] },
+    { "keys": [ {"code":"alphabet","width":1.5},{"code":"language"},{"label":","},{"code":"space","width":4},{"label":".","popup":["…"]},{"code":"enter","width":1.5} ] }
   ]
 }

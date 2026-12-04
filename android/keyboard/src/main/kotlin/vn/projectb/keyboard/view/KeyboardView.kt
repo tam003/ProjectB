@@ -179,6 +179,17 @@ class KeyboardView(context: Context) : View(context) {
         KeyCode.SYMBOLS_SHIFT -> "=\\<"
         KeyCode.ALPHABET -> "ABC"
         KeyCode.LANGUAGE -> "🌐"
+        KeyCode.LEFT -> "←"
+        KeyCode.RIGHT -> "→"
+        KeyCode.UP -> "↑"
+        KeyCode.DOWN -> "↓"
+        KeyCode.HOME -> "⇤ Đầu dòng"
+        KeyCode.END -> "Cuối dòng ⇥"
+        KeyCode.SELECT -> "Chọn"
+        KeyCode.SELECT_ALL -> "Chọn hết"
+        KeyCode.COPY -> "Chép"
+        KeyCode.CUT -> "Cắt"
+        KeyCode.PASTE -> "Dán"
     }
 
     // Gõ khi thả tay (để còn huỷ được), riêng phím xoá chạy ngay khi chạm và lặp lại khi giữ.
