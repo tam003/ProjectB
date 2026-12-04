@@ -1,7 +1,7 @@
 # Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
 
 - Ngày: 2026-12-03
-- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím), M2 (M2a: gợi ý từ, tự sửa, gõ tắt, học từ; M2b: nhấn giữ phím, cử chỉ, emoji, clipboard) và M3 (app cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím — ngày 2026-12-04, nhánh `feat/m3-settings-layout`, xem [spec M3](2026-12-04-m3-settings-layout-design.md)) đã hoàn tất; tiếp theo là M4
+- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím), M2 (M2a: gợi ý từ, tự sửa, gõ tắt, học từ; M2b: nhấn giữ phím, cử chỉ, emoji, clipboard), M3 (app cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím — ngày 2026-12-04, nhánh `feat/m3-settings-layout`, xem [spec M3](2026-12-04-m3-settings-layout-design.md)) và M6a (gửi GIF và sticker nhập từ máy — ngày 2026-12-04, nhánh `feat/m6a-sticker-gif`, xem [spec M6a](2026-12-04-m6a-sticker-gif-send-design.md)) đã hoàn tất; tiếp theo là M4
 - Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
 
 ## 1. Mục tiêu
@@ -104,10 +104,10 @@ Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn
 App cài đặt dùng Navigation Compose, chia thành danh sách mục có mô tả tóm tắt và các màn hình con (chi tiết ở [spec M3](2026-12-04-m3-settings-layout-design.md)):
 - **Bàn phím:** Bố cục bàn phím (khung xem trước thật, chiều cao, cỡ chữ, khoảng cách phím, chế độ một tay), Phím (hàng số, ký tự ở góc phím, thời gian nhấn giữ), Âm thanh và rung (công tắc rung khi gõ; âm thanh sang M4).
 - **Kiểu gõ:** Kiểu gõ (Telex/VNI/VIQR và tuỳ chọn), Gợi ý và tự sửa, Gõ tắt.
-- **Tiện ích:** Bộ nhớ tạm.
+- **Tiện ích:** Bộ nhớ tạm, Sticker và GIF (đã có từ M6a).
 - **Quyền riêng tư:** Dữ liệu và quyền riêng tư (xoá dữ liệu đã học, xoá bộ nhớ tạm giữ mục đã ghim).
 - **Khác:** Giới thiệu và giấy phép (phiên bản và các tệp `NOTICE.txt`/LICENSE).
-- Nút **Gõ thử** trên thanh trên cùng mở màn hình thử 4 loại ô nhập (chữ thường, mật khẩu, số, số điện thoại).
+- Nút **Gõ thử** trên thanh trên cùng mở màn hình thử 5 loại ô nhập (chữ thường, mật khẩu, số, số điện thoại, và ô nhận ảnh từ bảng sticker).
 - Khung thanh tab dưới (Chủ đề / Cài đặt) dựng sẵn nhưng ẩn ở M3 (`SHOW_THEME_TAB = false`), bật lại ở M4.
 
 Cài đặt lưu bằng DataStore (vùng device-protected cho Direct Boot). IME theo dõi qua Flow nên thay đổi có hiệu lực ngay.
@@ -135,7 +135,7 @@ Cài đặt lưu bằng DataStore (vùng device-protected cho Direct Boot). IME 
 
 ### 7.1 Dữ liệu (Room)
 
-- `media_item`:
+- `media_item` *(đã có từ M6a ở CSDL v3 với các cột M6a dùng: `id`, `kind`, `source`, `localPath`, `mime`, `width`, `height`, `sizeBytes`, `sha256`, `useCount`, `lastUsedAt`, `addedAt`; các cột `remoteId`, `previewUrl`, `fullUrl`, `isFavorite` và cho `localPath` nhận null sẽ thêm ở M6)*:
   - `id`, `kind` (`STICKER` | `GIF`), `source` (`SERVER` | `GIPHY` | `KLIPY` | `LOCAL_IMPORT`);
   - `remoteId`, `previewUrl`, `fullUrl`;
   - **`localPath`**: null nghĩa là chỉ đánh dấu (online), có giá trị nghĩa là đã tải (offline);
@@ -147,7 +147,7 @@ Cài đặt lưu bằng DataStore (vùng device-protected cho Direct Boot). IME 
 ### 7.2 Hành vi
 
 - Chuyển trạng thái tự do: đánh dấu → tải về → xoá file (vẫn giữ đánh dấu). Ảnh xem trước của mục online được cache trên đĩa bằng Coil.
-- **Nhập từ máy:** dùng Photo Picker (không cần quyền), chép vào bộ nhớ riêng của app. Ảnh tĩnh thu về WebP 512px, GIF/WebP động giữ nguyên.
+- **Nhập từ máy** *(đã làm ở M6a)*: dùng Photo Picker (không cần quyền), chép vào bộ nhớ riêng của app (`filesDir/media/`). Ảnh tĩnh thu về WebP 512px, GIF/WebP động giữ nguyên (tối đa 8 MB).
 - **Tải về:** chạy qua WorkManager, tự thử lại, có tuỳ chọn chỉ tải khi có Wi-Fi, kiểm tra `sha256`.
 - Màn hình dung lượng: tổng, theo bộ, nút dọn.
 - **Bảng trên bàn phím:**
@@ -215,6 +215,7 @@ Mỗi mốc có kế hoạch, code và kiểm tra riêng.
 | M1 | Bộ máy gõ Telex/VNI/VIQR, bàn phím QWERTY và ký hiệu, gõ được trong mọi app, màn hình hướng dẫn bật bàn phím |
 | M2 | Gợi ý và tự sửa, gõ tắt, nhấn giữ ra ký tự phụ, cử chỉ, emoji, clipboard (**đã xong M2a + M2b trên `main`**) |
 | M3 | App cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím (**đã xong trên nhánh `feat/m3-settings-layout`**) |
+| M6a | Gửi GIF và sticker nhập từ máy (làm trước M4; **đã xong trên nhánh `feat/m6a-sticker-gif`**) |
 | M4 | Chủ đề có sẵn, trình tạo theme, `.kbtheme`, hiệu ứng và âm thanh khi gõ |
 | M5 | Module `keyboard` trong tam003 (làm song song với M1–M4 được) |
 | M6 | Sticker/GIF trên app: kho cá nhân, nhập ảnh, tải về, bảng trên bàn phím, cửa hàng |

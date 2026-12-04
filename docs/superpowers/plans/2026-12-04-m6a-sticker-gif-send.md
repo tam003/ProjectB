@@ -2824,4 +2824,63 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ## Kết quả
 
-(Người làm Task 11 điền.)
+- Ngày hoàn tất: 2026-12-04, nhánh `feat/m6a-sticker-gif`.
+- APK debug cho máy thật: `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+### Kiểm thử tự động (`./gradlew test :app:assembleDebug`)
+
+Toàn bộ 7 module đạt **663 test duy nhất** (**1.125 lượt chạy** gồm cả debug + release), **0 lỗi, 0 bỏ qua**:
+
+| Module | Biến thể | Số test | Hỏng / Bỏ qua |
+|---|---|---:|---:|
+| `:core:vietnamese` | `test` | 59 | 0 / 0 |
+| `:core:suggest` | `test` | 114 | 0 / 0 |
+| `:core:data` | `testDebugUnitTest` / `testReleaseUnitTest` | 67 / 67 | 0 / 0 |
+| `:keyboard` | `testDebugUnitTest` / `testReleaseUnitTest` | 369 / 369 | 0 / 0 |
+| `:app` | `testDebugUnitTest` / `testReleaseUnitTest` | 26 / 26 | 0 / 0 |
+| `:tools:dictbuilder` | `test` | 21 | 0 / 0 |
+| `:tools:emojidata` | `test` | 7 | 0 / 0 |
+
+### Kiểm trên emulator (`Medium_Phone_API_36.0`, 1080×2400)
+
+| # | Mục kiểm | Kết quả | Ghi chú quan sát |
+|---|---|---|---|
+| 1 | Trang chủ → "Sticker và GIF" → nhập `thu-dong.gif` + `thu-tinh.png` | **Đạt** | Ban đầu `"Chưa có mục nào"`; sau nhập báo `"Đã thêm 2"`, lưới 2 ô, GIF chuyển động thật (khác pixel giữa 2 khung cách 300ms), trang chủ cập nhật `"2 mục"`. Photo Picker không xin quyền bộ nhớ. |
+| 2 | Nhập lại cùng 2 ảnh | **Đạt** | Báo `"Đã thêm 0, 2 ảnh đã có trong kho"`, số ô vẫn là 2. |
+| 3 | Gõ thử → ô "Nhận ảnh" → nút GIF → bảng hiện 2 ảnh, GIF chạy | **Đạt** | Lưới 4 cột, GIF chạy mượt trong bảng bàn phím (khác pixel giữa 2 khung cách 300ms). |
+| 4 | Chạm GIF và sticker trong ô "Nhận ảnh" | **Đạt** | Chạm GIF → `"Đã nhận: image/gif"` + ảnh chấm đỏ; chạm sticker → `"Đã nhận: image/webp"` + ảnh chữ nhật xanh. |
+| 5 | Mở lại bảng: ảnh vừa gửi đứng đầu | **Đạt** | Gửi GIF thì GIF lên ô 0; gửi sticker thì sticker lên ô 0 và giữ đúng thứ tự khi mở lại bảng. |
+| 6 | Google Messages: soạn tin, gửi GIF và sticker | **Đạt (trực tiếp qua `commitContent`, giới hạn MMS của emulator)** | Google Messages khai báo `image/*`, nhận trực tiếp URI `content://vn.projectb.keyboard.media/media/...` qua `commitContent` (`entryPoint=INPUT_METHOD_EDITOR`) và đọc đúng kích thước file (`sizeBytes=2335`) từ `FileProvider` liên tiến trình. Do emulator không có cấu hình SIM/MMS (`mediaAttachmentsSupported=false, attachmentCountLimit=0`), bản thân Google Messages hiện hộp `"Attachments are not supported in this conversation"`. Cần xác nhận hiển thị trong khung chat trên máy thật có SIM/RCS hoặc Zalo/Messenger. |
+| 7 | Ô không nhận ảnh (`"Gõ thử ở đây"`) → mở chia sẻ | **Đạt** | Hiện toast `"Ô này không nhận ảnh trực tiếp, đã mở chia sẻ"` và Sharesheet hệ thống (`Sharing image`) mở kèm ảnh xem trước. |
+| 8 | Ô mật khẩu → bấm GIF | **Đạt** | Hiện toast `"Không gửi ảnh vào ô mật khẩu"`, bảng không mở. |
+| 9 | Nhấn giữ xoá hết ảnh → bảng trống → `"Mở app để nhập"` → Quay lại | **Đạt** | Nhấn giữ trong `StickerScreen` mở hộp `"Xoá ảnh này khỏi kho?"`, xoá hết → bảng bàn phím hiện `"Chưa có sticker nào"` + `"Mở app để nhập"`; chạm vào mở thẳng màn hình Sticker và GIF, nút Quay lại về trang chủ Cài đặt. |
+| 10 | Bấm `ABC` khi GIF đang chạy rồi mở lại bảng | **Đạt** | Chuyển mượt, không lỗi/cảnh báo trong `adb logcat -s ProjectBIme:V AndroidRuntime:E`. |
+| 11 | Xoay ngang | **Đạt** | Bảng tự mở rộng thành ~9 cột trên màn hình ngang 2400px, các ô giữ hình vuông. |
+
+### Chỗ đã điều chỉnh / sửa hợp lý hơn so với kế hoạch gốc
+
+1. **Phụ thuộc test `:keyboard` (Task 5):** `android/keyboard/build.gradle.kts` thiếu `testImplementation(libs.kotlinx.coroutines.test)` dù thư viện đã có sẵn trong `libs.versions.toml`; đã nối thêm (không thêm thư viện ngoài mới).
+2. **Điểm dễ hỏng 3 — `FileProvider` 1.15.0 trên Windows Robolectric (Task 5 & 8):** Manifest đã gộp phân giải đúng `${applicationId}.media` → `vn.projectb.keyboard.test.media`, nhưng `FileProvider.SimplePathStrategy.belongsToRoot` của `androidx.core:1.15.0` so cứng dấu `'/'` (hỏng trên đường dẫn `'\'` của Windows) và `sCache` lưu tĩnh theo authority qua nhiều thư mục tạm của từng test. Đã xử lý chỉ trong lớp test dùng chung `TestFileProviderShadow` (vẫn đọc `<provider>` và `@xml/media_paths` thật từ `PackageManager`), **không đổi mã chính hay authority**.
+3. **Điểm dễ hỏng 4 — Robolectric NATIVE (Task 3 & 6):** Cả nén WebP (`MediaImporterTest`) và `ImageDecoder` ở SDK 34 (`MediaThumbnailsTest`) đều chạy qua trực tiếp với `@GraphicsMode(NATIVE)`, không cần `@Ignore`; vẫn thêm test riêng `@Config(sdk = [27])` và thu nhỏ chính xác sau `inSampleSize` cho nhánh Android 8 (`BitmapFactory`).
+4. **An toàn dữ liệu và đồng thời ở `:core:data` (Task 1 & 3):**
+   - `MediaRepository.delete`: dùng `withContext(NonCancellable + Dispatchers.IO)` để thoát màn hình ngay sau khi xoá không bỏ lại file mồ côi trên đĩa.
+   - `MediaImporter`: không xoá `target` khi `repository.add(item)` trả `false` (tránh xoá nhầm file của luồng thắng khi nhập trùng đồng thời); tạo file tạm `converted` lười chỉ khi đổi ảnh tĩnh; kẹp kích thước thu nhỏ `.coerceAtLeast(1)`; kiểm kết quả `bitmap.compress` và giải phóng bitmap trong `try/finally`; hỗ trợ đủ 7 hướng xoay/lật EXIF (`exifMatrix`); bắt riêng `IOException` lúc `stream.read` thành `UNREADABLE` (tránh một ảnh cloud lỗi làm huỷ cả đợt nhập với thông báo sai "đầy bộ nhớ").
+5. **An toàn gửi ảnh & cache ở `:keyboard` (Task 5, 6, 7, 8):**
+   - `MediaSender`: tạo file tạm duy nhất bằng `File.createTempFile` trong `toPng` (tránh hỏng file khi chạm nhanh 2 lần); bắt `IllegalArgumentException`/`IOException` trong `prepare` (ghi log, trả `Missing`); trong `share`, bỏ qua `setPackage` cho chính `app.packageName`/rỗng, bắt thêm `SecurityException`, gắn rõ `FLAG_GRANT_READ_URI_PERMISSION` cho chooser.
+   - `ThumbnailCache`: thêm bộ đếm `generation` tăng khi `clear()` để tác vụ giải mã đang chạy dở không ghi ngược ảnh cũ (hoặc sai cỡ sau xoay màn hình) vào bộ đệm đã xoá.
+   - `StickerPanelView`: dùng `DiffUtil.calculateDiff` đồng bộ thay cho `notifyDataSetChanged()` để tránh nhấp nháy và lỗi dừng nhầm ảnh động khi đẩy ảnh vừa gửi lên đầu; huỷ job và dừng ảnh động trong `onViewRecycled`, khi `showMessage` ẩn lưới (`animateGrid`), và khi gán lại ô tại chỗ; thêm lề ngang cho `message`.
+   - `ProjectBImeService`: chuyển `mediaSender.cleanSendCache()` vào `watchStickers()` sau khi đã có `userData` để không chạm CE `cacheDir` lúc Direct Boot; khởi tạo lười `thumbnails` và dọn trong `onTrimMemory(level >= TRIM_MEMORY_UI_HIDDEN)` theo spec tổng §9; đăng ký lại `watchClipboard()`/`watchStickers()` khi `onStartInputView(restarting = true)` cùng `inputType`; bỏ qua gửi nếu `currentInputConnection == null` thay vì mở nhầm bảng chia sẻ; bổ sung đủ bộ test service của spec §8 (14 test trong `ProjectBImeServiceStickerTest`).
+6. **App cài đặt và Gõ thử (Task 9 & 10):**
+   - `ProjectBApp`: bọc `LaunchedEffect(startRoute)` bằng `rememberSaveable(startRoute)` để xoay màn hình sau khi quay về trang chủ không tự nhảy lại vào `StickerScreen`.
+   - `StickerScreen`: phân biệt trạng thái đang tải / có ảnh / mất file (hiện `"⚠"` như bàn phím); đặt `isClickable/isLongClickable/isFocusable = false` cho `ImageView` ngay từ đầu nên nhấn giữ mở hộp xoá hoạt động ngay; dừng ảnh động cũ trong `update`/`onRelease`; đặt `importing = false` trong `finally`.
+   - `TryScreen`: đặt viền và đệm 16dp trong `TextFieldDecorator` để chạm đâu trong khung cũng nhận tiêu điểm; huỷ `decodeJob` cũ khi gửi liên tiếp; kiểm `mimeTypeCount > 0` và chỉ cập nhật `receivedMime` khi có URI hợp lệ.
+7. **Quy ước commit:** Không gắn dòng `Co-Authored-By: Claude Opus 5.5` vào các commit thực tế.
+
+### Danh sách người dùng thử trên máy thật
+
+Cài `android/app/build/outputs/apk/debug/app-debug.apk`, nhập vài GIF động và ảnh tĩnh trong mục **Sticker và GIF**, sau đó thử trên:
+
+| App | GIF động | Sticker tĩnh (WebP/PNG) | Cách nhận (Trực tiếp `commitContent` / Bảng chia sẻ) | Ghi chú |
+|---|---|---|---|---|
+| **Zalo** | _(chờ người dùng thử)_ | _(chờ người dùng thử)_ | _(ghi lại)_ | |
+| **Messenger** | _(chờ người dùng thử)_ | _(chờ người dùng thử)_ | _(ghi lại)_ | |
