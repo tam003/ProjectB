@@ -28,17 +28,26 @@ object CropMath {
         viewportW: Float,
         viewportH: Float,
     ): CropState {
-        if (imageW <= 0f || imageH <= 0f || viewportW <= 0f || viewportH <= 0f) return CropState()
-        val scale = state.scale.coerceIn(1f, MAX_SCALE)
+        // Loại bỏ NaN/Infinity ngay đầu vào để phép tính ma trận/tỉ lệ không bị lan truyền giá trị hỏng.
+        if (!imageW.isFinite() || !imageH.isFinite() || !viewportW.isFinite() || !viewportH.isFinite() ||
+            imageW <= 0f || imageH <= 0f || viewportW <= 0f || viewportH <= 0f
+        ) {
+            return CropState()
+        }
+        val safeScale = if (state.scale.isFinite()) state.scale else 1f
+        val safeOffsetX = if (state.offsetX.isFinite()) state.offsetX else 0f
+        val safeOffsetY = if (state.offsetY.isFinite()) state.offsetY else 0f
+        val scale = safeScale.coerceIn(1f, MAX_SCALE)
         val baseScale = max(viewportW / imageW, viewportH / imageH)
         val drawnW = imageW * baseScale * scale
         val drawnH = imageH * baseScale * scale
+        if (!drawnW.isFinite() || !drawnH.isFinite()) return CropState()
         val maxX = max(0f, (drawnW - viewportW) / 2f)
         val maxY = max(0f, (drawnH - viewportH) / 2f)
         return CropState(
             scale = scale,
-            offsetX = state.offsetX.coerceIn(-maxX, maxX),
-            offsetY = state.offsetY.coerceIn(-maxY, maxY),
+            offsetX = safeOffsetX.coerceIn(-maxX, maxX),
+            offsetY = safeOffsetY.coerceIn(-maxY, maxY),
         )
     }
 
@@ -50,13 +59,18 @@ object CropMath {
         viewportW: Float,
         viewportH: Float,
     ): NormalizedRect {
-        if (imageW <= 0f || imageH <= 0f || viewportW <= 0f || viewportH <= 0f) {
+        if (!imageW.isFinite() || !imageH.isFinite() || !viewportW.isFinite() || !viewportH.isFinite() ||
+            imageW <= 0f || imageH <= 0f || viewportW <= 0f || viewportH <= 0f
+        ) {
             return NormalizedRect(0f, 0f, 1f, 1f)
         }
         val clamped = clamp(state, imageW, imageH, viewportW, viewportH)
         val baseScale = max(viewportW / imageW, viewportH / imageH)
         val drawnW = imageW * baseScale * clamped.scale
         val drawnH = imageH * baseScale * clamped.scale
+        if (!drawnW.isFinite() || !drawnH.isFinite() || drawnW <= 0f || drawnH <= 0f) {
+            return NormalizedRect(0f, 0f, 1f, 1f)
+        }
         // Tâm khung nhìn nằm ở (drawnW/2 - offsetX, drawnH/2 - offsetY) trên ảnh đã vẽ.
         val leftPx = (drawnW - viewportW) / 2f - clamped.offsetX
         val topPx = (drawnH - viewportH) / 2f - clamped.offsetY

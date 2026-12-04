@@ -45,4 +45,34 @@ class CropMathTest {
         assertEquals(0.5f, r2.right - r2.left, 1e-4f)
         assertEquals(0.5f, r2.bottom - r2.top, 1e-4f)
     }
+
+    @Test
+    fun nonFiniteInputsFallbackSafelyWithoutNaN() {
+        val clamped = CropMath.clamp(
+            CropState(scale = Float.NaN, offsetX = Float.POSITIVE_INFINITY, offsetY = Float.NEGATIVE_INFINITY),
+            imageW = 1000f,
+            imageH = 500f,
+            viewportW = 400f,
+            viewportH = 200f,
+        )
+        assertTrue(clamped.scale.isFinite() && clamped.offsetX.isFinite() && clamped.offsetY.isFinite())
+        assertEquals(1f, clamped.scale, 1e-4f)
+        assertEquals(0f, clamped.offsetX, 1e-4f)
+        assertEquals(0f, clamped.offsetY, 1e-4f)
+
+        val badDimsClamp = CropMath.clamp(CropState(scale = 2f), Float.NaN, 500f, 400f, Float.POSITIVE_INFINITY)
+        assertEquals(CropState(), badDimsClamp)
+
+        val rect = CropMath.toNormalizedRect(
+            CropState(scale = Float.NaN, offsetX = Float.NaN, offsetY = Float.POSITIVE_INFINITY),
+            imageW = 1000f,
+            imageH = 500f,
+            viewportW = 400f,
+            viewportH = 200f,
+        )
+        assertEquals(NormalizedRect(0f, 0f, 1f, 1f), rect)
+
+        val badDimsRect = CropMath.toNormalizedRect(CropState(), Float.NaN, 500f, 400f, 200f)
+        assertEquals(NormalizedRect(0f, 0f, 1f, 1f), badDimsRect)
+    }
 }

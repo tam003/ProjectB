@@ -38,4 +38,12 @@ class StackBlurTest {
         assertEquals(0xFF000000.toInt(), two[0])
         assertEquals(0xFFFFFFFF.toInt(), two[1])
     }
+
+    @Test
+    fun hugeRadiusIsBoundedWithoutIntegerOverflow() {
+        val color = 0xFF224466.toInt()
+        val pixels = IntArray(8 * 8) { color }
+        StackBlur.blurPixels(pixels, 8, 8, radius = 10_000)
+        for (p in pixels) assertEquals(color, p)
+    }
 }
