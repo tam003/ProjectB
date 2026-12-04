@@ -26,4 +26,12 @@ class SettingsLabelsTest {
         assertEquals(KeyboardSettings.MIN_LONG_PRESS_MS, snapLongPress(10f))
         assertEquals(KeyboardSettings.MAX_LONG_PRESS_MS, snapLongPress(5_000f))
     }
+
+    @Test
+    fun snapToStepRoundsAndClamps() {
+        assertEquals(105, snapToStep(103.4f, step = 5, min = 80, max = 130))
+        assertEquals(100, snapToStep(102.4f, step = 5, min = 80, max = 130))
+        assertEquals(130, snapToStep(200f, step = 5, min = 80, max = 130))
+        assertEquals(4, snapToStep(3.6f, step = 1, min = 0, max = 8))
+    }
 }

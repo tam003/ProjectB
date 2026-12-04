@@ -1,0 +1,56 @@
+package vn.projectb.app
+
+import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.OneHanded
+import vn.projectb.vietnamese.InputMethod
+
+/** Dòng chữ xám dưới mỗi mục ở trang Cài đặt: cho biết đang chọn gì mà không phải mở mục ra. */
+internal object SettingsSummaries {
+    fun layout(s: KeyboardSettings): String =
+        "Chiều cao ${s.keyboardHeightPercent}%, một tay: ${oneHandedLabel(s.oneHanded).lowercase()}"
+
+    fun keys(s: KeyboardSettings): String = sentence(
+        buildList {
+            if (s.numberRowShown) add("hàng số")
+            if (s.showKeyHints) add("ký tự ở góc phím")
+            add("nhấn giữ ${longPressLabel(s.longPressMs)}")
+        },
+    )
+
+    fun feedback(s: KeyboardSettings): String = "Rung khi gõ: ${onOff(s.hapticsEnabled)}"
+
+    fun inputMethod(s: KeyboardSettings): String = "${methodName(s.inputMethod)} · tiếng Việt ${onOff(s.vietnameseEnabled)}"
+
+    fun suggestions(s: KeyboardSettings): String {
+        val on = buildList {
+            if (s.suggestionsEnabled) add("gợi ý")
+            if (s.autocorrectEnabled) add("tự sửa")
+            if (s.learningEnabled) add("học từ")
+        }
+        return if (on.isEmpty()) "Tắt" else sentence(on)
+    }
+
+    fun shortcuts(enabled: Boolean, count: Int): String = if (enabled) "$count mục" else "Tắt"
+
+    fun clipboard(s: KeyboardSettings): String {
+        if (!s.clipboardEnabled) return "Tắt"
+        val expiry = if (s.clipboardExpiryMinutes == 0) "không tự xoá" else "tự xoá sau ${expiryLabel(s.clipboardExpiryMinutes)}"
+        return "${s.clipboardMaxItems} mục, $expiry"
+    }
+
+    fun oneHandedLabel(mode: OneHanded): String = when (mode) {
+        OneHanded.OFF -> "Tắt"
+        OneHanded.LEFT -> "Trái"
+        OneHanded.RIGHT -> "Phải"
+    }
+
+    fun methodName(method: InputMethod): String = when (method) {
+        InputMethod.TELEX -> "Telex"
+        InputMethod.VNI -> "VNI"
+        InputMethod.VIQR -> "VIQR"
+    }
+
+    private fun onOff(on: Boolean) = if (on) "bật" else "tắt"
+
+    private fun sentence(parts: List<String>) = parts.joinToString(", ").replaceFirstChar { it.uppercase() }
+}
