@@ -35,6 +35,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.projectb.data.ClipboardPolicy
 import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.OneHanded
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
 import vn.projectb.keyboard.R
@@ -489,13 +490,7 @@ class ProjectBImeService :
                 page = Page.ALPHABET
                 selecting = false
             }
-            KeyCode.LANGUAGE -> scope.launch {
-                try {
-                    repository.update { it.copy(vietnameseEnabled = !it.vietnameseEnabled) }
-                } catch (e: IOException) {
-                    Log.w(TAG, "Không lưu được chế độ tiếng Việt", e)
-                }
-            }
+            KeyCode.LANGUAGE -> saveSettings("chế độ tiếng Việt") { it.copy(vietnameseEnabled = !it.vietnameseEnabled) }
             KeyCode.LEFT -> controller.moveCursor(CursorKey.LEFT, selecting)
             KeyCode.RIGHT -> controller.moveCursor(CursorKey.RIGHT, selecting)
             KeyCode.UP -> controller.moveCursor(CursorKey.UP, selecting)
@@ -507,6 +502,8 @@ class ProjectBImeService :
             KeyCode.COPY -> finishSelection(EditAction.COPY)
             KeyCode.CUT -> finishSelection(EditAction.CUT)
             KeyCode.PASTE -> finishSelection(EditAction.PASTE)
+            KeyCode.ONE_HANDED_SWITCH -> saveSettings("bên gõ một tay") { it.switchedOneHandedSide() }
+            KeyCode.ONE_HANDED_EXIT -> saveSettings("chế độ một tay") { it.withOneHanded(OneHanded.OFF) }
         }
         if (key.code != KeyCode.SHIFT && (!controller.isComposing || capsAllCharacters())) updateAutoCaps()
     }
@@ -515,6 +512,17 @@ class ProjectBImeService :
     private fun finishSelection(action: EditAction) {
         controller.performEdit(action)
         selecting = false
+    }
+
+    // Cài đặt đổi từ bàn phím đi qua DataStore như từ app; Flow cài đặt sẽ gọi applySettings để vẽ lại.
+    private fun saveSettings(what: String, transform: (KeyboardSettings) -> KeyboardSettings) {
+        scope.launch {
+            try {
+                repository.update(transform)
+            } catch (e: IOException) {
+                Log.w(TAG, "Không lưu được $what", e)
+            }
+        }
     }
 
     /**

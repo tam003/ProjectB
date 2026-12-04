@@ -28,6 +28,10 @@ enum class KeyCode {
     @SerialName("copy") COPY,
     @SerialName("cut") CUT,
     @SerialName("paste") PASTE,
+
+    // Hai nút ở phần trống khi gõ một tay; không nằm trong file bố cục nào, KeyboardGeometry tự thêm.
+    @SerialName("one_handed_switch") ONE_HANDED_SWITCH,
+    @SerialName("one_handed_exit") ONE_HANDED_EXIT,
     ;
 
     /** Giữ phím thì lặp lại thay vì nhấn giữ. */

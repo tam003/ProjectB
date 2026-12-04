@@ -154,7 +154,8 @@ class KeyboardView(context: Context) : View(context) {
         val layoutChanged = state?.layout != newState.layout
         state = newState
         // Tính nhãn một lần mỗi khi state đổi để onDraw không phải cấp phát chuỗi mới ở mỗi khung hình.
-        labels = newState.layout.rows.flatMap { it.keys }.associateWith { labelFor(it, newState) }
+        labels = (newState.layout.rows.flatMap { it.keys } + KeyboardGeometry.SWITCH_KEY + KeyboardGeometry.EXIT_KEY)
+            .associateWith { labelFor(it, newState) }
         if (layoutChanged) {
             // Bố cục đổi giữa lúc giữ phím (vd. bấm ?123 bằng ngón thứ hai): phím đang giữ không còn nữa.
             dispatch(touch.cancel())
@@ -250,6 +251,8 @@ class KeyboardView(context: Context) : View(context) {
         KeyCode.COPY -> "Chép"
         KeyCode.CUT -> "Cắt"
         KeyCode.PASTE -> "Dán"
+        KeyCode.ONE_HANDED_SWITCH -> "⇆"
+        KeyCode.ONE_HANDED_EXIT -> "⤢"
     }
 
     // Quyết định gõ/lặp/nhấn giữ/vuốt nằm ở KeyTouchHandler; view chỉ chuyển sự kiện chạm, hẹn giờ và làm theo kết quả.
