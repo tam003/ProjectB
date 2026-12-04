@@ -1,0 +1,6 @@
+Các bộ font đóng gói trong ProjectB Keyboard đều phát hành theo giấy phép SIL Open Font License 1.1 (xem tệp OFL.txt đi kèm):
+
+- Be Vietnam Pro (Copyright 2021 The Be Vietnam Pro Project Authors, https://github.com/bettergui/BeVietnamPro)
+- Nunito (Copyright 2014 The Nunito Project Authors, https://github.com/googlefonts/nunito)
+- Lora (Copyright 2019 The Lora Project Authors, https://github.com/cyrealtype/Lora-Cyrillic)
+- JetBrains Mono (Copyright 2020 JetBrains s.r.o., https://github.com/JetBrains/JetBrainsMono)
