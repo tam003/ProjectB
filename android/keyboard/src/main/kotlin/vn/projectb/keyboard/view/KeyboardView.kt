@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
@@ -59,6 +60,8 @@ class KeyboardView(context: Context) : View(context) {
         val showHints: Boolean = false,
         /** Trang sửa văn bản đang ở chế độ chọn: phím mũi tên mở rộng vùng chọn. */
         val selecting: Boolean = false,
+        /** Ô mật khẩu khi không đeo tai nghe: TalkBack đọc phím ký tự là "dấu chấm". */
+        val maskCharacters: Boolean = false,
     )
 
     /** Hình dáng bàn phím theo cài đặt; đổi lúc nào cũng được, kể cả khi bàn phím đang mở. */
@@ -155,7 +158,13 @@ class KeyboardView(context: Context) : View(context) {
     /** Khoảng chừa cho thanh điều hướng dưới hàng phím; các bảng thay chỗ bàn phím (emoji, bộ nhớ tạm) chừa đúng chừng ấy. */
     val navigationInset: Int get() = navInset
 
+    @VisibleForTesting
+    internal val accessibility = CellAccessibility(this, ::accessibilityCells) { index ->
+        currentGeometry()?.keys?.getOrNull(index)?.let { listener?.onKey(it.spec) }
+    }
+
     init {
+        ViewCompat.setAccessibilityDelegate(this, accessibility)
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
             updateNavInset(insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
             insets
@@ -197,6 +206,8 @@ class KeyboardView(context: Context) : View(context) {
             requestLayout()
         }
         invalidate()
+        // Nút ảo của TalkBack đổi theo bố cục, chữ hoa, một tay: báo để TalkBack hỏi lại.
+        accessibility.invalidateRoot()
     }
 
     fun setAppearance(value: Appearance) {
@@ -208,6 +219,8 @@ class KeyboardView(context: Context) : View(context) {
         geometry = null
         requestLayout()
         invalidate()
+        // Nút ảo của TalkBack đổi theo bố cục, chữ hoa, một tay: báo để TalkBack hỏi lại.
+        accessibility.invalidateRoot()
     }
 
     // Số hàng đổi theo trang (có hàng số thì 5) nên chiều cao hàng tính lại mỗi lần đo, theo cùng hàm với app cài đặt.
@@ -318,6 +331,22 @@ class KeyboardView(context: Context) : View(context) {
         KeyCode.PASTE -> "Dán"
         KeyCode.ONE_HANDED_SWITCH -> "⇆"
         KeyCode.ONE_HANDED_EXIT -> "⤢"
+    }
+
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+        accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+
+    private fun accessibilityCells(): List<CellAccessibility.Cell> {
+        val s = state ?: return emptyList()
+        val g = currentGeometry() ?: return emptyList()
+        return g.keys.mapIndexed { i, key ->
+            val b = key.bounds
+            CellAccessibility.Cell(
+                id = i,
+                bounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()),
+                description = KeyDescriptions.describe(key.spec.code, labels[key.spec].orEmpty(), s.shiftMode, appearance.oneHanded, s.maskCharacters),
+            )
+        }
     }
 
     // Quyết định gõ/lặp/nhấn giữ/vuốt nằm ở KeyTouchHandler; view chỉ chuyển sự kiện chạm, hẹn giờ và làm theo kết quả.
