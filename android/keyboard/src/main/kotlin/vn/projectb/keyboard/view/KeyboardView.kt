@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import androidx.annotation.VisibleForTesting
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
@@ -56,6 +57,12 @@ class KeyboardView(context: Context) : View(context) {
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
 
+    /** Inset thanh điều hướng hiện tại của cửa sổ, null nếu chưa gắn vào cửa sổ. */
+    @VisibleForTesting
+    internal var currentNavInset: () -> Int? = {
+        ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom
+    }
+
     private val longPress = Runnable { onLongPressTimeout() }
     private var repeatStartedAt = 0L
     private val repeat = object : Runnable {
@@ -66,14 +73,35 @@ class KeyboardView(context: Context) : View(context) {
         }
     }
 
+    // Cửa sổ IME vẽ cả dưới thanh điều hướng (nút ẩn/đổi bàn phím nằm đè lên hàng dưới cùng), nên chừa phần inset đó
+    // dưới hàng phím; nền vẫn tô kín vì onDraw tô cả vùng đó.
+    private var navInset = 0
+
     init {
-        // Cửa sổ IME vẽ cả dưới thanh điều hướng (nút ẩn/đổi bàn phím nằm đè lên hàng dưới cùng),
-        // nên chừa phần inset đó ở đáy; nền vẫn tô kín vì onDraw tô cả vùng padding.
-        ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
-            val bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            if (v.paddingBottom != bottom) v.setPadding(0, 0, 0, bottom)
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            updateNavInset(insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
             insets
         }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        ViewCompat.requestApplyInsets(this)
+    }
+
+    /**
+     * Đọc lại inset thanh điều hướng và xin cửa sổ gửi lại insets. Gọi mỗi khi bàn phím hiện ra: insets có thể đã đổi
+     * lúc bàn phím ẩn (mở khoá máy, xoay, đổi kiểu điều hướng) mà bản gửi tới view bị lỡ.
+     */
+    fun refreshInsets() {
+        currentNavInset()?.let(::updateNavInset)
+        ViewCompat.requestApplyInsets(this)
+    }
+
+    private fun updateNavInset(bottom: Int) {
+        if (bottom == navInset) return
+        navInset = bottom
+        requestLayout()
     }
 
     fun setState(newState: State) {
@@ -90,7 +118,9 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val rows = state?.layout?.rows?.size ?: 4
-        val height = (rows * rowHeight).roundToInt() + paddingTop + paddingBottom
+        // Lấy insets hiện tại của cửa sổ mỗi lần đo, không chỉ tin bản gửi gần nhất: bản gửi có thể bị lỡ.
+        currentNavInset()?.let { navInset = it }
+        val height = (rows * rowHeight).roundToInt() + navInset
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), height)
     }
 

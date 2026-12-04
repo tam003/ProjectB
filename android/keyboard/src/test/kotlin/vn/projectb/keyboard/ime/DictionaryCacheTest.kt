@@ -18,9 +18,15 @@ import kotlin.test.assertSame
 class DictionaryCacheTest {
     private val bytes = ByteArrayOutputStream().also { DictionaryWriter.write(mapOf("không" to 10L), emptyMap(), it) }.toByteArray()
     private val errors = mutableListOf<String>()
+    private val loadedPaths = mutableListOf<String>()
 
-    private fun cache(open: (String) -> InputStream) =
-        DictionaryCache(CoroutineScope(SupervisorJob()), Dispatchers.Unconfined, open) { path, _ -> errors += path }
+    private fun cache(open: (String) -> InputStream) = DictionaryCache(
+        CoroutineScope(SupervisorJob()),
+        Dispatchers.Unconfined,
+        open,
+        { path, _ -> errors += path },
+        { path, _ -> loadedPaths += path },
+    )
 
     @Test
     fun loadsOnceAndSharesTheResult() = runBlocking<Unit> {
@@ -33,6 +39,7 @@ class DictionaryCacheTest {
         assertNotNull(first)
         assertSame(first, cache.get("vi").await())
         assertEquals(1, opens)
+        assertEquals(listOf("vi"), loadedPaths)
     }
 
     @Test
@@ -75,5 +82,6 @@ class DictionaryCacheTest {
         val cache = cache { ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)) }
         assertNull(cache.get("vi").await())
         assertEquals(listOf("vi"), errors)
+        assertEquals(emptyList(), loadedPaths)
     }
 }

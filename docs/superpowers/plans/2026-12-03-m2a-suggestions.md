@@ -9031,9 +9031,12 @@ class SuggestionStripView(context: Context) : View(context) {
     private val stripHeight = (40f * density).roundToInt()
     private val padding = 8f * density
     private val palette = KeyboardPalette.of(context)
+    private val labelSize = 16f * density
+
+    // Không viết 16f * density trong apply: TextPaint có trường density riêng (mặc định 1) nên chữ chỉ còn 16px.
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        textSize = 16f * density
+        textSize = labelSize
         color = palette.text
     }
     private val boldPaint = TextPaint(textPaint).apply { typeface = Typeface.DEFAULT_BOLD }
@@ -9327,6 +9330,12 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
         updateAutoCaps()
         render()
+        keyboardView?.refreshInsets()
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        keyboardView?.refreshInsets()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -9492,10 +9501,11 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
         userDataJob = scope.launch {
             if (!data.userStore.load()) {
-                Log.w(TAG, "Không nạp được dữ liệu học, tắt học từ tới lần thử sau")
+                Log.i(TAG, "user data load failed, will retry")
                 learningRetry.onFailure()
                 return@launch
             }
+            Log.i(TAG, "user data loaded")
             userData = data
             suggester.user = data.userStore
             applyFlags(currentInputEditorInfo)
@@ -9730,6 +9740,7 @@ internal class DictionaryCache(
     private val dispatcher: CoroutineDispatcher,
     private val open: (String) -> InputStream,
     private val onError: (String, Throwable) -> Unit,
+    private val onLoaded: (String, Long) -> Unit = { _, _ -> },
 ) {
     private class Entry(val load: Deferred<Dictionary?>, val attempts: Int)
 
@@ -9749,7 +9760,8 @@ internal class DictionaryCache(
     }
 
     private fun load(path: String): Dictionary? = try {
-        open(path).use { Dictionary.load(it) }
+        val started = System.nanoTime()
+        open(path).use { Dictionary.load(it) }.also { onLoaded(path, (System.nanoTime() - started) / NANOS_PER_MS) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
@@ -9758,8 +9770,10 @@ internal class DictionaryCache(
     }
 
     companion object {
-        private const val TAG = "DictionaryCache"
+        // Cùng tag với service để một lệnh logcat thấy cả việc nạp.
+        private const val TAG = "ProjectBIme"
         private const val MAX_ATTEMPTS = 2
+        private const val NANOS_PER_MS = 1_000_000L
 
         @Volatile
         private var shared: DictionaryCache? = null
@@ -9772,6 +9786,7 @@ internal class DictionaryCache(
                 Dispatchers.IO,
                 { path -> assets.open(path) },
                 { path, e -> Log.w(TAG, "Không nạp được từ điển $path", e) },
+                { path, ms -> Log.i(TAG, "dictionary ${path.substringAfterLast('/').substringBefore('.')} loaded in $ms ms") },
             ).also { shared = it }
         }
     }
@@ -9879,7 +9894,73 @@ private const val SHORTCUT_RETRY_MS = 5_000L
 </resources>
 ```
 
-`KeyboardView`: `private val rowHeight = resources.getDimension(R.dimen.key_row_height)`. `SuggestionStripView`: `private val stripHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)` (import `vn.projectb.keyboard.R`).
+`KeyboardView`: `private val rowHeight = resources.getDimension(R.dimen.key_row_height)`. Khoảng đệm thanh điều hướng không còn là padding lấy một lần từ listener: lấy lại khi gắn vào cửa sổ, mỗi lần đo, và mỗi lần bàn phím hiện ra (service gọi `refreshInsets()` ở `onStartInputView` và `onWindowShown`), vì bản gửi insets có thể bị lỡ lúc bàn phím ẩn (mở khoá máy, xoay, đổi kiểu điều hướng). Phần thay khối `init` cũ và `onMeasure` (import `androidx.annotation.VisibleForTesting`):
+
+```kotlin
+    /** Inset thanh điều hướng hiện tại của cửa sổ, null nếu chưa gắn vào cửa sổ. */
+    @VisibleForTesting
+    internal var currentNavInset: () -> Int? = {
+        ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom
+    }
+
+    private val longPress = Runnable { onLongPressTimeout() }
+    private var repeatStartedAt = 0L
+    private val repeat = object : Runnable {
+        override fun run() {
+            val key = pressedKey ?: return
+            listener?.onKey(key.spec)
+            postDelayed(this, KeyRepeat.intervalMs(SystemClock.uptimeMillis() - repeatStartedAt))
+        }
+    }
+
+    // Cửa sổ IME vẽ cả dưới thanh điều hướng (nút ẩn/đổi bàn phím nằm đè lên hàng dưới cùng), nên chừa phần inset đó
+    // dưới hàng phím; nền vẫn tô kín vì onDraw tô cả vùng đó.
+    private var navInset = 0
+
+    init {
+        ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
+            updateNavInset(insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
+            insets
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        ViewCompat.requestApplyInsets(this)
+    }
+
+    /**
+     * Đọc lại inset thanh điều hướng và xin cửa sổ gửi lại insets. Gọi mỗi khi bàn phím hiện ra: insets có thể đã đổi
+     * lúc bàn phím ẩn (mở khoá máy, xoay, đổi kiểu điều hướng) mà bản gửi tới view bị lỡ.
+     */
+    fun refreshInsets() {
+        currentNavInset()?.let(::updateNavInset)
+        ViewCompat.requestApplyInsets(this)
+    }
+
+    private fun updateNavInset(bottom: Int) {
+        if (bottom == navInset) return
+        navInset = bottom
+        requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val rows = state?.layout?.rows?.size ?: 4
+        // Lấy insets hiện tại của cửa sổ mỗi lần đo, không chỉ tin bản gửi gần nhất: bản gửi có thể bị lỡ.
+        currentNavInset()?.let { navInset = it }
+        val height = (rows * rowHeight).roundToInt() + navInset
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), height)
+    }
+
+```
+
+Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/ViewMetricsTest.kt` (Robolectric, xxhdpi để lộ nhầm px/dp: cỡ chữ gợi ý 16dp, inset thêm dưới hàng phím và đổi theo, insets lỡ dispatch vẫn được lấy lại); `ProjectBImeServiceTest.navigationInsetReachesKeysOnceThroughInputView`.
+
+`SuggestionStripView`: cỡ chữ gợi ý tính ngoài khối `apply` của `TextPaint` (xem Task 19), thêm `@get:VisibleForTesting internal val labelTextSize: Float get() = textPaint.textSize`.
+
+Log INFO tag `ProjectBIme` để kiểm trên máy: `dictionary vi loaded in N ms`, `dictionary en loaded in N ms`, `user data loaded`, `user data load failed, will retry`.
+
+ `SuggestionStripView`: `private val stripHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)` (import `vn.projectb.keyboard.R`).
 
 `SettingsRepository.get`:
 

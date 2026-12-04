@@ -23,6 +23,7 @@ internal class DictionaryCache(
     private val dispatcher: CoroutineDispatcher,
     private val open: (String) -> InputStream,
     private val onError: (String, Throwable) -> Unit,
+    private val onLoaded: (String, Long) -> Unit = { _, _ -> },
 ) {
     private class Entry(val load: Deferred<Dictionary?>, val attempts: Int)
 
@@ -42,7 +43,8 @@ internal class DictionaryCache(
     }
 
     private fun load(path: String): Dictionary? = try {
-        open(path).use { Dictionary.load(it) }
+        val started = System.nanoTime()
+        open(path).use { Dictionary.load(it) }.also { onLoaded(path, (System.nanoTime() - started) / NANOS_PER_MS) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
@@ -51,8 +53,10 @@ internal class DictionaryCache(
     }
 
     companion object {
-        private const val TAG = "DictionaryCache"
+        // Cùng tag với service để một lệnh logcat thấy cả việc nạp.
+        private const val TAG = "ProjectBIme"
         private const val MAX_ATTEMPTS = 2
+        private const val NANOS_PER_MS = 1_000_000L
 
         @Volatile
         private var shared: DictionaryCache? = null
@@ -65,6 +69,7 @@ internal class DictionaryCache(
                 Dispatchers.IO,
                 { path -> assets.open(path) },
                 { path, e -> Log.w(TAG, "Không nạp được từ điển $path", e) },
+                { path, ms -> Log.i(TAG, "dictionary ${path.substringAfterLast('/').substringBefore('.')} loaded in $ms ms") },
             ).also { shared = it }
         }
     }

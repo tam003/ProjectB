@@ -10,6 +10,7 @@ import android.text.TextUtils
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import androidx.annotation.VisibleForTesting
 import vn.projectb.keyboard.R
 import vn.projectb.suggest.Suggestion
 
@@ -29,12 +30,18 @@ class SuggestionStripView(context: Context) : View(context) {
     private val stripHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
     private val padding = 8f * density
     private val palette = KeyboardPalette.of(context)
+    private val labelSize = 16f * density
+
+    // Không viết 16f * density trong apply: TextPaint có trường density riêng (mặc định 1) nên chữ chỉ còn 16px.
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        textSize = 16f * density
+        textSize = labelSize
         color = palette.text
     }
     private val boldPaint = TextPaint(textPaint).apply { typeface = Typeface.DEFAULT_BOLD }
+
+    @get:VisibleForTesting
+    internal val labelTextSize: Float get() = textPaint.textSize
     private val fillPaint = Paint()
 
     fun setSuggestions(suggestions: List<Suggestion>) {

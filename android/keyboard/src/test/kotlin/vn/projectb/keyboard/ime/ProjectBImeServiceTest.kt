@@ -3,6 +3,9 @@ package vn.projectb.keyboard.ime
 import android.content.Context
 import android.os.Looper
 import android.view.View
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
@@ -51,6 +54,19 @@ class ProjectBImeServiceTest {
         controller.destroy()
         shadowOf(Looper.getMainLooper()).idle()
         return WeakReference(service)
+    }
+
+    // Khoảng đệm thanh điều hướng chỉ thêm một lần, dưới hàng phím; thanh gợi ý không nhận.
+    @Test
+    fun navigationInsetReachesKeysOnceThroughInputView() {
+        val service = Robolectric.buildService(ProjectBImeService::class.java).create().get()
+        val root = service.onCreateInputView()
+        val plain = measuredHeight(root)
+        ViewCompat.dispatchApplyWindowInsets(
+            root,
+            WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 63)).build(),
+        )
+        assertEquals(plain + 63, measuredHeight(root))
     }
 
     @Test

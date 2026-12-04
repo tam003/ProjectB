@@ -147,6 +147,12 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
         updateAutoCaps()
         render()
+        keyboardView?.refreshInsets()
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        keyboardView?.refreshInsets()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -312,10 +318,11 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
         userDataJob = scope.launch {
             if (!data.userStore.load()) {
-                Log.w(TAG, "Không nạp được dữ liệu học, tắt học từ tới lần thử sau")
+                Log.i(TAG, "user data load failed, will retry")
                 learningRetry.onFailure()
                 return@launch
             }
+            Log.i(TAG, "user data loaded")
             userData = data
             suggester.user = data.userStore
             applyFlags(currentInputEditorInfo)
