@@ -44,9 +44,10 @@ class MediaImporter(
     }
 
     private suspend fun importOne(uri: Uri, dir: File): Outcome {
-        val source = File.createTempFile("import-", ".tmp", dir)
-        val converted = File.createTempFile("convert-", ".tmp", dir)
+        var source: File? = null
+        var converted: File? = null
         try {
+            source = File.createTempFile("import-", ".tmp", dir)
             when (copy(uri, source)) {
                 CopyResult.UNREADABLE -> return Outcome.UNREADABLE
                 CopyResult.TOO_LARGE -> return Outcome.TOO_LARGE
@@ -59,20 +60,26 @@ class MediaImporter(
             } else {
                 val bitmap = decodeStatic(source) ?: return Outcome.UNREADABLE
                 try {
-                    val compressed = converted.outputStream().use { bitmap.compress(webpFormat(), WEBP_QUALITY, it) }
+                    val out = File.createTempFile("convert-", ".tmp", dir).also { converted = it }
+                    val compressed = out.outputStream().use { bitmap.compress(webpFormat(), WEBP_QUALITY, it) }
                     // Không lưu file rỗng/hỏng nếu bộ mã hoá WebP trả false.
                     if (!compressed) return Outcome.UNREADABLE
-                    Stored(converted, MediaKind.STICKER, WEBP, bitmap.width, bitmap.height, "webp")
+                    Stored(out, MediaKind.STICKER, WEBP, bitmap.width, bitmap.height, "webp")
                 } finally {
                     bitmap.recycle()
                 }
             }
             val sha = sha256(stored.file)
             if (repository.findBySha(sha) != null) return Outcome.DUPLICATE
+            val expectedSize = stored.file.length()
             val target = File(dir, "$sha.${stored.extension}")
-            // File mồ côi cùng tên (bản ghi đã xoá, file còn) bị ghi đè: nội dung giống hệt vì cùng sha256.
-            if (target.exists()) target.delete()
-            if (!stored.file.renameTo(target)) throw IOException("Không đổi tên được $target")
+            if (!target.isFile || target.length() != expectedSize) {
+                // File mồ côi rỗng/hỏng cùng tên được thay thế; file hoàn chỉnh giữ nguyên để tránh hụt file khi đọc đồng thời.
+                if (target.exists()) target.delete()
+                if (!stored.file.renameTo(target) && (!target.isFile || target.length() != expectedSize)) {
+                    throw IOException("Không đổi tên được $target")
+                }
+            }
             val item = MediaItem(
                 kind = stored.kind,
                 source = MediaSource.LOCAL_IMPORT,
@@ -80,18 +87,16 @@ class MediaImporter(
                 mime = stored.mime,
                 width = stored.width,
                 height = stored.height,
-                sizeBytes = target.length(),
+                sizeBytes = expectedSize,
                 sha256 = sha,
                 addedAt = clock(),
             )
-            if (!repository.add(item)) {
-                target.delete()
-                return Outcome.DUPLICATE
-            }
+            // Luồng khác vừa chèn cùng sha256: giữ nguyên target vì đó là file đang dùng của luồng thắng cuộc.
+            if (!repository.add(item)) return Outcome.DUPLICATE
             return Outcome.ADDED
         } finally {
-            source.delete()
-            converted.delete()
+            source?.delete()
+            converted?.delete()
         }
     }
 

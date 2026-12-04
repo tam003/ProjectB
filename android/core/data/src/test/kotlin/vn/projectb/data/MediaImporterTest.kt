@@ -68,6 +68,25 @@ class MediaImporterTest {
     private fun gifBytes(extra: Int = 0): ByteArray =
         "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(10, 0, 20, 0) + ByteArray(40 + extra) { 7 }
 
+    private fun animatedWebpBytes(width: Int = 32, height: Int = 48): ByteArray {
+        val w = width - 1
+        val h = height - 1
+        val vp8x = byteArrayOf(
+            0x02, 0, 0, 0, // ANIMATION_FLAG + reserved
+            (w and 0xFF).toByte(), ((w shr 8) and 0xFF).toByte(), ((w shr 16) and 0xFF).toByte(),
+            (h and 0xFF).toByte(), ((h shr 8) and 0xFF).toByte(), ((h shr 16) and 0xFF).toByte(),
+        )
+        val body = "WEBP".toByteArray(Charsets.US_ASCII) +
+            "VP8X".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(vp8x.size.toByte(), 0, 0, 0) +
+            vp8x +
+            ByteArray(16) { 3 }
+        val size = body.size
+        return "RIFF".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf((size and 0xFF).toByte(), ((size shr 8) and 0xFF).toByte(), ((size shr 16) and 0xFF).toByte(), ((size shr 24) and 0xFF).toByte()) +
+            body
+    }
+
     @Test
     fun largeStaticImageBecomesWebpWithLongestSide512() = runTest {
         val result = importer.import(listOf(png("big.png", 1024, 768)))
@@ -170,5 +189,42 @@ class MediaImporterTest {
         val result = importer.import(listOf(Uri.parse("content://bad.illegal/item")))
         assertEquals(MediaImporter.Result(unreadable = 1), result)
         assertEquals(0, repository.count.first())
+    }
+
+    @Test
+    fun animatedWebpIsStoredByteForByte() = runTest {
+        val bytes = animatedWebpBytes(width = 32, height = 48)
+        val result = importer.import(listOf(raw("anim.webp", bytes)))
+        assertEquals(MediaImporter.Result(added = 1), result)
+        val item = repository.items.first().single()
+        assertEquals(MediaKind.GIF, item.kind)
+        assertEquals("image/webp", item.mime)
+        assertEquals(32 to 48, item.width to item.height)
+        val file = repository.fileOf(item)
+        assertEquals("${item.sha256}.webp", file.name)
+        assertContentEquals(bytes, file.readBytes())
+    }
+
+    @Test
+    fun concurrentDuplicateDoesNotDeleteWinnerFile() = runTest {
+        val bytes = gifBytes()
+        val realDao = db.media()
+        // Giả lập luồng khác vừa kịp ghi dòng vào DB ngay sau khi findBySha trả null.
+        val racingDao = object : MediaDao by realDao {
+            override suspend fun findBySha(sha256: String): MediaItem? = null
+            override suspend fun insert(item: MediaItem): Long {
+                realDao.insert(item)
+                return -1L
+            }
+        }
+        val racingRepo = MediaRepository(racingDao, repository.dir) { 42L }
+        val racingImporter = MediaImporter(context.contentResolver, racingRepo, clock = { 42L }, io = Dispatchers.Unconfined)
+
+        val result = racingImporter.import(listOf(raw("race.gif", bytes)))
+        assertEquals(MediaImporter.Result(duplicates = 1), result)
+        val winner = realDao.observeAll().first().single()
+        val winnerFile = racingRepo.fileOf(winner)
+        assertTrue(winnerFile.isFile, "File của luồng thắng cuộc không được bị xoá")
+        assertContentEquals(bytes, winnerFile.readBytes())
     }
 }
