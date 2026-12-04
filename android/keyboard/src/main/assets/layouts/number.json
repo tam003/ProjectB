@@ -1,0 +1,8 @@
+{
+  "rows": [
+    { "keys": [ {"label":"1"},{"label":"2"},{"label":"3"},{"code":"backspace"} ] },
+    { "keys": [ {"label":"4"},{"label":"5"},{"label":"6"},{"code":"symbols"} ] },
+    { "keys": [ {"label":"7"},{"label":"8"},{"label":"9"},{"code":"alphabet"} ] },
+    { "keys": [ {"label":"-"},{"label":"0"},{"label":".","popup":[","]},{"code":"enter"} ] }
+  ]
+}

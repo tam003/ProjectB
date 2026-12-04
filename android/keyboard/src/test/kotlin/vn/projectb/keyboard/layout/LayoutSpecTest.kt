@@ -19,16 +19,16 @@ class LayoutSpecTest {
     }
 
     @Test
-    fun everyBundledLayoutIsTenUnitsWide() {
+    fun everyBundledLayoutHasExpectedWidth() {
+        val tenWide = setOf("qwerty", "qwerty_number_row", "symbols", "symbols_shift", "edit")
+        val fourWide = setOf("number", "phone", "datetime")
         val files = File("src/main/assets/layouts").listFiles { f -> f.extension == "json" }.orEmpty()
-        assertEquals(
-            setOf("qwerty", "qwerty_number_row", "symbols", "symbols_shift", "edit"),
-            files.map { it.nameWithoutExtension }.toSet(),
-        )
+        assertEquals(tenWide + fourWide, files.map { it.nameWithoutExtension }.toSet())
         for (file in files) {
             val layout = LayoutParser.parse(file.readText())
             assertTrue(layout.rows.isNotEmpty(), file.name)
-            layout.rows.forEachIndexed { i, row -> assertEquals(10f, row.units, "${file.name} row $i") }
+            val expectedWidth = if (file.nameWithoutExtension in fourWide) 4f else 10f
+            layout.rows.forEachIndexed { i, row -> assertEquals(expectedWidth, row.units, "${file.name} row $i") }
         }
     }
 
