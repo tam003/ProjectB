@@ -256,6 +256,8 @@ class ProjectBImeService :
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        // Compose dùng chung một View cho nhiều ô nhập nên chuyển ô gửi restarting = true kèm inputType mới.
+        val inputTypeChanged = info.inputType != fieldInputType
         fieldInputType = info.inputType
         fieldImeOptions = info.imeOptions
         // Khởi động lại giữa chừng (xoay màn hình ở Chrome...) thì từ đang soạn vẫn là vùng soạn trong ô nhập:
@@ -266,7 +268,7 @@ class ProjectBImeService :
         ensureDictionaries()
         ensureUserData()
         applyFlags(info)
-        if (!restarting) {
+        if (!restarting || inputTypeChanged) {
             shift.reset()
             page = LayoutChooser.initialPage(info.inputType)
             // Ô mới luôn mở ở bàn phím: bảng emoji/bộ nhớ tạm của ô trước không còn đúng chỗ.

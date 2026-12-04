@@ -21,6 +21,8 @@ import org.robolectric.shadows.AudioDeviceInfoBuilder
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.OneHanded
 import vn.projectb.data.SettingsRepository
+import vn.projectb.keyboard.layout.KeyCode
+import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.ToolbarButton
 import vn.projectb.keyboard.view.ToolbarView
@@ -60,8 +62,8 @@ class ProjectBImeServiceLayoutTest {
         SettingsRepository.get(service).update(transform)
     }
 
-    private fun start(inputType: Int) {
-        service.onStartInputView(EditorInfo().apply { this.inputType = inputType }, restarting = false)
+    private fun start(inputType: Int, restarting: Boolean = false) {
+        service.onStartInputView(EditorInfo().apply { this.inputType = inputType }, restarting = restarting)
         idle()
     }
 
@@ -132,5 +134,28 @@ class ProjectBImeServiceLayoutTest {
             /* notifyAudioDeviceCallbacks = */ true,
         )
         waitUntil { firstKeyDescription() == "q" }
+    }
+
+    @Test
+    fun switchingFieldsDuringRestartUpdatesPad() {
+        start(InputType.TYPE_CLASS_NUMBER, restarting = false)
+        assertEquals(listOf("0", "ENTER"), rows().last())
+
+        // Compose chuyển giữa các ô nhập trong cùng View gửi restarting = true kèm inputType mới.
+        start(InputType.TYPE_CLASS_PHONE, restarting = true)
+        assertEquals(listOf("*", "0", "#", "ENTER"), rows().last())
+
+        start(InputType.TYPE_CLASS_TEXT, restarting = true)
+        assertEquals("q", rows().first().first())
+    }
+
+    @Test
+    fun sameFieldRestartKeepsCurrentPage() {
+        start(InputType.TYPE_CLASS_TEXT, restarting = false)
+        service.onKey(KeySpec(code = KeyCode.SYMBOLS))
+        assertEquals("1", rows().first().first())
+
+        start(InputType.TYPE_CLASS_TEXT, restarting = true)
+        assertEquals("1", rows().first().first())
     }
 }
