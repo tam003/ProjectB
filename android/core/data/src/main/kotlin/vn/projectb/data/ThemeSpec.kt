@@ -78,7 +78,12 @@ data class ThemeKeySpec(
         opacity = opacity.coerceIn(0, 100),
         cornerRadiusDp = cornerRadiusDp.coerceIn(0, MAX_CORNER_RADIUS_DP),
         borderColor = normalizeHex(borderColor, defaults.borderColor),
-        borderWidthDp = borderWidthDp.coerceIn(MIN_BORDER_WIDTH_DP, MAX_BORDER_WIDTH_DP),
+        // coerceIn không tự loại Float.NaN nên phải kiểm tra riêng để tránh lọt NaN xuống lớp vẽ.
+        borderWidthDp = if (borderWidthDp.isNaN()) {
+            defaults.borderWidthDp
+        } else {
+            borderWidthDp.coerceIn(MIN_BORDER_WIDTH_DP, MAX_BORDER_WIDTH_DP)
+        },
     )
 
     companion object {

@@ -112,15 +112,15 @@ object BuiltInThemes {
         background = ThemeBackgroundSpec(
             type = ThemeBackgroundType.GRADIENT,
             color = "#FF0B3C5D",
-            gradientEnd = "#FF1D6FA3",
+            gradientEnd = "#FF155E8A",
             gradientAngle = 135,
         ),
         key = ThemeKeySpec(
-            fillColor = "#FFFFFFFF",
+            fillColor = "#FF06253A",
             functionFillColor = "#FF082C44",
             pressedColor = "#FF38BDF8",
             accentColor = "#FF0284C7",
-            opacity = 22,
+            opacity = 38,
             cornerRadiusDp = 8,
             borderEnabled = true,
             borderColor = "#40FFFFFF",

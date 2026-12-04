@@ -17,6 +17,9 @@ class ThemeSpecTest {
         assertNull(ThemeColor.parse("1A73E8"))
         assertNull(ThemeColor.parse("#12345"))
         assertNull(ThemeColor.parse("#GGGGGG"))
+        assertNull(ThemeColor.parse("#+12345"))
+        assertNull(ThemeColor.parse("#-12345"))
+        assertNull(ThemeColor.parse("#+123456"))
     }
 
     @Test
@@ -130,5 +133,10 @@ class ThemeSpecTest {
         assertEquals(0, dirty.key.cornerRadiusDp)
         assertEquals(2.0f, dirty.key.borderWidthDp)
         assertEquals(ThemeFont.SYSTEM.id, dirty.font)
+
+        val nanBorder = ThemeSpec(
+            key = ThemeKeySpec(borderWidthDp = Float.NaN),
+        ).sanitized()
+        assertEquals(ThemeKeySpec.DEFAULT_BORDER_WIDTH_DP, nanBorder.key.borderWidthDp)
     }
 }

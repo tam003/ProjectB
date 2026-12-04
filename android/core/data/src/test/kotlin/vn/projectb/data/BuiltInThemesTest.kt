@@ -32,11 +32,18 @@ class BuiltInThemesTest {
             for (dark in listOf(false, true)) {
                 val spec = BuiltInThemes.specFor(entry.id, isSystemDark = dark)
                 val text = ThemeColor.parse(spec.colors.text)!!
-                val bg = ThemeColor.parse(spec.background.color)!!
                 val keyFill = ThemeColor.parse(spec.key.fillColor)!!
-                val blendedKey = ThemeColor.blendOver(ThemeColor.withOpacityPercent(keyFill, spec.key.opacity), bg)
-                val ratio = ThemeColor.contrastRatio(text, blendedKey)
-                assertTrue(ratio >= 4.5, "${entry.id} (dark=$dark) có độ tương phản quá thấp: $ratio")
+                val bgColors = buildList {
+                    add(ThemeColor.parse(spec.background.color)!!)
+                    if (spec.background.type == ThemeBackgroundType.GRADIENT) {
+                        add(ThemeColor.parse(spec.background.gradientEnd)!!)
+                    }
+                }
+                for (bg in bgColors) {
+                    val blendedKey = ThemeColor.blendOver(ThemeColor.withOpacityPercent(keyFill, spec.key.opacity), bg)
+                    val ratio = ThemeColor.contrastRatio(text, blendedKey)
+                    assertTrue(ratio >= 4.5, "${entry.id} (dark=$dark) có độ tương phản quá thấp: $ratio")
+                }
             }
         }
     }

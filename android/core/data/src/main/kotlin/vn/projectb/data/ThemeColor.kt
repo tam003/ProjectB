@@ -12,6 +12,9 @@ object ThemeColor {
         val trimmed = hex.trim()
         if (!trimmed.startsWith("#")) return null
         val digits = trimmed.substring(1)
+        if (digits.length != 6 && digits.length != 8) return null
+        // Kiểm tra từng ký tự hex ASCII trước vì toLongOrNull(16) chấp nhận dấu '+'/'-' ở đầu chuỗi.
+        if (!digits.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
         val value = digits.toLongOrNull(16) ?: return null
         return when (digits.length) {
             6 -> (0xFF000000L or value).toInt()
