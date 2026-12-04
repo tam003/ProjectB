@@ -2,6 +2,7 @@ package vn.projectb.keyboard.view
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -16,6 +17,8 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
 import kotlin.math.roundToInt
+import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.OneHanded
 import vn.projectb.keyboard.R
 import vn.projectb.keyboard.input.KeyRepeat
 import vn.projectb.keyboard.input.KeyTouchHandler
@@ -25,6 +28,7 @@ import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.KeyCode
 import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.layout.KeyboardGeometry
+import vn.projectb.keyboard.layout.KeyboardSizing
 import vn.projectb.keyboard.layout.LayoutSpec
 import vn.projectb.keyboard.layout.PlacedKey
 import vn.projectb.keyboard.layout.PopupLayout
@@ -57,6 +61,23 @@ class KeyboardView(context: Context) : View(context) {
         val selecting: Boolean = false,
     )
 
+    /** Hình dáng bàn phím theo cài đặt; đổi lúc nào cũng được, kể cả khi bàn phím đang mở. */
+    data class Appearance(
+        val heightPercent: Int = KeyboardSettings.DEFAULT_HEIGHT_PERCENT,
+        val textPercent: Int = KeyboardSettings.DEFAULT_TEXT_PERCENT,
+        val keyGapDp: Int = KeyboardSettings.DEFAULT_KEY_GAP_DP,
+        val oneHanded: OneHanded = OneHanded.OFF,
+    ) {
+        companion object {
+            fun from(settings: KeyboardSettings) = Appearance(
+                heightPercent = settings.keyboardHeightPercent,
+                textPercent = settings.keyTextPercent,
+                keyGapDp = settings.keyGapDp,
+                oneHanded = settings.oneHanded,
+            )
+        }
+    }
+
     var listener: Listener? = null
 
     /** Lớp phủ vẽ bảng nhấn giữ; null thì nhấn giữ phím có bảng được hỏi listener như phím thường. */
@@ -68,23 +89,34 @@ class KeyboardView(context: Context) : View(context) {
 
     var onNavigationInsetChanged: ((Int) -> Unit)? = null
 
+    /** false: không chừa chỗ cho thanh điều hướng — khung xem trước trong app cài đặt không nằm sát đáy màn hình. */
+    var reserveNavigationInset: Boolean = true
+        set(value) {
+            field = value
+            if (!value) navInset = 0
+            requestLayout()
+        }
+
     private var state: State? = null
     private var geometry: KeyboardGeometry? = null
     private var labels: Map<KeySpec, String> = emptyMap()
 
     private val density = resources.displayMetrics.density
-    private val rowHeight = resources.getDimension(R.dimen.key_row_height)
+    private val baseRowHeight = resources.getDimension(R.dimen.key_row_height)
+    private val topBarHeight = resources.getDimension(R.dimen.suggestion_strip_height)
+    private var appearance = Appearance()
+    private var rowHeight = baseRowHeight
+    private var textScale = 1f
     private val popupCellHeight = resources.getDimension(R.dimen.popup_cell_height)
-    private val gap = 3f * density
+    private var gap = KeyboardSettings.DEFAULT_KEY_GAP_DP * density
     private val radius = 6f * density
     private val hintInset = 5f * density
     private val palette = KeyboardPalette.of(context)
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val hintTextSize = 10f * density
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.RIGHT
-        textSize = hintTextSize
+        textSize = HINT_TEXT_DP * density
         color = palette.hint
     }
     private val rect = RectF()
@@ -145,9 +177,10 @@ class KeyboardView(context: Context) : View(context) {
     }
 
     private fun updateNavInset(bottom: Int) {
-        if (bottom == navInset) return
-        navInset = bottom
-        onNavigationInsetChanged?.invoke(bottom)
+        val inset = if (reserveNavigationInset) bottom else 0
+        if (inset == navInset) return
+        navInset = inset
+        onNavigationInsetChanged?.invoke(inset)
         requestLayout()
     }
 
@@ -166,14 +199,45 @@ class KeyboardView(context: Context) : View(context) {
         invalidate()
     }
 
+    fun setAppearance(value: Appearance) {
+        if (value == appearance) return
+        appearance = value
+        gap = value.keyGapDp * density
+        textScale = value.textPercent / 100f
+        hintPaint.textSize = HINT_TEXT_DP * density * textScale
+        geometry = null
+        requestLayout()
+        invalidate()
+    }
+
+    // Số hàng đổi theo trang (có hàng số thì 5) nên chiều cao hàng tính lại mỗi lần đo, theo cùng hàm với app cài đặt.
+    private fun rowHeightFor(rows: Int): Float {
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val minRow = (if (landscape) KeyboardSizing.MIN_ROW_DP_LANDSCAPE else KeyboardSizing.MIN_ROW_DP_PORTRAIT) * density
+        return KeyboardSizing.rowHeight(
+            baseRow = baseRowHeight,
+            heightPercent = appearance.heightPercent,
+            rows = rows,
+            windowHeight = resources.displayMetrics.heightPixels.toFloat(),
+            topBar = topBarHeight,
+            minRow = minRow,
+        )
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val rows = state?.layout?.rows?.size ?: 4
         // Lấy insets hiện tại của cửa sổ mỗi lần đo, không chỉ tin bản gửi gần nhất: bản gửi có thể bị lỡ.
         currentNavInset()?.let {
-            if (it != navInset) {
-                navInset = it
-                onNavigationInsetChanged?.invoke(it)
+            val inset = if (reserveNavigationInset) it else 0
+            if (inset != navInset) {
+                navInset = inset
+                onNavigationInsetChanged?.invoke(inset)
             }
+        }
+        val newRowHeight = rowHeightFor(rows)
+        if (newRowHeight != rowHeight) {
+            rowHeight = newRowHeight
+            geometry = null
         }
         val height = (rows * rowHeight).roundToInt() + navInset
         setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), height)
@@ -186,7 +250,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun currentGeometry(): KeyboardGeometry? {
         val layout = state?.layout ?: return null
         if (width == 0) return null
-        return geometry ?: KeyboardGeometry(layout, width.toFloat(), rowHeight).also { geometry = it }
+        return geometry ?: KeyboardGeometry(layout, width.toFloat(), rowHeight, appearance.oneHanded).also { geometry = it }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -201,7 +265,7 @@ class KeyboardView(context: Context) : View(context) {
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
             drawLabel(canvas, labels[key.spec].orEmpty(), key.spec)
             if (s.showHints) {
-                key.spec.hint?.let { canvas.drawText(it, rect.right - hintInset, rect.top + hintInset + hintTextSize, hintPaint) }
+                key.spec.hint?.let { canvas.drawText(it, rect.right - hintInset, rect.top + hintInset + hintPaint.textSize, hintPaint) }
             }
             if (key.spec.code == KeyCode.SHIFT && s.shiftMode == ShiftState.Mode.LOCKED) drawLockBar(canvas)
         }
@@ -218,7 +282,7 @@ class KeyboardView(context: Context) : View(context) {
     private fun drawLabel(canvas: Canvas, label: String, spec: KeySpec) {
         textPaint.color = palette.text
         val big = spec.code == KeyCode.CHAR && label.length == 1
-        textPaint.textSize = (if (big) 22f else 15f) * density
+        textPaint.textSize = (if (big) 22f else 15f) * density * textScale
         val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
         canvas.drawText(label, rect.centerX(), baseline, textPaint)
     }
@@ -386,6 +450,7 @@ class KeyboardView(context: Context) : View(context) {
 
     private companion object {
         const val DEFAULT_LONG_PRESS_MS = 400L
+        const val HINT_TEXT_DP = 10f
 
         // Một ký tự mỗi 12dp: vuốt hết bề ngang phím cách (khoảng 140dp) dời được hơn chục ký tự.
         const val CURSOR_STEP_DP = 12f
