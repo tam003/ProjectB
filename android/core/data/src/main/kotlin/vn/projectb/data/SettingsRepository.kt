@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import kotlinx.coroutines.flow.Flow
@@ -58,8 +59,14 @@ private object Keys {
     val AUTOCORRECT = booleanPreferencesKey("autocorrect_enabled")
     val LEARNING = booleanPreferencesKey("learning_enabled")
     val SHORTCUTS = booleanPreferencesKey("shortcuts_enabled")
+    val LONG_PRESS_MS = intPreferencesKey("long_press_ms")
+    val KEY_HINTS = booleanPreferencesKey("show_key_hints")
+    val CLIPBOARD = booleanPreferencesKey("clipboard_enabled")
+    val CLIPBOARD_MAX = intPreferencesKey("clipboard_max_items")
+    val CLIPBOARD_EXPIRY = intPreferencesKey("clipboard_expiry_minutes")
 }
 
+// Giá trị ngoài khoảng (file sửa tay, phiên bản cũ) được kéo về khoảng hợp lệ khi đọc, không làm hỏng bàn phím.
 private fun Preferences.toSettings(): KeyboardSettings {
     val defaults = KeyboardSettings()
     return KeyboardSettings(
@@ -74,8 +81,16 @@ private fun Preferences.toSettings(): KeyboardSettings {
         autocorrectEnabled = this[Keys.AUTOCORRECT] ?: defaults.autocorrectEnabled,
         learningEnabled = this[Keys.LEARNING] ?: defaults.learningEnabled,
         shortcutsEnabled = this[Keys.SHORTCUTS] ?: defaults.shortcutsEnabled,
+        longPressMs = (this[Keys.LONG_PRESS_MS] ?: defaults.longPressMs)
+            .coerceIn(KeyboardSettings.MIN_LONG_PRESS_MS, KeyboardSettings.MAX_LONG_PRESS_MS),
+        showKeyHints = this[Keys.KEY_HINTS] ?: defaults.showKeyHints,
+        clipboardEnabled = this[Keys.CLIPBOARD] ?: defaults.clipboardEnabled,
+        clipboardMaxItems = (this[Keys.CLIPBOARD_MAX] ?: defaults.clipboardMaxItems).coerceIn(1, MAX_CLIPBOARD_ITEMS),
+        clipboardExpiryMinutes = (this[Keys.CLIPBOARD_EXPIRY] ?: defaults.clipboardExpiryMinutes).coerceAtLeast(0),
     )
 }
+
+private const val MAX_CLIPBOARD_ITEMS = 500
 
 private fun MutablePreferences.write(settings: KeyboardSettings) {
     this[Keys.VIETNAMESE] = settings.vietnameseEnabled
@@ -88,4 +103,9 @@ private fun MutablePreferences.write(settings: KeyboardSettings) {
     this[Keys.AUTOCORRECT] = settings.autocorrectEnabled
     this[Keys.LEARNING] = settings.learningEnabled
     this[Keys.SHORTCUTS] = settings.shortcutsEnabled
+    this[Keys.LONG_PRESS_MS] = settings.longPressMs
+    this[Keys.KEY_HINTS] = settings.showKeyHints
+    this[Keys.CLIPBOARD] = settings.clipboardEnabled
+    this[Keys.CLIPBOARD_MAX] = settings.clipboardMaxItems
+    this[Keys.CLIPBOARD_EXPIRY] = settings.clipboardExpiryMinutes
 }

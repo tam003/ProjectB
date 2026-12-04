@@ -14,6 +14,7 @@ import org.junit.rules.TemporaryFolder
 import vn.projectb.vietnamese.InputMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class SettingsRepositoryTest {
     @get:Rule
@@ -59,5 +60,35 @@ class SettingsRepositoryTest {
             KeyboardSettings(suggestionsEnabled = false, autocorrectEnabled = false, learningEnabled = false, shortcutsEnabled = false),
             repository.settings.first(),
         )
+    }
+
+    @Test
+    fun keyAndClipboardSettingsDefaultAndPersist() = runTest {
+        val repository = SettingsRepository(store())
+        val defaults = repository.settings.first()
+        assertEquals(400, defaults.longPressMs)
+        assertTrue(defaults.showKeyHints)
+        assertTrue(defaults.clipboardEnabled)
+        assertEquals(50, defaults.clipboardMaxItems)
+        assertEquals(60, defaults.clipboardExpiryMinutes)
+        repository.update {
+            it.copy(longPressMs = 300, showKeyHints = false, clipboardEnabled = false, clipboardMaxItems = 20, clipboardExpiryMinutes = 0)
+        }
+        assertEquals(
+            KeyboardSettings(longPressMs = 300, showKeyHints = false, clipboardEnabled = false, clipboardMaxItems = 20, clipboardExpiryMinutes = 0),
+            repository.settings.first(),
+        )
+    }
+
+    @Test
+    fun outOfRangeValuesAreClampedOnRead() = runTest {
+        val repository = SettingsRepository(store())
+        repository.update { it.copy(longPressMs = 5_000, clipboardMaxItems = 0, clipboardExpiryMinutes = -5) }
+        val settings = repository.settings.first()
+        assertEquals(KeyboardSettings.MAX_LONG_PRESS_MS, settings.longPressMs)
+        assertEquals(1, settings.clipboardMaxItems)
+        assertEquals(0, settings.clipboardExpiryMinutes)
+        repository.update { it.copy(longPressMs = 10) }
+        assertEquals(KeyboardSettings.MIN_LONG_PRESS_MS, repository.settings.first().longPressMs)
     }
 }
