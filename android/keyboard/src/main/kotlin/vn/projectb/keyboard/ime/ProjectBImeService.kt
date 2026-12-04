@@ -1,10 +1,12 @@
 package vn.projectb.keyboard.ime
 
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
+import android.graphics.Paint
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
 import android.text.InputType
@@ -14,11 +16,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.os.UserManagerCompat
 import java.io.IOException
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,9 +32,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import vn.projectb.data.ClipboardPolicy
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
+import vn.projectb.keyboard.R
+import vn.projectb.keyboard.clipboard.ClipboardCapture
+import vn.projectb.keyboard.emoji.EmojiCatalog
+import vn.projectb.keyboard.emoji.Kaomoji
 import vn.projectb.keyboard.input.CursorKey
 import vn.projectb.keyboard.input.CursorTracker
 import vn.projectb.keyboard.input.EditAction
@@ -43,16 +54,34 @@ import vn.projectb.keyboard.input.SuggestionListener
 import vn.projectb.keyboard.layout.KeyCode
 import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.layout.LayoutRepository
+import vn.projectb.keyboard.view.ClipboardPanelView
+import vn.projectb.keyboard.view.EmojiPanelView
+import vn.projectb.keyboard.view.EmojiSearchBar
 import vn.projectb.keyboard.view.KeyboardView
+import vn.projectb.keyboard.view.PopupOverlayView
 import vn.projectb.keyboard.view.SuggestionStripView
+import vn.projectb.keyboard.view.ToolbarButton
+import vn.projectb.keyboard.view.ToolbarToggleView
+import vn.projectb.keyboard.view.ToolbarView
+import vn.projectb.keyboard.view.TopBarMode
 import vn.projectb.suggest.ShortcutExpander
 import vn.projectb.suggest.Suggester
 import vn.projectb.suggest.Suggestion
 import vn.projectb.vietnamese.InputMethod
 import vn.projectb.vietnamese.VietnameseEngine
 
-class ProjectBImeService : InputMethodService(), KeyboardView.Listener, SuggestionStripView.Listener {
-    private enum class Page { ALPHABET, SYMBOLS, SYMBOLS_SHIFT }
+class ProjectBImeService :
+    InputMethodService(),
+    KeyboardView.Listener,
+    SuggestionStripView.Listener,
+    ToolbarView.Listener,
+    EmojiPanelView.Listener,
+    EmojiSearchBar.Listener,
+    ClipboardPanelView.Listener {
+    private enum class Page { ALPHABET, SYMBOLS, SYMBOLS_SHIFT, EDIT }
+
+    /** Thứ đang chiếm chỗ vùng phím. */
+    private enum class Panel { KEYBOARD, EMOJI, CLIPBOARD }
 
     // Lỗi lọt khỏi coroutine (đọc/ghi cài đặt) chỉ được ghi log: để nó lên luồng chính là sập cả bàn phím.
     // Main: RoomUserStore.load phải quay lại luồng chính, nơi mọi lần đọc/ghi bộ nhớ đệm của nó diễn ra.
@@ -77,13 +106,39 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     private val learningRetry = RetryGate(SystemClock::elapsedRealtime, LEARNING_RETRY_MS)
     private var userDataJob: Job? = null
     private var unlockReceiver: BroadcastReceiver? = null
+    private lateinit var clipboardWatcher: ClipboardWatcher
+    private var panel = Panel.KEYBOARD
+    private var searching = false
+    private var selecting = false
+
+    // Người dùng bấm ▦ để xem thanh công cụ dù vẫn còn gợi ý; gõ từ mới thì thôi.
+    private var toolbarRequested = false
+    private var lastSuggestions: List<Suggestion> = emptyList()
+    private var overlay: PopupOverlayView? = null
+    private var toolbarView: ToolbarView? = null
+    private var toggleView: ToolbarToggleView? = null
+    private var searchBar: EmojiSearchBar? = null
+    private var body: FrameLayout? = null
+    private var emojiPanel: EmojiPanelView? = null
+    private var clipboardPanel: ClipboardPanelView? = null
+    private var catalog: EmojiCatalog? = null
+    private var catalogJob: Job? = null
+    private var clipboardJob: Job? = null
+    private var recentEmoji: List<String> = emptyList()
+    private var emojiTones: Map<String, String> = emptyMap()
+    private var searchResults: List<String> = emptyList()
 
     override fun onCreate() {
         super.onCreate()
         repository = SettingsRepository.get(this)
         layouts = LayoutRepository(assets)
-        controller.suggestionListener = SuggestionListener { stripView?.setSuggestions(it) }
+        controller.suggestionListener = SuggestionListener {
+            lastSuggestions = it
+            stripView?.setSuggestions(it)
+            updateTopBar()
+        }
         controller.onSuggestionError = { Log.w(TAG, "Lỗi khi tính gợi ý", it) }
+        clipboardWatcher = ClipboardWatcher(this, ::onClipboardText).also { it.start() }
         scope.launch {
             repository.settings
                 .catch { e ->
@@ -102,6 +157,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     }
 
     override fun onDestroy() {
+        clipboardWatcher.stop()
         stopAwaitingUnlock()
         scope.cancel()
         super.onDestroy()
@@ -110,20 +166,62 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onCreateInputView(): View {
+        clipboardJob?.cancel()
+        clipboardJob = null
+        val popupOverlay = PopupOverlayView(this).also { overlay = it }
         val strip = SuggestionStripView(this).also {
             it.listener = this
             stripView = it
         }
+        val toolbar = ToolbarView(this).also {
+            it.listener = this
+            toolbarView = it
+        }
+        val search = EmojiSearchBar(this).also {
+            it.listener = this
+            searchBar = it
+        }
+        val toggle = ToolbarToggleView(this).also {
+            it.setOnClickListener { onToggleToolbar() }
+            toggleView = it
+        }
         val keyboard = KeyboardView(this).also {
             it.listener = this
+            it.popupOverlay = popupOverlay
+            it.longPressMs = settings.longPressMs.toLong()
+            it.onNavigationInsetChanged = { syncPanelInsets() }
             keyboardView = it
+        }
+        val barHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val topContent = FrameLayout(this).apply {
+            addView(strip, FrameLayout.LayoutParams(match, wrap))
+            addView(toolbar, FrameLayout.LayoutParams(match, wrap))
+            addView(search, FrameLayout.LayoutParams(match, wrap))
+        }
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(toggle, LinearLayout.LayoutParams(barHeight, barHeight))
+            addView(topContent, LinearLayout.LayoutParams(0, wrap, 1f))
+        }
+        val bodyFrame = FrameLayout(this).apply { addView(keyboard, FrameLayout.LayoutParams(match, wrap)) }
+        body = bodyFrame
+        // View cũ (trước khi đổi cấu hình) đã bỏ: bảng tạo lại khi mở.
+        emojiPanel = null
+        clipboardPanel = null
+        panel = Panel.KEYBOARD
+        searching = false
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(topBar, LinearLayout.LayoutParams(match, wrap))
+            addView(bodyFrame, LinearLayout.LayoutParams(match, wrap))
         }
         render()
         controller.refreshSuggestions()
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(keyboard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return FrameLayout(this).apply {
+            addView(column, FrameLayout.LayoutParams(match, wrap))
+            addView(popupOverlay, FrameLayout.LayoutParams(match, match))
         }
     }
 
@@ -147,24 +245,35 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         if (!restarting) {
             shift.reset()
             page = if (FieldPolicy.prefersSymbols(info.inputType)) Page.SYMBOLS else Page.ALPHABET
+            // Ô mới luôn mở ở bàn phím: bảng emoji/bộ nhớ tạm của ô trước không còn đúng chỗ.
+            searching = false
+            selecting = false
+            toolbarRequested = false
+            showPanel(Panel.KEYBOARD)
         }
         updateAutoCaps()
         render()
         keyboardView?.refreshInsets()
+        syncPanelInsets()
     }
 
     override fun onWindowShown() {
         super.onWindowShown()
         keyboardView?.refreshInsets()
+        syncPanelInsets()
     }
 
     // Đổi kiểu điều hướng (cử chỉ ↔ 3 nút) đổi cấu hình qua resource overlay: đọc lại chiều cao thanh điều hướng.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         keyboardView?.refreshInsets()
+        syncPanelInsets()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        overlay?.hide()
+        clipboardJob?.cancel()
+        clipboardJob = null
         // Không sửa chữ: ô nhập có thể đã bỏ vùng soạn, setComposing lúc này sẽ chèn lại chữ.
         controller.commitAsShown()
         super.onFinishInputView(finishingInput)
@@ -213,7 +322,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
                 render()
                 true
             }
-            KeyCode.LANGUAGE -> {
+            // Giữ dấu cách cũng mở bảng chọn bàn phím: hàng dưới không có phím 🌐 riêng khi máy có nút đổi bàn phím.
+            KeyCode.LANGUAGE, KeyCode.SPACE -> {
                 getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
                 true
             }
@@ -221,11 +331,39 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
     }
 
-    override fun onPopupCharacter(key: KeySpec, text: String) = Unit
+    // KeyboardView đã viết hoa [text] nếu bàn phím đang viết hoa.
+    override fun onPopupCharacter(key: KeySpec, text: String) {
+        if (searching) {
+            searchBar?.type(text)
+            updateSearchResults()
+            shift.onCharacterTyped()
+        } else {
+            toolbarRequested = false
+            runSafely("gõ ký tự từ bảng nhấn giữ") { controller.onLiteral(text) }
+            shift.onCharacterTyped()
+            if (!controller.isComposing || capsAllCharacters()) updateAutoCaps()
+        }
+        render()
+    }
 
-    override fun onCursorSwipe(steps: Int) = Unit
+    override fun onCursorSwipe(steps: Int) {
+        if (steps == 0 || searching) return
+        val key = if (steps < 0) CursorKey.LEFT else CursorKey.RIGHT
+        runSafely("dời con trỏ") { controller.moveCursor(key, select = false, times = abs(steps)) }
+        updateAutoCaps()
+        render()
+    }
 
-    override fun onDeleteWordSwipe() = Unit
+    override fun onDeleteWordSwipe() {
+        if (searching) {
+            searchBar?.clear()
+            updateSearchResults()
+        } else {
+            runSafely("xoá từ") { controller.deleteWordBefore() }
+            updateAutoCaps()
+        }
+        render()
+    }
 
     override fun onSuggestionPicked(suggestion: Suggestion) {
         try {
@@ -239,7 +377,90 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         render()
     }
 
+    override fun onToolbarButton(button: ToolbarButton) {
+        when (button) {
+            ToolbarButton.EMOJI -> showPanel(Panel.EMOJI)
+            ToolbarButton.CLIPBOARD -> showPanel(Panel.CLIPBOARD)
+            ToolbarButton.EDIT -> {
+                controller.commitAsShown()
+                showPanel(Panel.KEYBOARD)
+                page = Page.EDIT
+                selecting = false
+            }
+            ToolbarButton.SETTINGS -> openSettings()
+            ToolbarButton.STICKER, ToolbarButton.THEME, ToolbarButton.ONE_HANDED ->
+                Toast.makeText(this, "${button.description}: sắp có", Toast.LENGTH_SHORT).show()
+        }
+        render()
+    }
+
+    override fun onEmoji(text: String) {
+        insertEmoji(text)
+        render()
+    }
+
+    override fun onAlphabet() {
+        page = Page.ALPHABET
+        selecting = false
+        showPanel(Panel.KEYBOARD)
+        render()
+    }
+
+    override fun onSearch() {
+        showPanel(Panel.KEYBOARD)
+        page = Page.ALPHABET
+        searching = true
+        searchBar?.clear()
+        ensureEmojiCatalog()
+        updateSearchResults()
+        render()
+    }
+
+    override fun onBackspace() {
+        runSafely("xoá") { controller.onBackspace() }
+        render()
+    }
+
+    override fun onToneChosen(base: String, toned: String) {
+        if (isPrivateField()) return
+        val data = userData ?: return
+        scope.launch { data.emoji.setTone(base, toned) }
+    }
+
+    override fun onSearchResultPicked(text: String) {
+        insertEmoji(text)
+        render()
+    }
+
+    override fun onSearchClosed() {
+        searching = false
+        showPanel(Panel.EMOJI)
+        render()
+    }
+
+    override fun onPaste(text: String) {
+        runSafely("dán") { controller.insertText(text) }
+        render()
+    }
+
+    override fun onPin(id: Long, pinned: Boolean) {
+        val data = userData ?: return
+        scope.launch { data.clipboard.setPinned(id, pinned) }
+    }
+
+    override fun onDelete(id: Long) {
+        val data = userData ?: return
+        scope.launch { data.clipboard.delete(id) }
+    }
+
+    override fun onClearUnpinned() {
+        val data = userData ?: return
+        scope.launch { data.clipboard.clearUnpinned() }
+    }
+
     private fun handleKey(key: KeySpec) {
+        if (searching && handleSearchKey(key)) return
+        toolbarRequested = false
         when (key.code) {
             KeyCode.CHAR -> {
                 val label = key.label ?: return
@@ -252,7 +473,10 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
             KeyCode.SHIFT -> shift.onShiftTap(SystemClock.uptimeMillis())
             KeyCode.SYMBOLS -> page = Page.SYMBOLS
             KeyCode.SYMBOLS_SHIFT -> page = Page.SYMBOLS_SHIFT
-            KeyCode.ALPHABET -> page = Page.ALPHABET
+            KeyCode.ALPHABET -> {
+                page = Page.ALPHABET
+                selecting = false
+            }
             KeyCode.LANGUAGE -> scope.launch {
                 try {
                     repository.update { it.copy(vietnameseEnabled = !it.vietnameseEnabled) }
@@ -260,11 +484,242 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
                     Log.w(TAG, "Không lưu được chế độ tiếng Việt", e)
                 }
             }
-            KeyCode.LEFT, KeyCode.RIGHT, KeyCode.UP, KeyCode.DOWN, KeyCode.HOME, KeyCode.END,
-            KeyCode.SELECT, KeyCode.SELECT_ALL, KeyCode.COPY, KeyCode.CUT, KeyCode.PASTE,
-            -> Unit
+            KeyCode.LEFT -> controller.moveCursor(CursorKey.LEFT, selecting)
+            KeyCode.RIGHT -> controller.moveCursor(CursorKey.RIGHT, selecting)
+            KeyCode.UP -> controller.moveCursor(CursorKey.UP, selecting)
+            KeyCode.DOWN -> controller.moveCursor(CursorKey.DOWN, selecting)
+            KeyCode.HOME -> controller.moveCursor(CursorKey.HOME, selecting)
+            KeyCode.END -> controller.moveCursor(CursorKey.END, selecting)
+            KeyCode.SELECT -> selecting = !selecting
+            KeyCode.SELECT_ALL -> controller.performEdit(EditAction.SELECT_ALL)
+            KeyCode.COPY -> finishSelection(EditAction.COPY)
+            KeyCode.CUT -> finishSelection(EditAction.CUT)
+            KeyCode.PASTE -> finishSelection(EditAction.PASTE)
         }
         if (key.code != KeyCode.SHIFT && (!controller.isComposing || capsAllCharacters())) updateAutoCaps()
+    }
+
+    // Chép/cắt/dán xong thì vùng chọn đã dùng xong: phím mũi tên lại chỉ dời con trỏ.
+    private fun finishSelection(action: EditAction) {
+        controller.performEdit(action)
+        selecting = false
+    }
+
+    /**
+     * Phím gõ vào ô tìm emoji thay vì ô nhập. Chữ không qua bộ gõ tiếng Việt: tìm đã bỏ dấu nên `cuoi` là đủ.
+     * Trả false cho phím shift, đổi trang, đổi ngôn ngữ để xử lý như thường.
+     */
+    private fun handleSearchKey(key: KeySpec): Boolean {
+        val bar = searchBar ?: return false
+        when (key.code) {
+            KeyCode.CHAR -> {
+                val label = key.label ?: return true
+                bar.type(withShift(label))
+                shift.onCharacterTyped()
+            }
+            KeyCode.SPACE -> bar.type(" ")
+            KeyCode.BACKSPACE -> bar.backspace()
+            // Enter chèn kết quả đầu: gõ "tim" rồi Enter là có ❤️.
+            KeyCode.ENTER -> searchResults.firstOrNull()?.let(::insertEmoji)
+            else -> return false
+        }
+        updateSearchResults()
+        return true
+    }
+
+    private fun runSafely(what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: RuntimeException) {
+            // Như onKey: bỏ từ đang soạn chứ không để bàn phím sập.
+            Log.e(TAG, "Lỗi khi $what", e)
+            controller.resetForNewField()
+            editor.finishComposing()
+        }
+    }
+
+    private fun isPrivateField(): Boolean {
+        val info = currentInputEditorInfo ?: return false
+        return FieldPolicy.isPrivate(info.inputType, info.imeOptions)
+    }
+
+    private fun visibleIf(shown: Boolean): Int = if (shown) View.VISIBLE else View.GONE
+
+    private fun currentTopBarMode(): TopBarMode =
+        TopBarMode.of(searching, lastSuggestions.isNotEmpty(), toolbarRequested)
+
+    private fun updateTopBar() {
+        val mode = currentTopBarMode()
+        stripView?.visibility = visibleIf(mode == TopBarMode.SUGGESTIONS)
+        toolbarView?.visibility = visibleIf(mode == TopBarMode.TOOLBAR)
+        searchBar?.visibility = visibleIf(mode == TopBarMode.SEARCH)
+        toggleView?.showFor(mode, lastSuggestions.isNotEmpty())
+    }
+
+    private fun onToggleToolbar() {
+        toolbarRequested = currentTopBarMode() == TopBarMode.SUGGESTIONS
+        updateTopBar()
+    }
+
+    private fun showPanel(target: Panel) {
+        val frame = body ?: return
+        val keyboard = keyboardView ?: return
+        val popupOverlay = overlay ?: return
+        popupOverlay.hide()
+        if (target != Panel.KEYBOARD) {
+            controller.commitAsShown()
+            searching = false
+        }
+        panel = target
+        val match = ViewGroup.LayoutParams.MATCH_PARENT
+        if (target == Panel.EMOJI) {
+            val view = emojiPanel ?: EmojiPanelView(this, popupOverlay).also {
+                it.listener = this
+                catalog?.let(it::setCatalog)
+                it.setRecent(recentEmoji)
+                it.setTones(emojiTones)
+                frame.addView(it, FrameLayout.LayoutParams(match, match))
+                emojiPanel = it
+            }
+            view.setPadding(0, 0, 0, keyboard.navigationInset)
+            view.showInitialTab()
+            ensureEmojiCatalog()
+        }
+        if (target == Panel.CLIPBOARD) {
+            val view = clipboardPanel ?: ClipboardPanelView(this, popupOverlay).also {
+                it.listener = this
+                frame.addView(it, FrameLayout.LayoutParams(match, match))
+                clipboardPanel = it
+            }
+            view.setPadding(0, 0, 0, keyboard.navigationInset)
+        }
+        // INVISIBLE chứ không GONE: bàn phím giữ chiều cao cho thân, bảng MATCH_PARENT cao đúng bằng nó.
+        keyboard.visibility = if (target == Panel.KEYBOARD) View.VISIBLE else View.INVISIBLE
+        emojiPanel?.visibility = visibleIf(target == Panel.EMOJI)
+        clipboardPanel?.visibility = visibleIf(target == Panel.CLIPBOARD)
+        watchClipboard()
+        updateTopBar()
+    }
+
+    private fun syncPanelInsets() {
+        val inset = keyboardView?.navigationInset ?: 0
+        emojiPanel?.setPadding(0, 0, 0, inset)
+        clipboardPanel?.setPadding(0, 0, 0, inset)
+    }
+
+    private fun ensureEmojiCatalog() {
+        if (catalog != null || catalogJob?.isActive == true) return
+        catalogJob = scope.launch {
+            val loaded = try {
+                withContext(Dispatchers.Default) {
+                    val text = assets.open(EMOJI_DATA).bufferedReader().use { it.readText() }
+                    // Máy cũ thiếu emoji mới trong font: ẩn đi, khỏi hiện ô vuông.
+                    val paint = Paint()
+                    EmojiCatalog.parse(text) { paint.hasGlyph(it) }
+                }
+            } catch (e: IOException) {
+                Log.e(TAG, "Không đọc được dữ liệu emoji", e)
+                return@launch
+            }
+            catalog = loaded
+            emojiPanel?.setCatalog(loaded)
+            if (searching) updateSearchResults()
+        }
+    }
+
+    private fun updateSearchResults() {
+        val bar = searchBar ?: return
+        val query = bar.query
+        searchResults = if (query.isBlank()) {
+            recentEmoji
+        } else {
+            catalog?.search(query)?.map { emojiTones[it.base] ?: it.base }.orEmpty()
+        }
+        bar.setResults(searchResults)
+    }
+
+    private fun insertEmoji(text: String) {
+        runSafely("chèn emoji") { controller.insertText(text) }
+        // Ô ẩn danh/mật khẩu không để lại dấu vết, kể cả emoji vừa dùng. Mặt chữ không vào danh sách gần đây
+        // vì ô lưới emoji quá hẹp cho chúng.
+        if (isPrivateField() || text in Kaomoji.ALL) return
+        val data = userData ?: return
+        scope.launch { data.emoji.recordUse(text) }
+    }
+
+    private fun observeEmoji(data: UserData) {
+        scope.launch {
+            data.emoji.recent
+                .catch { e -> Log.w(TAG, "Không đọc được emoji gần đây", e) }
+                .collect {
+                    recentEmoji = it
+                    emojiPanel?.setRecent(it)
+                    if (searching) updateSearchResults()
+                }
+        }
+        scope.launch {
+            data.emoji.tones
+                .catch { e -> Log.w(TAG, "Không đọc được màu da đã chọn", e) }
+                .collect {
+                    emojiTones = it
+                    emojiPanel?.setTones(it)
+                }
+        }
+    }
+
+    /** Chỉ theo dõi CSDL bộ nhớ tạm khi bảng đang mở; mở bảng là lúc dọn mục hết hạn. */
+    private fun watchClipboard() {
+        clipboardJob?.cancel()
+        clipboardJob = null
+        val view = clipboardPanel ?: return
+        if (panel != Panel.CLIPBOARD) return
+        val data = userData
+        when {
+            !settings.clipboardEnabled -> view.showMessage("Bộ nhớ tạm đang tắt. Bật lại trong ứng dụng ProjectB, mục Bộ nhớ tạm.")
+            data == null -> view.showMessage(
+                if (UserManagerCompat.isUserUnlocked(this)) "Đang mở bộ nhớ tạm…" else "Mở khoá máy để xem bộ nhớ tạm.",
+            )
+            else -> {
+                val policy = ClipboardPolicy.from(settings)
+                clipboardJob = scope.launch {
+                    data.clipboard.prune(policy)
+                    data.clipboard.items(policy)
+                        .catch { e -> Log.w(TAG, "Không đọc được bộ nhớ tạm", e) }
+                        .collect { items ->
+                            view.setItems(items)
+                            view.showMessage(if (items.isEmpty()) "Chữ bạn chép sẽ hiện ở đây. Chạm để dán." else null)
+                        }
+                }
+            }
+        }
+    }
+
+    private fun onClipboardText(text: String, sensitive: Boolean) {
+        // Bàn phím mới khởi động (chưa mở ô nhập nào) vẫn phải nạp kho dữ liệu nếu máy đã mở khoá để không sót chữ chép từ app khác.
+        ensureUserData()
+        val data = userData
+        val info = currentInputEditorInfo
+        val allowed = ClipboardCapture.allowed(
+            enabled = settings.clipboardEnabled,
+            unlocked = data != null,
+            inputType = info?.inputType ?: InputType.TYPE_NULL,
+            imeOptions = info?.imeOptions ?: 0,
+            sensitive = sensitive,
+        )
+        if (!allowed || data == null) return
+        val policy = ClipboardPolicy.from(settings)
+        scope.launch { data.clipboard.add(text, policy) }
+    }
+
+    private fun openSettings() {
+        // App cài đặt và bàn phím chung một APK nên màn hình chính của gói này là màn hình cài đặt.
+        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "Không mở được cài đặt", e)
+        }
     }
 
     private fun capsAllCharacters(): Boolean =
@@ -283,6 +738,9 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         controller.updateConfig(newSettings.toEngineConfig())
         applyFlags(currentInputEditorInfo)
         if (toneStyleChanged) controller.refreshSuggestions()
+        keyboardView?.longPressMs = newSettings.longPressMs.toLong()
+        // Đổi số mục, hạn dùng hay tắt bộ nhớ tạm trong lúc bảng đang mở.
+        watchClipboard()
         render()
     }
 
@@ -346,6 +804,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
             applyFlags(currentInputEditorInfo)
             controller.refreshSuggestions()
             syncShortcuts(data.shortcuts.shortcuts, shortcutExpander::update) { message, e -> Log.w(TAG, message, e) }
+            observeEmoji(data)
+            watchClipboard()
         }
     }
 
@@ -392,12 +852,14 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     }
 
     private fun render() {
+        updateTopBar()
         val view = keyboardView ?: return
         try {
             val layout = when (page) {
                 Page.ALPHABET -> if (settings.inputMethod == InputMethod.VNI) layouts.qwertyNumberRow else layouts.qwerty
                 Page.SYMBOLS -> layouts.symbols
                 Page.SYMBOLS_SHIFT -> layouts.symbolsShift
+                Page.EDIT -> layouts.edit
             }
             val info = currentInputEditorInfo
             view.setState(
@@ -407,6 +869,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
                     shiftMode = shift.mode,
                     spaceLabel = if (controller.isVietnameseActive) "Tiếng Việt · ${methodName()}" else "English",
                     enterLabel = FieldPolicy.enterLabel(info?.imeOptions ?: 0, info?.inputType ?: 0),
+                    showHints = settings.showKeyHints,
+                    selecting = selecting,
                 ),
             )
         } catch (e: IOException) {
@@ -564,6 +1028,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         const val TAG = "ProjectBIme"
         const val VI_DICT = "dict/vi.dict"
         const val EN_DICT = "dict/en.dict"
+        const val EMOJI_DATA = "emoji/emoji.tsv"
         const val LEARNING_RETRY_MS = 30_000L
 
         const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or

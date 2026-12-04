@@ -1,0 +1,148 @@
+package vn.projectb.keyboard.ime
+
+import android.os.Looper
+import android.text.InputType
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import org.junit.After
+import org.junit.Before
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
+import vn.projectb.data.SettingsRepository
+import vn.projectb.keyboard.layout.KeySpec
+import vn.projectb.keyboard.view.ClipboardPanelView
+import vn.projectb.keyboard.view.EmojiPanelView
+import vn.projectb.keyboard.view.EmojiSearchBar
+import vn.projectb.keyboard.view.KeyboardView
+import vn.projectb.keyboard.view.SuggestionStripView
+import vn.projectb.keyboard.view.ToolbarButton
+import vn.projectb.keyboard.view.ToolbarToggleView
+import vn.projectb.keyboard.view.ToolbarView
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ProjectBImeServicePanelsTest {
+    private lateinit var serviceController: ServiceController<ProjectBImeService>
+    private lateinit var service: ProjectBImeService
+    private lateinit var root: View
+
+    @Before
+    fun setUp() {
+        SettingsRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        serviceController = Robolectric.buildService(ProjectBImeService::class.java).create()
+        service = serviceController.get()
+        root = service.onCreateInputView()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @After
+    fun tearDown() {
+        serviceController.destroy()
+    }
+
+    // Hàm inline không gọi đệ quy được: phần tìm theo Class, phần reified chỉ bọc lại.
+    private fun <T : View> find(type: Class<T>, view: View): T? = when {
+        type.isInstance(view) -> type.cast(view)
+        view is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(type, view.getChildAt(it)) }
+        else -> null
+    }
+
+    private inline fun <reified T : View> find(): T? = find(T::class.java, root)
+
+    private inline fun <reified T : View> visibility(): Int? = find<T>()?.visibility
+
+    @Test
+    fun nothingToSuggestShowsToolbarWithoutToggle() {
+        assertEquals(View.VISIBLE, visibility<ToolbarView>())
+        assertEquals(View.GONE, visibility<SuggestionStripView>())
+        assertEquals(View.GONE, visibility<ToolbarToggleView>())
+        assertNull(find<EmojiPanelView>(), "bảng emoji chỉ tạo khi mở lần đầu")
+    }
+
+    @Test
+    fun emojiPanelReplacesKeysAndAbcReturns() {
+        service.onToolbarButton(ToolbarButton.EMOJI)
+        assertEquals(View.VISIBLE, visibility<EmojiPanelView>())
+        assertEquals(View.INVISIBLE, visibility<KeyboardView>())
+        service.onAlphabet()
+        assertEquals(View.GONE, visibility<EmojiPanelView>())
+        assertEquals(View.VISIBLE, visibility<KeyboardView>())
+    }
+
+    @Test
+    fun abcFromPanelReturnsToAlphabetEvenIfOpenedFromEditPage() {
+        service.onToolbarButton(ToolbarButton.EDIT)
+        assertEquals(5, find<KeyboardView>()?.let { v ->
+            val field = KeyboardView::class.java.getDeclaredField("state").apply { isAccessible = true }
+            (field.get(v) as KeyboardView.State).layout.rows.last().keys.size
+        })
+        service.onToolbarButton(ToolbarButton.EMOJI)
+        service.onAlphabet()
+        // Quay về bàn phím chữ (hàng cuối có 6 phím: ?123, 🌐, ',', space, '.', Enter), không kẹt ở trang sửa (5 phím).
+        val lastRowKeys = KeyboardView::class.java.getDeclaredField("state").apply { isAccessible = true }.let {
+            (it.get(find<KeyboardView>()) as KeyboardView.State).layout.rows.last().keys.size
+        }
+        assertEquals(6, lastRowKeys)
+    }
+
+    @Test
+    fun toggleSwitchesBetweenSuggestionsAndToolbarWhileKeepingToggleVisible() {
+        service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+        service.onKey(KeySpec(label = "a"))
+        val toggle = assertNotNull(find<ToolbarToggleView>())
+        assertEquals(View.VISIBLE, visibility<SuggestionStripView>())
+        assertEquals(View.VISIBLE, toggle.visibility)
+        assertEquals("▦", toggle.text.toString())
+
+        toggle.performClick()
+        assertEquals(View.VISIBLE, visibility<ToolbarView>())
+        assertEquals(View.GONE, visibility<SuggestionStripView>())
+        assertEquals(View.VISIBLE, toggle.visibility)
+        assertEquals("‹", toggle.text.toString())
+
+        toggle.performClick()
+        assertEquals(View.VISIBLE, visibility<SuggestionStripView>())
+        assertEquals("▦", toggle.text.toString())
+    }
+
+    @Test
+    fun clipboardPanelShowsMessageUntilDataIsOpen() {
+        service.onToolbarButton(ToolbarButton.CLIPBOARD)
+        val panel = assertNotNull(find<ClipboardPanelView>())
+        assertEquals(View.VISIBLE, panel.visibility)
+        assertEquals(View.VISIBLE, panel.message.visibility)
+    }
+
+    @Test
+    fun searchTakesLettersAndClosesBackToEmoji() {
+        service.onToolbarButton(ToolbarButton.EMOJI)
+        service.onSearch()
+        val bar = assertNotNull(find<EmojiSearchBar>())
+        assertEquals(View.VISIBLE, bar.visibility)
+        assertEquals(View.VISIBLE, visibility<KeyboardView>())
+        assertEquals(View.GONE, visibility<ToolbarView>())
+        service.onKey(KeySpec(label = "c"))
+        service.onKey(KeySpec(label = "u"))
+        assertEquals("cu", bar.query)
+        service.onSearchClosed()
+        assertEquals(View.GONE, bar.visibility)
+        assertEquals(View.VISIBLE, visibility<EmojiPanelView>())
+    }
+
+    @Test
+    fun unfinishedButtonsOnlySayComingSoon() {
+        service.onToolbarButton(ToolbarButton.THEME)
+        assertEquals("Giao diện: sắp có", ShadowToast.getTextOfLatestToast())
+        assertEquals(View.VISIBLE, visibility<KeyboardView>())
+    }
+}
