@@ -19,7 +19,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.CustomThemeEntity
+import vn.projectb.data.KeyEffectType
 import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeBackgroundSpec
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeColor
@@ -207,6 +209,32 @@ class ThemeResolverTest {
 
         val defaultTheme = ResolvedKeyboardTheme.default(context)
         assertEquals(BuiltInThemes.ID_SYSTEM, defaultTheme.id)
+    }
+
+    @Test
+    fun resolvedKeyboardThemePropagatesAnimatedImageEffectAndSoundPack() {
+        val gifFile = File(tmp.root, "bg.gif").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.IMAGE,
+                imageFile = gifFile.name,
+                blurRadius = 12,
+                animatedImage = true,
+            ),
+            effect = KeyEffectType.STAR,
+            soundPack = SoundPack.MECHANICAL.id,
+        )
+
+        val resolved = ResolvedKeyboardTheme.fromSpec("custom:anim", spec, imageFile = gifFile, updatedAt = 99L)
+        assertTrue(resolved.background.animatedImage)
+        assertEquals(0, resolved.background.blurRadius)
+        assertEquals(KeyEffectType.STAR, resolved.effect)
+        assertEquals(SoundPack.MECHANICAL.id, resolved.soundPack)
+
+        // Thiếu file ảnh khi không có preview thì lùi về SOLID và tắt animatedImage.
+        val missingResolved = ResolvedKeyboardTheme.fromSpec("custom:missing", spec, imageFile = null)
+        assertEquals(ThemeBackgroundType.SOLID, missingResolved.background.type)
+        assertFalse(missingResolved.background.animatedImage)
     }
 
     @Test

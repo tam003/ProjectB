@@ -1,0 +1,407 @@
+package vn.projectb.keyboard.view
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PointF
+import android.graphics.RectF
+import android.graphics.SweepGradient
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import androidx.annotation.VisibleForTesting
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+import vn.projectb.data.KeyEffectType
+import vn.projectb.keyboard.effect.KeyEffectEngine
+import vn.projectb.keyboard.theme.FontCatalog
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
+
+/**
+ * Lớp phủ vẽ hiệu ứng gõ phím (gợn sóng, sao, tim, tuyết, phím sáng, viền RGB) và bong bóng phóng to ký tự.
+ * Không nhận sự kiện chạm và không tự phóng kích thước khi đo bằng `AT_MOST` để không làm nở cửa sổ IME.
+ */
+class EffectOverlayView(context: Context) : View(context) {
+    @VisibleForTesting
+    internal val engine = KeyEffectEngine()
+
+    @VisibleForTesting
+    internal var clockMs: () -> Long = SystemClock::uptimeMillis
+
+    @VisibleForTesting
+    internal val isPreviewShowing: Boolean get() = previewLabel != null
+
+    @VisibleForTesting
+    internal val previewTypefaceForTest get() = previewTextPaint.typeface
+
+    private val density = resources.displayMetrics.density
+    private var theme = ResolvedKeyboardTheme.default(context)
+    private var effect = KeyEffectType.NONE
+    private var cornerRadius = theme.cornerRadiusDp * density
+    private val rippleStrokePx = 2f * density
+    private val glowStrokePx = 2.5f * density
+    private val rgbStrokePx = 3f * density
+    private val previewGapPx = 4f * density
+    private val previewMinWidthPx = 44f * density
+    private val previewMinHeightPx = 48f * density
+    private val previewBoundPadPx = 2f * density
+    private val previewBorderPx = 1f * density
+
+    private val effectPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = rgbStrokePx
+    }
+    private val previewBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val previewBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = previewBorderPx
+    }
+    private val previewTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        typeface = FontCatalog.typeface(context, theme.fontId)
+    }
+    private val rect = RectF()
+    private val starPath = buildStarPath()
+    private val heartPath = buildHeartPath()
+    private val shaderMatrix = Matrix()
+    private var rgbShader: SweepGradient? = null
+    private val here = IntArray(2)
+    private val there = IntArray(2)
+
+    private val starPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val heartPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val snowPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+
+    private var previewLabel: String? = null
+    private var previewKeyLeft = 0f
+    private var previewKeyTop = 0f
+    private var previewKeyRight = 0f
+    private var previewKeyBottom = 0f
+
+    init {
+        refreshPalettes(theme)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Cha (FrameLayout gốc của IME) đo lượt đầu bằng AT_MOST: chỉ nhận kích thước khi cha đã chốt EXACTLY.
+        val w = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(widthMeasureSpec) else 0
+        val h = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(heightMeasureSpec) else 0
+        setMeasuredDimension(w, h)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean = false
+
+    /** Gốc toạ độ của [view] trong hệ toạ độ của lớp phủ này. */
+    fun offsetOf(view: View): PointF {
+        getLocationInWindow(here)
+        view.getLocationInWindow(there)
+        return PointF((there[0] - here[0]).toFloat(), (there[1] - here[1]).toFloat())
+    }
+
+    fun setTheme(theme: ResolvedKeyboardTheme) {
+        this.theme = theme
+        cornerRadius = theme.cornerRadiusDp * density
+        previewTextPaint.typeface = FontCatalog.typeface(context, theme.fontId)
+        refreshPalettes(theme)
+        invalidate()
+    }
+
+    fun setEffect(effect: KeyEffectType) {
+        if (this.effect == effect) return
+        this.effect = effect
+        if (effect == KeyEffectType.NONE) {
+            clearEffects()
+        } else {
+            invalidate()
+        }
+    }
+
+    fun triggerKeyEffect(
+        cx: Float,
+        cy: Float,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+    ) {
+        if (effect == KeyEffectType.NONE) return
+        engine.onKeyPress(effect, cx, cy, left, top, right, bottom, clockMs())
+        invalidate()
+    }
+
+    fun showKeyPreview(
+        label: String,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+    ) {
+        if (label.isEmpty()) {
+            hideKeyPreview()
+            return
+        }
+        previewLabel = label
+        previewKeyLeft = left
+        previewKeyTop = top
+        previewKeyRight = right
+        previewKeyBottom = bottom
+        invalidate()
+    }
+
+    fun hideKeyPreview() {
+        if (previewLabel == null) return
+        previewLabel = null
+        invalidate()
+    }
+
+    fun clearEffects() {
+        engine.clear()
+        invalidate()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // Tạo sẵn SweepGradient tại đây khi đổi kích thước để onDraw chỉ xoay Matrix, không cấp phát Shader.
+        rgbShader = if (w > 0 && h > 0) {
+            SweepGradient(w * 0.5f, h * 0.5f, RGB_BORDER_COLORS, null)
+        } else {
+            null
+        }
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (!isVisible) {
+            clearEffects()
+            hideKeyPreview()
+        } else if (effect == KeyEffectType.RGB_BORDER) {
+            invalidate()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        clearEffects()
+        hideKeyPreview()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val nowMs = clockMs()
+        val keepAnimating = engine.step(effect, nowMs)
+
+        drawGlows(canvas)
+        drawRipples(canvas)
+        drawParticles(canvas)
+        if (effect == KeyEffectType.RGB_BORDER) {
+            drawRgbBorder(canvas)
+        }
+        drawKeyPreview(canvas)
+
+        // Chỉ hẹn khung hình kế tiếp khi view đang hiện và còn hoạt ảnh đang chạy để tránh hao pin ngầm.
+        if (isShown && keepAnimating) {
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private fun drawGlows(canvas: Canvas) {
+        for (i in engine.glows.indices) {
+            val g = engine.glows[i]
+            if (!g.active) continue
+            val t = (g.ageMs / g.lifeMs).coerceIn(0f, 1f)
+            val fade = 1f - t
+            rect.set(g.left, g.top, g.right, g.bottom)
+
+            effectPaint.style = Paint.Style.FILL
+            effectPaint.color = theme.accent
+            effectPaint.alpha = (fade * 80f).toInt().coerceIn(0, 255)
+            canvas.drawRoundRect(rect, cornerRadius, cornerRadius, effectPaint)
+
+            effectPaint.style = Paint.Style.STROKE
+            effectPaint.strokeWidth = glowStrokePx
+            effectPaint.alpha = (fade * 220f).toInt().coerceIn(0, 255)
+            canvas.drawRoundRect(rect, cornerRadius, cornerRadius, effectPaint)
+        }
+    }
+
+    private fun drawRipples(canvas: Canvas) {
+        for (i in engine.ripples.indices) {
+            val r = engine.ripples[i]
+            if (!r.active) continue
+            val t = (r.ageMs / r.lifeMs).coerceIn(0f, 1f)
+            val eased = 1f - (1f - t) * (1f - t)
+            val radius = r.maxRadius * eased
+            val fade = 1f - t
+
+            effectPaint.color = theme.accent
+            effectPaint.style = Paint.Style.FILL
+            effectPaint.alpha = (fade * 64f).toInt().coerceIn(0, 255)
+            canvas.drawCircle(r.cx, r.cy, radius, effectPaint)
+
+            effectPaint.style = Paint.Style.STROKE
+            effectPaint.strokeWidth = rippleStrokePx
+            effectPaint.alpha = (fade * 170f).toInt().coerceIn(0, 255)
+            canvas.drawCircle(r.cx, r.cy, radius, effectPaint)
+        }
+    }
+
+    private fun drawParticles(canvas: Canvas) {
+        for (i in engine.particles.indices) {
+            val p = engine.particles[i]
+            if (!p.active) continue
+            val t = (p.ageMs / p.lifeMs).coerceIn(0f, 1f)
+            val alpha = ((1f - t) * 235f).toInt().coerceIn(0, 255)
+            if (alpha <= 0) continue
+
+            val colorIdx = p.colorIndex.coerceIn(0, KeyEffectEngine.PALETTE_SIZE - 1)
+            when (p.kind) {
+                KeyEffectType.STAR -> {
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = starPalette[colorIdx]
+                    effectPaint.alpha = alpha
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    canvas.scale(p.size, p.size)
+                    canvas.drawPath(starPath, effectPaint)
+                    canvas.restoreToCount(save)
+                }
+                KeyEffectType.HEART -> {
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = heartPalette[colorIdx]
+                    effectPaint.alpha = alpha
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    canvas.scale(p.size, p.size)
+                    canvas.drawPath(heartPath, effectPaint)
+                    canvas.restoreToCount(save)
+                }
+                KeyEffectType.SNOW -> {
+                    effectPaint.style = Paint.Style.STROKE
+                    effectPaint.strokeCap = Paint.Cap.ROUND
+                    effectPaint.strokeWidth = (p.size * 0.25f).coerceAtLeast(1.5f * density)
+                    effectPaint.color = snowPalette[colorIdx]
+                    effectPaint.alpha = alpha
+                    val r = p.size
+                    val halfR = r * 0.5f
+                    val sin60R = r * SIN_60
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    canvas.drawLine(-r, 0f, r, 0f, effectPaint)
+                    canvas.drawLine(-halfR, -sin60R, halfR, sin60R, effectPaint)
+                    canvas.drawLine(-halfR, sin60R, halfR, -sin60R, effectPaint)
+                    canvas.restoreToCount(save)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun drawRgbBorder(canvas: Canvas) {
+        val shader = rgbShader ?: return
+        if (width <= 0 || height <= 0) return
+        shaderMatrix.setRotate(engine.rgbPhase, width * 0.5f, height * 0.5f)
+        shader.setLocalMatrix(shaderMatrix)
+        borderPaint.shader = shader
+        val half = rgbStrokePx * 0.5f
+        rect.set(half, half, width - half, height - half)
+        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, borderPaint)
+    }
+
+    private fun drawKeyPreview(canvas: Canvas) {
+        val label = previewLabel ?: return
+        if (width <= 0 || height <= 0) return
+        val kw = (previewKeyRight - previewKeyLeft).coerceAtLeast(1f)
+        val kh = (previewKeyBottom - previewKeyTop).coerceAtLeast(1f)
+        val bubbleW = max(kw * 1.25f, previewMinWidthPx).coerceAtMost(width.toFloat())
+        val bubbleH = max(kh * 1.15f, previewMinHeightPx).coerceAtMost(height.toFloat())
+
+        val rawL = (previewKeyLeft + previewKeyRight) * 0.5f - bubbleW * 0.5f
+        val rawT = previewKeyTop - previewGapPx - bubbleH
+        val maxL = (width - previewBoundPadPx - bubbleW).coerceAtLeast(previewBoundPadPx)
+        val maxT = (height - previewBoundPadPx - bubbleH).coerceAtLeast(previewBoundPadPx)
+        // Kẹp gọn trong biên view để phím hàng trên cùng hoặc hai mép bên không bị cắt ra ngoài cửa sổ IME.
+        val bubbleL = rawL.coerceIn(previewBoundPadPx, maxL)
+        val bubbleT = rawT.coerceIn(previewBoundPadPx, maxT)
+
+        rect.set(bubbleL, bubbleT, bubbleL + bubbleW, bubbleT + bubbleH)
+        previewBgPaint.color = theme.popupBg
+        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, previewBgPaint)
+
+        previewBorderPaint.color = theme.divider
+        canvas.drawRoundRect(rect, cornerRadius, cornerRadius, previewBorderPaint)
+
+        previewTextPaint.color = theme.popupText
+        previewTextPaint.textSize = (bubbleH * 0.5f).coerceIn(22f * density, 32f * density)
+        val baseline = rect.centerY() - (previewTextPaint.descent() + previewTextPaint.ascent()) * 0.5f
+        canvas.drawText(label, rect.centerX(), baseline, previewTextPaint)
+    }
+
+    private fun refreshPalettes(t: ResolvedKeyboardTheme) {
+        starPalette[0] = 0xFFFFD54F.toInt()
+        starPalette[1] = 0xFFFFB300.toInt()
+        starPalette[2] = t.accent
+        starPalette[3] = 0xFFFFF176.toInt()
+        starPalette[4] = t.popupAccent
+        starPalette[5] = 0xFFFFCA28.toInt()
+
+        heartPalette[0] = 0xFFFF5252.toInt()
+        heartPalette[1] = 0xFFFF4081.toInt()
+        heartPalette[2] = 0xFFE91E63.toInt()
+        heartPalette[3] = 0xFFFF80AB.toInt()
+        heartPalette[4] = t.accent
+        heartPalette[5] = 0xFFFF6E40.toInt()
+
+        snowPalette[0] = 0xFFE1F5FE.toInt()
+        snowPalette[1] = 0xFFB3E5FC.toInt()
+        snowPalette[2] = 0xFF81D4FA.toInt()
+        snowPalette[3] = 0xFF4FC3F7.toInt()
+        snowPalette[4] = 0xFFFFFFFF.toInt()
+        snowPalette[5] = t.accent
+    }
+
+    private companion object {
+        const val SIN_60 = 0.8660254f
+
+        val RGB_BORDER_COLORS = intArrayOf(
+            0xFFFF1744.toInt(),
+            0xFFFF9100.toInt(),
+            0xFFFFEA00.toInt(),
+            0xFF00E676.toInt(),
+            0xFF00B0FF.toInt(),
+            0xFFD500F9.toInt(),
+            0xFFFF1744.toInt(),
+        )
+
+        fun buildStarPath(): Path = Path().apply {
+            val points = 5
+            val total = points * 2
+            val startAngle = -PI / 2.0
+            for (i in 0 until total) {
+                val r = if (i % 2 == 0) 1f else 0.42f
+                val angle = startAngle + i * (PI / points)
+                val x = (cos(angle) * r).toFloat()
+                val y = (sin(angle) * r).toFloat()
+                if (i == 0) moveTo(x, y) else lineTo(x, y)
+            }
+            close()
+        }
+
+        fun buildHeartPath(): Path = Path().apply {
+            moveTo(0f, -0.35f)
+            cubicTo(0.25f, -0.95f, 1.05f, -0.65f, 0.95f, -0.05f)
+            cubicTo(0.88f, 0.40f, 0.35f, 0.72f, 0f, 0.98f)
+            cubicTo(-0.35f, 0.72f, -0.88f, 0.40f, -0.95f, -0.05f)
+            cubicTo(-1.05f, -0.65f, -0.25f, -0.95f, 0f, -0.35f)
+            close()
+        }
+    }
+}

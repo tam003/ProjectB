@@ -3,7 +3,12 @@ package vn.projectb.keyboard.theme
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
+import android.os.Looper
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +23,7 @@ import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import vn.projectb.data.BuiltInThemes
@@ -372,6 +378,247 @@ class BackgroundBitmapCacheTest {
 
         canvasBitmap.recycle()
         scope.cancel()
+    }
+
+    @Test
+    fun keyboardBackgroundDrawableDecodesAnimatedGifControlsPlaybackAndForwardsCallback() {
+        val gifFile = File(tmp.root, "anim.gif").apply { writeBytes(sampleTwoFrameGifBytes()) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+        val drawable = KeyboardBackgroundDrawable(cache)
+
+        var invalidations = 0
+        var scheduled = 0
+        var unscheduled = 0
+        drawable.callback = object : Drawable.Callback {
+            override fun invalidateDrawable(who: Drawable) {
+                if (who === drawable) invalidations++
+            }
+
+            override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
+                if (who === drawable) scheduled++
+            }
+
+            override fun unscheduleDrawable(who: Drawable, what: Runnable) {
+                if (who === drawable) unscheduled++
+            }
+        }
+        drawable.setBounds(0, 0, 120, 60)
+
+        val animTheme = ResolvedKeyboardTheme.fromSpec(
+            "custom:gif",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(
+                    type = ThemeBackgroundType.IMAGE,
+                    color = "#FF000000",
+                    imageFile = gifFile.name,
+                    blurRadius = 0,
+                    dimAlpha = 50,
+                    animatedImage = true,
+                ),
+            ),
+            imageFile = gifFile,
+            updatedAt = 1L,
+        )
+        drawable.setTheme(animTheme)
+
+        // Trên API 28+, tệp GIF 2 khung phải được giải mã thành AnimatedImageDrawable thật và giữ ở trạng thái dừng cho tới khi setAnimatedRunning(true).
+        val animField = KeyboardBackgroundDrawable::class.java.getDeclaredField("animatedDrawable").apply { isAccessible = true }
+        val decodedAnim = animField.get(drawable)
+        assertTrue(decodedAnim is AnimatedImageDrawable, "Phải giải mã GIF thành AnimatedImageDrawable, thực tế=$decodedAnim")
+        assertFalse((decodedAnim as AnimatedImageDrawable).isRunning)
+
+        drawable.setAnimatedRunning(true)
+        assertTrue(decodedAnim.isRunning)
+
+        val canvasBitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(canvasBitmap)
+        drawable.draw(canvas)
+        // Khung đầu màu đỏ (255) qua lớp phủ tối dimAlpha=50% -> kênh đỏ giảm rõ rệt quanh ~128.
+        val centerPixel = canvasBitmap.getPixel(60, 30)
+        assertTrue(Color.red(centerPixel) in 100..150, "Kênh đỏ sau phủ tối 50% trên nền động phải nằm quanh ~128, thực tế=${Color.red(centerPixel)}")
+
+        drawable.setAnimatedRunning(false)
+        assertFalse(decodedAnim.isRunning)
+
+        // Kiểm tra setAnimatedRunning điều khiển Animatable ngay lập tức và chuyển tiếp Drawable.Callback.
+        val previewTheme = ResolvedKeyboardTheme.fromSpec(
+            "draft:anim",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, color = "#FF000000", dimAlpha = 0),
+            ),
+            imageFile = null,
+            hasPreviewBitmap = true,
+        )
+        drawable.setTheme(previewTheme)
+        val fakeAnim = FakeAnimatableDrawable(Color.CYAN)
+        drawable.setPreviewAnimatedDrawable(fakeAnim)
+        assertFalse(decodedAnim.isRunning)
+        assertFalse(fakeAnim.isRunning)
+
+        drawable.setAnimatedRunning(true)
+        assertTrue(fakeAnim.isRunning)
+        val beforeInv = invalidations
+        val beforeSched = scheduled
+        val beforeUnsched = unscheduled
+        val dummyTask = Runnable {}
+        fakeAnim.triggerInvalidate()
+        fakeAnim.triggerSchedule(dummyTask, 100L)
+        fakeAnim.triggerUnschedule(dummyTask)
+        assertEquals(beforeInv + 1, invalidations)
+        assertEquals(beforeSched + 1, scheduled)
+        assertEquals(beforeUnsched + 1, unscheduled)
+
+        drawable.draw(canvas)
+        assertEquals(Color.CYAN, canvasBitmap.getPixel(60, 30))
+
+        drawable.setAnimatedRunning(false)
+        assertFalse(fakeAnim.isRunning)
+
+        // Khi chuyển sang SOLID, Animatable cũ phải dừng ngay lập tức.
+        drawable.setAnimatedRunning(true)
+        assertTrue(fakeAnim.isRunning)
+        val solidTheme = ResolvedKeyboardTheme.fromSpec(BuiltInThemes.ID_LIGHT, BuiltInThemes.LIGHT_SPEC)
+        drawable.setTheme(solidTheme)
+        assertFalse(fakeAnim.isRunning)
+
+        canvasBitmap.recycle()
+        scope.cancel()
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun animatedBackgroundFallsBackToFirstFrameOnApi27() {
+        val gifFile = File(tmp.root, "anim27.gif").apply { writeBytes(sampleTwoFrameGifBytes()) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+        val drawable = KeyboardBackgroundDrawable(cache)
+        drawable.setBounds(0, 0, 120, 60)
+
+        val animTheme = ResolvedKeyboardTheme.fromSpec(
+            "custom:gif27",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(
+                    type = ThemeBackgroundType.IMAGE,
+                    color = "#FF000000",
+                    imageFile = gifFile.name,
+                    blurRadius = 0,
+                    dimAlpha = 0,
+                    animatedImage = true,
+                ),
+            ),
+            imageFile = gifFile,
+            updatedAt = 2L,
+        )
+        drawable.setTheme(animTheme)
+        drawable.setAnimatedRunning(true)
+
+        val canvasBitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        drawable.draw(Canvas(canvasBitmap))
+        val pixel = canvasBitmap.getPixel(60, 30)
+        assertTrue(Color.red(pixel) > 200, "API 27 phải lùi về khung đầu tĩnh màu đỏ, thực tế=${Integer.toHexString(pixel)}")
+
+        drawable.setAnimatedRunning(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        canvasBitmap.recycle()
+        scope.cancel()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun corruptAnimatedFileFallsBackSafelyAndClearCancelsPendingAnimatedDecode() {
+        val corruptGif = File(tmp.root, "corrupt.gif").apply { writeText("not a gif") }
+        val validGif = File(tmp.root, "valid_async.gif").apply { writeBytes(sampleTwoFrameGifBytes()) }
+        val io = StandardTestDispatcher()
+        val main = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + io)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = io, main = main)
+        val drawable = KeyboardBackgroundDrawable(cache)
+        drawable.setBounds(0, 0, 120, 60)
+
+        // Tệp GIF hỏng: không sập, vẽ màu nền dự phòng.
+        val corruptTheme = ResolvedKeyboardTheme.fromSpec(
+            "custom:corrupt",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(
+                    type = ThemeBackgroundType.IMAGE,
+                    color = "#FF334455",
+                    imageFile = corruptGif.name,
+                    animatedImage = true,
+                ),
+            ),
+            imageFile = corruptGif,
+            updatedAt = 1L,
+        )
+        drawable.setTheme(corruptTheme)
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+
+        val canvasBitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(canvasBitmap)
+        drawable.draw(canvas)
+        assertEquals(0xFF334455.toInt(), canvasBitmap.getPixel(60, 30))
+
+        // cache.clear() giữa lúc đang giải mã nền động phải huỷ job đang chờ, không gán kết quả cũ.
+        val validTheme = ResolvedKeyboardTheme.fromSpec(
+            "custom:valid_async",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(
+                    type = ThemeBackgroundType.IMAGE,
+                    color = "#FF000000",
+                    imageFile = validGif.name,
+                    animatedImage = true,
+                ),
+            ),
+            imageFile = validGif,
+            updatedAt = 2L,
+        )
+        drawable.setTheme(validTheme)
+        cache.clear()
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+
+        val animField = KeyboardBackgroundDrawable::class.java.getDeclaredField("animatedDrawable").apply { isAccessible = true }
+        assertNull(animField.get(drawable))
+
+        canvasBitmap.recycle()
+        scope.cancel()
+    }
+
+    private fun sampleTwoFrameGifBytes(): ByteArray =
+        "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(
+            0x02, 0x00, 0x02, 0x00, 0x80.toByte(), 0x00, 0x00,
+            0xFF.toByte(), 0x00, 0x00, 0x00, 0x00, 0xFF.toByte(),
+            0x21, 0xFF.toByte(), 0x0B,
+        ) + "NETSCAPE2.0".toByteArray(Charsets.US_ASCII) + byteArrayOf(
+            0x03, 0x01, 0x00, 0x00, 0x00,
+            0x21, 0xF9.toByte(), 0x04, 0x00, 0x05, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x84.toByte(), 0x51, 0x00,
+            0x21, 0xF9.toByte(), 0x04, 0x00, 0x05, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x8C.toByte(), 0x53, 0x00,
+            0x3B,
+        )
+
+    private class FakeAnimatableDrawable(private val fillColor: Int) : Drawable(), Animatable {
+        private var running = false
+        override fun start() { running = true }
+        override fun stop() { running = false }
+        override fun isRunning(): Boolean = running
+        override fun getIntrinsicWidth(): Int = 20
+        override fun getIntrinsicHeight(): Int = 20
+        override fun draw(canvas: Canvas) {
+            val paint = android.graphics.Paint().apply { color = fillColor }
+            canvas.drawRect(bounds, paint)
+        }
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Android API")
+        override fun getOpacity(): Int = PixelFormat.OPAQUE
+        fun triggerInvalidate() = invalidateSelf()
+        fun triggerSchedule(what: Runnable, `when`: Long) = scheduleSelf(what, `when`)
+        fun triggerUnschedule(what: Runnable) = unscheduleSelf(what)
     }
 
     private fun createPngFile(name: String, width: Int, height: Int, color: Int): File {

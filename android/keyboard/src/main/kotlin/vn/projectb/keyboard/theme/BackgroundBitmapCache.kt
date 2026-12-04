@@ -2,10 +2,16 @@ package vn.projectb.keyboard.theme
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Drawable
+import android.os.Build
 import android.util.LruCache
+import androidx.annotation.RequiresApi
 import java.io.File
+import java.io.IOException
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -17,10 +23,10 @@ import kotlinx.coroutines.withContext
 
 /** Giải mã và làm mờ ảnh nền ngoài luồng chính, giữ bộ đệm nhỏ gắn vòng đời view/service để không rò bộ nhớ. */
 class BackgroundBitmapCache(
-    private val scope: CoroutineScope,
+    internal val scope: CoroutineScope,
     maxEntries: Int = 2,
-    private val io: CoroutineDispatcher = Dispatchers.Default,
-    private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
+    internal val io: CoroutineDispatcher = Dispatchers.Default,
+    internal val main: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) {
     data class CacheKey(
         val path: String,
@@ -122,6 +128,50 @@ class BackgroundBitmapCache(
         return job
     }
 
+    /**
+     * Giải mã ảnh nền động (`AnimatedImageDrawable`) trên API 28+ ngoài luồng chính, không lưu vào LRU bitmap
+     * vì mỗi `Drawable` giữ trạng thái `bounds`/`callback`/chạy dừng riêng theo từng view.
+     */
+    @RequiresApi(Build.VERSION_CODES.P)
+    internal fun requestAnimated(
+        file: File,
+        onReady: (Drawable?) -> Unit,
+    ): Job? {
+        if (!file.isFile) {
+            onReady(null)
+            return null
+        }
+        val requestGen = synchronized(lru) { generation }
+        val job = scope.launch(io, start = CoroutineStart.LAZY) {
+            val drawable = decodeAnimatedDrawable(file)
+            val accepted = isActive && synchronized(lru) { generation == requestGen }
+            if (!accepted) return@launch
+            withContext(main) {
+                val stillValid = isActive && synchronized(lru) { generation == requestGen }
+                if (stillValid) {
+                    onReady(drawable)
+                }
+            }
+        }
+        val started = synchronized(lru) {
+            if (generation == requestGen) {
+                activeJobs += job
+                true
+            } else {
+                false
+            }
+        }
+        if (!started) {
+            job.cancel()
+            return null
+        }
+        job.invokeOnCompletion {
+            synchronized(lru) { activeJobs -= job }
+        }
+        job.start()
+        return job
+    }
+
     fun clear() {
         val toCancel: List<Job>
         synchronized(lru) {
@@ -183,5 +233,38 @@ class BackgroundBitmapCache(
         // Không recycle source trong centerCrop để decodeAndPrepare quản lý vòng đời decoded thống nhất.
         if (cut !== source && scaled !== cut && !cut.isRecycled) cut.recycle()
         return scaled
+    }
+
+    internal companion object {
+        private const val MAX_ANIMATED_DIMENSION_PX = 1280
+
+        @RequiresApi(Build.VERSION_CODES.P)
+        internal fun decodeAnimatedDrawable(file: File): Drawable? {
+            if (!file.isFile) return null
+            return try {
+                Api28Decoder.decode(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                null
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private object Api28Decoder {
+        fun decode(file: File): Drawable =
+            ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                val longest = max(info.size.width, info.size.height)
+                if (longest > MAX_ANIMATED_DIMENSION_PX) {
+                    val scale = MAX_ANIMATED_DIMENSION_PX.toFloat() / longest
+                    decoder.setTargetSize(
+                        (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                        (info.size.height * scale).roundToInt().coerceAtLeast(1),
+                    )
+                }
+            }
     }
 }

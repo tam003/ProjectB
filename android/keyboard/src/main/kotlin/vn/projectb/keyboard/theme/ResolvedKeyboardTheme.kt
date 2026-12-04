@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.res.Configuration
 import java.io.File
 import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.KeyEffectType
+import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeColor
 import vn.projectb.data.ThemeSpec
@@ -17,6 +19,7 @@ data class ResolvedBackground(
     val blurRadius: Int,
     val dimAlpha: Int,
     val updatedAt: Long,
+    val animatedImage: Boolean = false,
 )
 
 /** Bảng màu và kiểu phím đã giải sẵn thành giá trị vẽ trực tiếp cho toàn bộ view của bàn phím. */
@@ -47,6 +50,8 @@ data class ResolvedKeyboardTheme(
     /** Lớp phủ bán trong suốt lên các bảng phụ (Emoji, Clipboard, Sticker, Theme) khi dùng nền ảnh/gradient. */
     val panelScrim: Int,
     val fontId: String,
+    val effect: KeyEffectType = KeyEffectType.NONE,
+    val soundPack: String = SoundPack.SYSTEM.id,
 ) {
     /** Màu nền phím chữ sau khi áp độ mờ đục `keyOpacity`. */
     val effectiveKeyFill: Int get() = ThemeColor.withOpacityPercent(keyFill, keyOpacity)
@@ -93,6 +98,7 @@ data class ResolvedKeyboardTheme(
                     blurRadius = s.background.blurRadius,
                     dimAlpha = s.background.dimAlpha,
                     updatedAt = updatedAt,
+                    animatedImage = bgType == ThemeBackgroundType.IMAGE && s.background.animatedImage,
                 ),
                 keyFill = ThemeColor.parseOrDefault(s.key.fillColor, ThemeColor.parse(fallback.key.fillColor)!!),
                 functionKeyFill = ThemeColor.parseOrDefault(s.key.functionFillColor, ThemeColor.parse(fallback.key.functionFillColor)!!),
@@ -115,6 +121,8 @@ data class ResolvedKeyboardTheme(
                 topBarText = ThemeColor.parseOrDefault(s.colors.topBarText, ThemeColor.parse(fallback.colors.topBarText)!!),
                 panelScrim = panelScrim,
                 fontId = s.font,
+                effect = s.effect,
+                soundPack = s.soundPack,
             )
         }
 
