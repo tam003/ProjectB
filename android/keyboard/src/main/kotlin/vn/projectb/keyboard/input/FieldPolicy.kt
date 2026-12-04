@@ -13,6 +13,12 @@ object FieldPolicy {
         InputType.TYPE_TEXT_VARIATION_URI,
     )
 
+    private val PASSWORD_VARIATIONS = setOf(
+        InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+        InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+    )
+
     fun allowsVietnamese(inputType: Int): Boolean {
         if ((inputType and InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT) return false
         return (inputType and InputType.TYPE_MASK_VARIATION) !in RAW_VARIATIONS
@@ -37,6 +43,20 @@ object FieldPolicy {
     /** Không học trong ô mật khẩu (kể cả mật khẩu số) và khi app xin chế độ ẩn danh. */
     fun allowsLearning(inputType: Int, imeOptions: Int): Boolean =
         (imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) == 0 && allowsSuggestions(inputType)
+
+    /**
+     * Ô có chữ không được giữ lại ở đâu: ô mật khẩu (kể cả mật khẩu số) hoặc app xin chế độ ẩn danh. Khác
+     * [allowsLearning]: ô email, địa chỉ web không gợi ý nhưng chữ chép ở đó vẫn lưu vào bộ nhớ tạm được.
+     */
+    fun isPrivate(inputType: Int, imeOptions: Int): Boolean {
+        if ((imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return when (inputType and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_TEXT -> variation in PASSWORD_VARIATIONS
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+    }
 
     fun prefersSymbols(inputType: Int): Boolean = when (inputType and InputType.TYPE_MASK_CLASS) {
         InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_DATETIME -> true
