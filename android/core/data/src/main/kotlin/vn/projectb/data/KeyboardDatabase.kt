@@ -43,11 +43,15 @@ data class ClipboardItem(
 @Database(
     entities = [
         LearnedUnigram::class, LearnedBigram::class, PersonalWord::class, ShortcutEntity::class,
-        RecentEmoji::class, EmojiTone::class, ClipboardItem::class, MediaItem::class,
+        RecentEmoji::class, EmojiTone::class, ClipboardItem::class, MediaItem::class, CustomThemeEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4),
+    ],
 )
 abstract class KeyboardDatabase : RoomDatabase() {
     abstract fun learning(): LearningDao
@@ -59,6 +63,8 @@ abstract class KeyboardDatabase : RoomDatabase() {
     abstract fun clipboard(): ClipboardDao
 
     abstract fun media(): MediaDao
+
+    abstract fun themes(): ThemeDao
 
     companion object {
         /** Lần đầu tạo CSDL thì chép danh sách gõ tắt mặc định; từ đó người dùng sửa, xoá tuỳ ý. */

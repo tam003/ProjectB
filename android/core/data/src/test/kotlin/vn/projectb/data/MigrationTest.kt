@@ -72,6 +72,26 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun migrate3To4KeepsDataAndAddsCustomThemeTable() {
+        helper.createDatabase(DB, 3).use { db ->
+            db.execSQL(
+                "INSERT INTO media_item(kind, source, localPath, mime, width, height, sizeBytes, sha256, useCount, lastUsedAt, addedAt) " +
+                    "VALUES('STICKER', 'LOCAL_IMPORT', 'a.webp', 'image/webp', 100, 100, 50, 'sha1', 1, 10, 5)",
+            )
+        }
+        val db = helper.runMigrationsAndValidate(DB, 4, true)
+        db.query("SELECT localPath FROM media_item WHERE sha256 = 'sha1'").use {
+            assertTrue(it.moveToFirst())
+            assertEquals("a.webp", it.getString(0))
+        }
+        db.query("SELECT COUNT(*) FROM custom_theme").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migration-test.db"
     }

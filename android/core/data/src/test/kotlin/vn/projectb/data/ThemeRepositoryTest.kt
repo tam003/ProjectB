@@ -1,0 +1,222 @@
+package vn.projectb.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.ExifInterface
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ThemeRepositoryTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var context: Context
+    private lateinit var db: KeyboardDatabase
+    private lateinit var repo: ThemeRepository
+    private var now = 1_000L
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, KeyboardDatabase::class.java).allowMainThreadQueries().build()
+        repo = ThemeRepository(db.themes(), File(tmp.root, "themes"), clock = { now })
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun saveUpdateDuplicateAndDeleteCleanDirectory() = runTest {
+        val png = samplePngBytes(1600, 800)
+        val webp = assertNotNull(ThemeImageCodec.encodeBackgroundWebp(png))
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            name = "Đêm mưa",
+            background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, color = "#FF111111", imageFile = "background.webp"),
+        )
+        val created = repo.saveNew(spec, webp)
+        assertTrue(created.id.startsWith(ThemeRepository.CUSTOM_PREFIX))
+        assertEquals(listOf(created), repo.themes.first())
+        assertEquals("Đêm mưa", repo.loadSpec(created.id)?.name)
+        assertTrue(repo.backgroundFile(created.id)?.isFile == true)
+        assertEquals(created, repo.findById(created.id))
+
+        now = 2_000L
+        val updated = assertNotNull(repo.update(created.id, spec.copy(name = "Đêm sao"), ThemeRepository.BackgroundChange.Keep))
+        assertEquals("Đêm sao", updated.name)
+        assertEquals(2_000L, updated.updatedAt)
+        assertTrue(repo.backgroundFile(created.id)?.isFile == true)
+
+        now = 3_000L
+        val copy = repo.duplicate(repo.loadSpec(created.id)!!, repo.backgroundFile(created.id), "Bản sao")
+        assertEquals("Bản sao", copy.name)
+        assertTrue(repo.backgroundFile(copy.id)?.isFile == true)
+        assertEquals(listOf(copy.id, created.id), repo.themes.first().map { it.id })
+
+        val dirBefore = File(File(tmp.root, "themes"), created.dirName)
+        assertTrue(dirBefore.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+        repo.delete(created.id)
+        assertFalse(dirBefore.exists())
+        assertNull(repo.findById(created.id))
+        assertEquals(listOf(copy.id), repo.themes.first().map { it.id })
+    }
+
+    @Test
+    fun updateClearAndReplaceBackground() = runTest {
+        val webp1 = assertNotNull(ThemeImageCodec.encodeBackgroundWebp(samplePngBytes(800, 400)))
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            name = "Đổi nền",
+            background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, color = "#FF111111", imageFile = "background.webp"),
+        )
+        val saved = repo.saveNew(spec, webp1)
+        val bgFile = assertNotNull(repo.backgroundFile(saved.id))
+        assertTrue(bgFile.isFile)
+
+        val webp2 = assertNotNull(ThemeImageCodec.encodeBackgroundWebp(samplePngBytes(600, 300), NormalizedRect(0f, 0f, 0.5f, 0.5f)))
+        assertNotNull(repo.update(saved.id, spec, ThemeRepository.BackgroundChange.Replace(webp2)))
+        assertTrue(repo.backgroundFile(saved.id)?.isFile == true)
+
+        val cleared = assertNotNull(repo.update(saved.id, spec, ThemeRepository.BackgroundChange.Clear))
+        assertNull(repo.backgroundFile(cleared.id))
+        assertFalse(bgFile.exists())
+        assertEquals(ThemeBackgroundType.SOLID, repo.loadSpec(cleared.id)?.background?.type)
+    }
+
+    @Test
+    fun exportAndImportKbThemeRoundTripPreservesSpecAndImage() = runTest {
+        val webp = assertNotNull(ThemeImageCodec.encodeBackgroundWebp(samplePngBytes(600, 300)))
+        val spec = BuiltInThemes.LIGHT_SPEC.copy(
+            name = "Xuất thử",
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.IMAGE,
+                color = "#FF223344",
+                imageFile = "background.webp",
+                blurRadius = 10,
+                dimAlpha = 30,
+            ),
+            font = ThemeFont.BE_VIETNAM.id,
+        )
+        val saved = repo.saveNew(spec, webp)
+        val exported = ByteArrayOutputStream()
+        assertTrue(repo.exportKbTheme(saved.id, exported))
+
+        repo.delete(saved.id)
+        assertTrue(repo.themes.first().isEmpty())
+
+        val imported = assertIs<ThemeRepository.ImportThemeResult.Success>(
+            repo.importKbTheme(ByteArrayInputStream(exported.toByteArray())),
+        )
+        assertEquals(ThemeSource.IMPORTED, imported.theme.source)
+        val loaded = assertNotNull(repo.loadSpec(imported.theme.id))
+        assertEquals("Xuất thử", loaded.name)
+        assertEquals(10, loaded.background.blurRadius)
+        assertEquals(30, loaded.background.dimAlpha)
+        assertEquals(ThemeFont.BE_VIETNAM.id, loaded.font)
+        assertTrue(repo.backgroundFile(imported.theme.id)?.isFile == true)
+    }
+
+    @Test
+    fun importKbThemeRejectsCorruptImageAndBadArchive() = runTest {
+        assertIs<ThemeRepository.ImportThemeResult.Error>(
+            repo.importKbTheme(ByteArrayInputStream("not-a-zip".toByteArray())),
+        )
+
+        val badImgZip = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zos ->
+                val specJson = ThemeSpec(
+                    background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, imageFile = "background.webp"),
+                ).encode().toByteArray()
+                zos.putNextEntry(ZipEntry(KbThemeArchive.THEME_JSON))
+                zos.write(specJson)
+                zos.closeEntry()
+                zos.putNextEntry(ZipEntry("background.webp"))
+                zos.write("not-an-image".toByteArray())
+                zos.closeEntry()
+            }
+        }
+        assertIs<ThemeRepository.ImportThemeResult.Error>(
+            repo.importKbTheme(ByteArrayInputStream(badImgZip.toByteArray())),
+        )
+    }
+
+    @Test
+    fun themeImageCodecScalesCropsAndDecodesFromUri() {
+        val bigPng = samplePngBytes(2560, 1280)
+        val encoded = assertNotNull(ThemeImageCodec.encodeBackgroundWebp(bigPng))
+        assertEquals("RIFF", String(encoded, 0, 4, Charsets.US_ASCII))
+        assertEquals("WEBP", String(encoded, 8, 4, Charsets.US_ASCII))
+        val decoded = assertNotNull(BitmapFactory.decodeByteArray(encoded, 0, encoded.size))
+        assertEquals(ThemeImageCodec.MAX_WIDTH_PX, decoded.width)
+        assertEquals(640, decoded.height)
+        decoded.recycle()
+
+        val tempImg = File(tmp.root, "sample.png").apply { writeBytes(samplePngBytes(800, 400)) }
+        val preview = assertNotNull(ThemeImageCodec.decodePreviewBitmap(context.contentResolver, android.net.Uri.fromFile(tempImg)))
+        val croppedWebp = assertNotNull(ThemeImageCodec.cropAndEncodeWebp(preview, NormalizedRect(0.25f, 0.25f, 0.75f, 0.75f)))
+        val croppedBmp = assertNotNull(BitmapFactory.decodeByteArray(croppedWebp, 0, croppedWebp.size))
+        assertEquals(400, croppedBmp.width)
+        assertEquals(200, croppedBmp.height)
+        croppedBmp.recycle()
+        preview.recycle()
+
+        val rotatedJpg = File(tmp.root, "rotated.jpg")
+        val rawBmp = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF112233.toInt()) }
+        rotatedJpg.outputStream().use { rawBmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        rawBmp.recycle()
+        ExifInterface(rotatedJpg.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        val rotatedPreview = assertNotNull(ThemeImageCodec.decodePreviewBitmap(context.contentResolver, android.net.Uri.fromFile(rotatedJpg)))
+        assertEquals(20, rotatedPreview.width)
+        assertEquals(40, rotatedPreview.height)
+        rotatedPreview.recycle()
+    }
+
+    @Test
+    fun rejectsUnsafePathsAndUnknownIds() = runTest {
+        assertNull(repo.loadSpecFromDir("../escape"))
+        assertNull(repo.backgroundFileFor("../escape", "background.webp"))
+        assertNull(repo.backgroundFileFor("valid", "../escape.webp"))
+        assertNull(repo.loadSpec("custom:missing"))
+        assertNull(repo.update("custom:missing", BuiltInThemes.LIGHT_SPEC))
+        assertFalse(repo.exportKbTheme("custom:missing", ByteArrayOutputStream()))
+        assertNotNull(UserData.get(context).themes)
+    }
+
+    private fun samplePngBytes(w: Int, h: Int): ByteArray {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(0xFF336699.toInt())
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bmp.recycle()
+        return out.toByteArray()
+    }
+}

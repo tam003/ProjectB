@@ -21,6 +21,7 @@ class UserData private constructor(
     val clipboard: ClipboardRepository,
     val emoji: EmojiRepository,
     val media: MediaRepository,
+    val themes: ThemeRepository,
 ) {
     companion object {
         private const val TAG = "UserData"
@@ -52,6 +53,7 @@ class UserData private constructor(
                 ClipboardRepository(db.clipboard()),
                 EmojiRepository(db.emoji()),
                 MediaRepository(db.media(), MediaStorage.dir(context)),
+                ThemeRepository(db.themes(), ThemeStorage.dir(context)),
             )
         }
     }
