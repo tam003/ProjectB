@@ -102,6 +102,12 @@ class InputController(
     /** Dấu cách vừa tự thêm sau khi chọn gợi ý: dấu cách hay dấu câu gõ ngay sau đó phải tính tới nó. */
     private var phantomSpace = false
 
+    /**
+     * Từ đang soạn có chữ chọn từ bảng nhấn giữ: bộ gõ không soạn tiếp được chữ đã có dấu, nên cả từ nằm trong [plain]
+     * và chữ gõ sau nối nguyên văn. Chốt thì không gõ tắt, không tự sửa (người dùng đã chọn đúng từng chữ).
+     */
+    private var literal = false
+
     private val composingText: String get() = if (plain.isNotEmpty()) plain.toString() else engine.composing
 
     private val language: Language get() = if (isVietnameseActive) Language.VI else Language.EN
@@ -112,7 +118,8 @@ class InputController(
         phantomSpace = false
         val c = text.singleOrNull()
         when {
-            c != null && isVietnameseActive && engine.accepts(c) -> {
+            c != null && literal && (c.isLetter() || Apostrophes.isApostrophe(c)) -> appendLiteral(c)
+            c != null && !literal && isVietnameseActive && engine.accepts(c) -> {
                 if (!isComposing) startWord(allowReopen = c.isLetter())
                 editor.setComposing(engine.type(c))
                 refreshSuggestions()
@@ -123,6 +130,42 @@ class InputController(
                 editor.setComposing(plain.toString())
                 refreshSuggestions()
             }
+            else -> typeOutsideEngine(text, afterPick)
+        }
+    }
+
+    /**
+     * Ký tự chọn từ bảng nhấn giữ. Không qua bộ gõ: với VNI số là phím dấu, với VIQR dấu câu là phím dấu, mà người
+     * dùng chọn từ bảng là muốn đúng ký tự đó.
+     */
+    fun onLiteral(text: String) {
+        pendingRevert = null
+        val afterPick = phantomSpace
+        phantomSpace = false
+        val c = text.singleOrNull()
+        if (c == null || !c.isLetter()) return typeOutsideEngine(text, afterPick)
+        if (!literal) {
+            // Giữ đúng chữ đang hiện của từ đang soạn (tiê), không phải chữ chốt, vì người dùng đang nối vào chữ họ thấy.
+            val shown = if (isComposing) composingText else ""
+            if (shown.isEmpty()) startWord(allowReopen = false)
+            engine.reset()
+            plain.setLength(0)
+            plain.append(shown)
+            literal = true
+        }
+        appendLiteral(c)
+    }
+
+    private fun appendLiteral(c: Char) {
+        plain.append(c)
+        editor.setComposing(plain.toString())
+        refreshSuggestions()
+    }
+
+    /** Dấu cách, dấu câu và ký tự bộ gõ không nhận: chốt từ đang soạn rồi ghi ký tự. */
+    private fun typeOutsideEngine(text: String, afterPick: Boolean) {
+        val c = text.singleOrNull()
+        when {
             // Gợi ý đã kèm dấu cách: dấu cách thứ hai là thừa, và giữ nguyên đoán từ tiếp theo.
             c == ' ' && afterPick -> Unit
             c != null && (c in SEPARATORS || c in CLOSERS) && afterPick -> punctuateAfterPick(text)
@@ -231,6 +274,66 @@ class InputController(
         commitPendingWord()
     }
 
+    /** Chèn nguyên văn (emoji, mục bộ nhớ tạm): chốt từ đang soạn như Enter (giữ đúng chữ, vẫn học) rồi ghi [text]. */
+    fun insertText(text: String) {
+        if (text.isEmpty()) return
+        pendingRevert = null
+        phantomSpace = false
+        editor.batchEdit {
+            commitLiterally()
+            editor.commit(text)
+        }
+        previousWord = null
+        joined = null
+        refreshSuggestions()
+    }
+
+    /** Vuốt trái từ phím xoá: bỏ từ đang soạn, hoặc xoá từ (kèm dấu cách sau nó) ngay trước con trỏ. */
+    fun deleteWordBefore() {
+        pendingRevert = null
+        phantomSpace = false
+        if (isComposing) {
+            // Từ trước đó vẫn nằm nguyên trước con trỏ nên giữ previousWord để còn đoán từ tiếp theo.
+            editor.setComposing("")
+            editor.finishComposing()
+            endWord()
+            refreshSuggestions()
+            return
+        }
+        joined = null
+        previousWord = null
+        // Không biết vị trí con trỏ là có thể đang có vùng chọn: chỉ xoá vùng chọn như phím xoá.
+        if (editor.cursorPosition() == null) {
+            editor.deleteBackward()
+            refreshSuggestions()
+            return
+        }
+        val before = editor.textBeforeCursor(EditorPort.DELETE_LOOKBACK) ?: return
+        val length = WordBoundary.lastWordLength(before)
+        if (length > 0) editor.replaceBeforeCursor(length, "")
+        refreshSuggestions()
+    }
+
+    /** Dời con trỏ bằng phím di chuyển (vuốt dấu cách, trang sửa văn bản). */
+    fun moveCursor(key: CursorKey, select: Boolean = false, times: Int = 1) {
+        if (times <= 0) return
+        leaveWord()
+        repeat(times) { editor.pressCursorKey(key, select) }
+        refreshSuggestions()
+    }
+
+    fun performEdit(action: EditAction) {
+        leaveWord()
+        editor.performEdit(action)
+        refreshSuggestions()
+    }
+
+    // Từ đang soạn chốt như Enter: con trỏ sắp rời khỏi nó, setComposing sau đó sẽ kéo con trỏ về chỗ cũ.
+    private fun leaveWord() {
+        commitLiterally()
+        forgetWordState()
+    }
+
     /**
      * Chốt từ đang soạn bằng Enter: giữ đúng chữ (không gõ tắt, không tự sửa) nhưng vẫn học như chốt bằng dấu cách, để
      * từ cuối của mỗi tin nhắn không bị bỏ qua.
@@ -315,11 +418,12 @@ class InputController(
         // Đọc phím thô và kiểu gõ trước khi chốt: chốt xong bộ gõ đã reset.
         val method = if (plain.isEmpty()) engine.config.method else null
         val raw = if (plain.isNotEmpty()) plain.toString() else engine.rawKeys
+        val wasLiteral = literal
         val final = takeFinalWord()
         // Từ mở lại chốt y nguyên là chữ người dùng đã thấy và giữ (kể cả vừa hoàn tác gõ tắt, tự sửa), đã học từ lần chốt trước.
         val unchanged = final == reopened
         // Mẩu sau dấu nháy (t trong don't) hay mảnh dính chữ trước (un + teh) không phải một từ đứng riêng.
-        val transform = !unchanged && join == null && !glued
+        val transform = !unchanged && join == null && !glued && !wasLiteral
         // Chữ tắt là tiếng Việt: bung ra khi đang gõ tiếng Anh sẽ biến dc, vs trong câu tiếng Anh thành được, với.
         val expansion = if (transform && flags.shortcuts && isVietnameseActive) {
             guarded(null) { shortcuts.expand(final, raw, method) }
@@ -534,6 +638,7 @@ class InputController(
         reopenedWord = null
         joined = null
         fragment = false
+        literal = false
     }
 
     /** Những thao tác chỉ còn ý nghĩa ngay sau lần gõ vừa rồi: hoàn tác, phần đầu của từ có dấu nháy. */
