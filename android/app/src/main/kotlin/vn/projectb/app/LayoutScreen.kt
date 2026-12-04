@@ -11,9 +11,11 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +29,8 @@ import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.LayoutChooser
 import vn.projectb.keyboard.layout.LayoutRepository
 import vn.projectb.keyboard.layout.Page
+import vn.projectb.keyboard.theme.BackgroundBitmapCache
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import vn.projectb.keyboard.view.KeyboardView
 
 private const val MIN_PERCENT = KeyboardSettings.MIN_SIZE_PERCENT
@@ -35,7 +39,12 @@ private const val PERCENT_STEP = KeyboardSettings.SIZE_PERCENT_STEP
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LayoutScreen(settings: KeyboardSettings, editor: SettingsEditor, onBack: () -> Unit) {
+fun LayoutScreen(
+    settings: KeyboardSettings,
+    theme: ResolvedKeyboardTheme?,
+    editor: SettingsEditor,
+    onBack: () -> Unit,
+) {
     var height by remember(settings.keyboardHeightPercent) { mutableFloatStateOf(settings.keyboardHeightPercent.toFloat()) }
     var text by remember(settings.keyTextPercent) { mutableFloatStateOf(settings.keyTextPercent.toFloat()) }
     var gap by remember(settings.keyGapDp) { mutableFloatStateOf(settings.keyGapDp.toFloat()) }
@@ -50,7 +59,7 @@ fun LayoutScreen(settings: KeyboardSettings, editor: SettingsEditor, onBack: () 
     val percentRange = MIN_PERCENT.toFloat()..MAX_PERCENT.toFloat()
 
     SubScreen("Bố cục bàn phím", onBack) {
-        KeyboardPreview(settings, draft)
+        KeyboardPreview(settings, draft, theme)
         SliderRow(
             label = "Chiều cao bàn phím",
             valueText = "${draft.heightPercent}%",
@@ -114,8 +123,16 @@ fun LayoutScreen(settings: KeyboardSettings, editor: SettingsEditor, onBack: () 
 
 @SuppressLint("ClickableViewAccessibility")
 @Composable
-private fun KeyboardPreview(settings: KeyboardSettings, appearance: KeyboardView.Appearance) {
+private fun KeyboardPreview(
+    settings: KeyboardSettings,
+    appearance: KeyboardView.Appearance,
+    theme: ResolvedKeyboardTheme?,
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val bgCache = remember(scope) { BackgroundBitmapCache(scope, maxEntries = 1) }
+    // Dọn cache ảnh nền khi rời màn hình Bố cục để không giữ bitmap trong bộ nhớ.
+    DisposableEffect(bgCache) { onDispose { bgCache.clear() } }
     val layouts = remember(context) { LayoutRepository(context.assets) }
     val layout = remember(layouts, settings.numberRowShown) { layouts.get(LayoutChooser.layoutName(Page.ALPHABET, settings.numberRowShown)) }
     AndroidView(
@@ -123,6 +140,7 @@ private fun KeyboardPreview(settings: KeyboardSettings, appearance: KeyboardView
             KeyboardView(ctx).apply {
                 // Khung nằm giữa màn hình, không sát thanh điều hướng.
                 reserveNavigationInset = false
+                drawOwnBackground = true
                 // Chỉ để xem: chạm vào không gõ gì. TalkBack đọc cả khung như một hình thay vì từng phím.
                 setOnTouchListener { _, _ -> true }
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -140,6 +158,10 @@ private fun KeyboardPreview(settings: KeyboardSettings, appearance: KeyboardView
                 ),
             )
             view.setAppearance(appearance)
+            theme?.let { view.setTheme(it, bgCache) }
+        },
+        onRelease = { view ->
+            view.setTheme(ResolvedKeyboardTheme.default(view.context), previewBitmap = null)
         },
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Xem trước bàn phím" },
     )

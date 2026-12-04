@@ -15,6 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,6 +26,8 @@ import vn.projectb.keyboard.media.MediaLinks
 
 class MainActivity : ComponentActivity() {
     private var setupStep by mutableStateOf(SetupStep.ENABLE)
+    private var startRoute by mutableStateOf<String?>(null)
+    private var routeRequestId by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,7 +35,10 @@ class MainActivity : ComponentActivity() {
         val repository = SettingsRepository.get(this)
         // Activity của app chỉ chạy sau khi máy đã mở khoá, nên mở CSDL học từ ở đây là an toàn.
         val userData = UserData.get(this)
-        val startRoute = MediaLinks.allowedRoute(intent?.getStringExtra(MediaLinks.EXTRA_ROUTE))
+        // Chỉ đọc route khởi đầu khi tạo Activity mới; lúc xoay màn hình giữ nguyên vị trí NavHost đang lưu.
+        if (savedInstanceState == null) {
+            startRoute = MediaLinks.allowedRoute(intent?.getStringExtra(MediaLinks.EXTRA_ROUTE))
+        }
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) {
@@ -45,9 +51,20 @@ class MainActivity : ComponentActivity() {
                             showImePicker = { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
                         ),
                         startRoute = startRoute,
+                        routeRequestId = routeRequestId,
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // Khi MainActivity đang mở sẵn (SINGLE_TOP), tăng routeRequestId để LaunchedEffect mở lại đúng route mới.
+        MediaLinks.allowedRoute(intent.getStringExtra(MediaLinks.EXTRA_ROUTE))?.let { route ->
+            startRoute = route
+            routeRequestId++
         }
     }
 

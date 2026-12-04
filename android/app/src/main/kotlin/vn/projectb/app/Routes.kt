@@ -1,10 +1,14 @@
 package vn.projectb.app
 
+import android.net.Uri
+import java.util.Locale
+import vn.projectb.data.ThemeSlot
 import vn.projectb.keyboard.media.MediaLinks
 
 object Routes {
     const val SETTINGS = "settings"
-    const val THEMES = "themes"
+    const val THEMES = MediaLinks.THEMES_ROUTE
+    const val THEME_EDITOR = "themes/editor?id={id}&from={from}&slot={slot}"
     const val LAYOUT = "settings/layout"
     const val KEYS = "settings/keys"
     const val FEEDBACK = "settings/feedback"
@@ -16,7 +20,16 @@ object Routes {
     const val PRIVACY = "settings/privacy"
     const val ABOUT = "settings/about"
     const val TRY = "try"
+
+    fun themeEditor(id: String? = null, from: String? = null, slot: ThemeSlot? = null): String {
+        val parts = buildList {
+            if (id != null) add("id=${Uri.encode(id)}")
+            if (from != null) add("from=${Uri.encode(from)}")
+            if (slot != null) add("slot=${slot.name.lowercase(Locale.ROOT)}")
+        }
+        return if (parts.isEmpty()) "themes/editor" else "themes/editor?${parts.joinToString("&")}"
+    }
 }
 
-/** Tab Chủ đề có nội dung từ M4; ở M3 thanh tab dưới ẩn hẳn, chỉ còn trang Cài đặt. */
-const val SHOW_THEME_TAB = false
+/** Bật thanh tab Chủ đề / Cài đặt từ M4a (chỉ hiện trên hai màn hình gốc). */
+const val SHOW_THEME_TAB = true

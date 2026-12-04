@@ -1,5 +1,6 @@
 package vn.projectb.app
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
@@ -10,9 +11,15 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,12 +29,18 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
@@ -38,6 +51,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaDao
 import vn.projectb.data.MediaImporter
 import vn.projectb.data.MediaItem
@@ -45,6 +60,7 @@ import vn.projectb.data.MediaKind
 import vn.projectb.data.MediaRepository
 import vn.projectb.data.MediaSource
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.ThemeSlot
 import vn.projectb.data.UserData
 import vn.projectb.vietnamese.InputMethod
 
@@ -224,5 +240,179 @@ class ProjectBAppTest {
         compose.onNodeWithText("Nhập từ máy").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Nhập từ máy").assertIsEnabled()
+    }
+
+    @Test
+    fun bottomTabsSwitchToThemesAndHideOnSubscreens() {
+        show()
+        compose.onNodeWithText("Chủ đề").assertExists()
+        compose.onNodeWithText("Chủ đề").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ghép cặp Sáng / Tối riêng").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Tạo chủ đề mới").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Tạo chủ đề").fetchSemanticsNodes().isNotEmpty() }
+        // Thanh tab dưới phải ẩn khi đang trong màn hình con (Trình tạo chủ đề).
+        compose.onNodeWithText("Cài đặt").assertDoesNotExist()
+    }
+
+    @Test
+    fun keyboardLinkOpensThemesTabDirectly() {
+        show(startRoute = Routes.THEMES)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ghép cặp Sáng / Tối riêng").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun themeEditorCreatesSavesAndSelectsCustomTheme() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        show(startRoute = Routes.THEMES)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ghép cặp Sáng / Tối riêng").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithContentDescription("Tạo chủ đề mới").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Tạo chủ đề").fetchSemanticsNodes().isNotEmpty() }
+
+        // Kiểm tra chuyển đổi các chế độ xem trước và 4 tab chỉnh sửa.
+        compose.onNodeWithText("Ký hiệu").performClick()
+        compose.onNodeWithText("Popup").performClick()
+        compose.onNodeWithText("Chữ").performClick()
+        compose.onNodeWithText("Phím").performClick()
+        compose.onNodeWithText("Độ mờ đục phím").assertExists()
+        compose.onNodeWithText("Chữ & Font").performClick()
+        compose.onNodeWithText("Font chữ").assertExists()
+        compose.onNodeWithText("Chung").performClick()
+
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("Xanh ngọc")
+        compose.onNodeWithText("Lưu").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Ghép cặp Sáng / Tối riêng").fetchSemanticsNodes().isNotEmpty() &&
+                runBlocking {
+                    val saved = userData.themes.themes.first().firstOrNull { it.name == "Xanh ngọc" }
+                    saved != null && repository.settings.first().themeId == saved.id
+                }
+        }
+        val savedList = runBlocking { userData.themes.themes.first() }
+        assertTrue(savedList.any { it.name == "Xanh ngọc" })
+        val activeId = runBlocking { repository.settings.first().themeId }
+        assertEquals(savedList.first { it.name == "Xanh ngọc" }.id, activeId)
+    }
+
+    @Test
+    fun themeEditorEditsCustomThemeResetsAndPromptsDiscard() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        val created = runBlocking {
+            userData.themes.saveNew(BuiltInThemes.LIGHT_SPEC.copy(name = "Bản gốc"))
+        }
+        var closed = false
+        compose.setContent {
+            MaterialTheme {
+                val editor = rememberSettingsEditor(repository)
+                ThemeEditorScreen(
+                    editId = created.id,
+                    fromId = null,
+                    slot = ThemeSlot.LIGHT,
+                    settings = KeyboardSettings(),
+                    themeRepo = userData.themes,
+                    editor = editor,
+                    onDone = { closed = true },
+                )
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Chung").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Chung").performClick()
+        compose.onNodeWithText("Bản gốc").assertExists()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("Đang sửa")
+
+        // Khôi phục về bản gốc phải trả tên về giá trị đã lưu và đóng thẳng không hỏi bỏ thay đổi.
+        compose.onNodeWithText("Khôi phục về bản gốc").performClick()
+        compose.onNodeWithText("Bản gốc").assertExists()
+
+        // Sửa lại lần nữa rồi bấm Đóng: phải hiện hộp thoại xác nhận bỏ thay đổi.
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("Chưa lưu")
+        compose.onNodeWithContentDescription("Đóng").performClick()
+        compose.onNodeWithText("Bỏ thay đổi?").assertExists()
+        compose.onNodeWithText("Bỏ thay đổi").performClick()
+        assertTrue(closed)
+    }
+
+    @Test
+    fun themeEditorPhotoPickerHandlesActivityNotFound() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        val registryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    throw ActivityNotFoundException("Không có trình chọn ảnh")
+                }
+            }
+        }
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                    val editor = rememberSettingsEditor(repository)
+                    ThemeEditorScreen(
+                        editId = null,
+                        fromId = null,
+                        slot = null,
+                        settings = KeyboardSettings(),
+                        themeRepo = userData.themes,
+                        editor = editor,
+                        onDone = {},
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Ảnh").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Chọn ảnh nền").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Thiết bị không có trình chọn ảnh").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun routeRequestIdReopensThemesAfterNavigatingBack() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        var startRoute by mutableStateOf<String?>(Routes.THEMES)
+        var requestId by mutableIntStateOf(0)
+        compose.setContent {
+            MaterialTheme {
+                ProjectBApp(
+                    setupStep = SetupStep.DONE,
+                    repository = repository,
+                    userData = userData,
+                    actions = AppActions(openImeSettings = {}, showImePicker = {}),
+                    startRoute = startRoute,
+                    routeRequestId = requestId,
+                )
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ghép cặp Sáng / Tối riêng").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Cài đặt").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Bố cục bàn phím").fetchSemanticsNodes().isNotEmpty() }
+
+        // Giả lập onNewIntent gửi lại cùng route THEMES với requestId tăng lên.
+        startRoute = Routes.THEMES
+        requestId++
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Ghép cặp Sáng / Tối riêng").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun aboutScreenDisplaysFontOflNotices() {
+        show()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Giới thiệu và giấy phép"))
+        compose.onNodeWithText("Giới thiệu và giấy phép").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Font chữ mở (SIL OFL 1.1)").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Giấy phép SIL Open Font License 1.1").assertExists()
     }
 }

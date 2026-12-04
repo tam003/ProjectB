@@ -24,6 +24,8 @@ private val NOTICES = listOf(
     "Dữ liệu emoji" to "emoji/NOTICE.txt",
     "Giấy phép Unicode" to "emoji/LICENSE-UNICODE.txt",
     "Biểu tượng Material Symbols (Apache 2.0)" to "licenses/material-symbols-LICENSE.txt",
+    "Font chữ mở (SIL OFL 1.1)" to "fonts/NOTICE.txt",
+    "Giấy phép SIL Open Font License 1.1" to "fonts/OFL.txt",
 )
 
 @Composable

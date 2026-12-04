@@ -1,0 +1,798 @@
+package vn.projectb.app
+
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Log
+import android.view.View
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import java.io.File
+import java.io.IOException
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.ThemeBackgroundSpec
+import vn.projectb.data.ThemeBackgroundType
+import vn.projectb.data.ThemeColor
+import vn.projectb.data.ThemeFont
+import vn.projectb.data.ThemeImageCodec
+import vn.projectb.data.ThemeKeySpec
+import vn.projectb.data.ThemeRepository
+import vn.projectb.data.ThemeSlot
+import vn.projectb.data.ThemeSpec
+import vn.projectb.keyboard.input.ShiftState
+import vn.projectb.keyboard.layout.KeyBounds
+import vn.projectb.keyboard.layout.LayoutChooser
+import vn.projectb.keyboard.layout.LayoutRepository
+import vn.projectb.keyboard.layout.Page
+import vn.projectb.keyboard.layout.PopupLayout
+import vn.projectb.keyboard.theme.FontCatalog
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
+import vn.projectb.keyboard.theme.StackBlur
+import vn.projectb.keyboard.theme.ThemeResolver
+import vn.projectb.keyboard.view.KeyboardView
+import vn.projectb.keyboard.view.PopupOverlayView
+
+private const val TAG = "ThemeEditorScreen"
+
+private enum class PreviewMode(val label: String) {
+    ALPHABET("Chữ"),
+    SYMBOLS("Ký hiệu"),
+    POPUP("Popup"),
+}
+
+private data class ColorTarget(
+    val title: String,
+    val initialHex: String,
+    val allowAlpha: Boolean = false,
+    val contrastAgainstHex: String? = null,
+    val apply: (ThemeSpec, String) -> ThemeSpec,
+)
+
+/** Màn hình tạo mới hoặc sửa chủ đề với khung xem trước ghim cố định và 4 tab chỉnh sửa chi tiết. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ThemeEditorScreen(
+    editId: String?,
+    fromId: String?,
+    slot: ThemeSlot?,
+    settings: KeyboardSettings,
+    themeRepo: ThemeRepository,
+    editor: SettingsEditor,
+    onDone: () -> Unit,
+) {
+    val context = LocalContext.current
+    val systemDark = isSystemInDarkTheme()
+    val editingExisting = editId != null
+
+    // Đọc theme.json và tệp nền của chủ đề nguồn trên Dispatchers.IO để không chặn luồng chính lúc mở màn hình.
+    val initialPair by produceState<Pair<ThemeSpec, File?>?>(
+        initialValue = if (editId == null && fromId == null) {
+            BuiltInThemes.LIGHT_SPEC.copy(name = ThemeSpec.DEFAULT_NAME) to null
+        } else {
+            null
+        },
+        editId,
+        fromId,
+    ) {
+        if (editId == null && fromId == null) return@produceState
+        value = withContext(Dispatchers.IO) {
+            when {
+                editId != null -> ThemeResolver.editableSpecFor(context, editId, systemDark, themeRepo)
+                fromId != null -> {
+                    val (src, bg) = ThemeResolver.editableSpecFor(context, fromId, systemDark, themeRepo)
+                    src.copy(name = "${src.name} (bản sao)".take(ThemeSpec.MAX_NAME_LENGTH)) to bg
+                }
+                else -> BuiltInThemes.LIGHT_SPEC.copy(name = ThemeSpec.DEFAULT_NAME) to null
+            }
+        }
+    }
+
+    val loaded = initialPair
+    if (loaded == null) {
+        BackHandler(onBack = onDone)
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(if (editingExisting) "Sửa chủ đề" else "Tạo chủ đề") },
+                    navigationIcon = {
+                        IconButton(onClick = onDone) { Icon(Icons.Filled.Close, contentDescription = "Đóng") }
+                    },
+                    actions = {
+                        TextButton(enabled = false, onClick = {}) { Text("Lưu") }
+                    },
+                )
+            },
+        ) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding))
+        }
+        return
+    }
+
+    ThemeEditorContent(
+        editId = editId,
+        fromId = fromId,
+        slot = slot,
+        originalSpec = loaded.first,
+        originalBgFile = loaded.second,
+        settings = settings,
+        themeRepo = themeRepo,
+        editor = editor,
+        onDone = onDone,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThemeEditorContent(
+    editId: String?,
+    fromId: String?,
+    slot: ThemeSlot?,
+    originalSpec: ThemeSpec,
+    originalBgFile: File?,
+    settings: KeyboardSettings,
+    themeRepo: ThemeRepository,
+    editor: SettingsEditor,
+    onDone: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val systemDark = isSystemInDarkTheme()
+    val editingExisting = editId != null
+
+    var draft by remember(editId, fromId, originalSpec) { mutableStateOf(originalSpec) }
+    var newBgBytes by remember(editId, fromId, originalSpec) { mutableStateOf<ByteArray?>(null) }
+    var bgRemoved by remember(editId, fromId, originalSpec) { mutableStateOf(false) }
+    var cropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var previewRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var previewBlurredBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var tabIndex by remember { mutableIntStateOf(0) }
+    var previewMode by remember { mutableStateOf(PreviewMode.ALPHABET) }
+    var colorTarget by remember { mutableStateOf<ColorTarget?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+
+    val hasChanges = draft != originalSpec || newBgBytes != null || bgRemoved
+    val latestTargetSlot by rememberUpdatedState(slot ?: if (systemDark) ThemeSlot.DARK else ThemeSlot.LIGHT)
+
+    // Giải mã bitmap thô (từ ảnh mới cắt hoặc ảnh có sẵn của theme nguồn) ngoài luồng chính.
+    LaunchedEffect(newBgBytes, originalBgFile, bgRemoved) {
+        val decoded = withContext(Dispatchers.IO) {
+            when {
+                newBgBytes != null -> BitmapFactory.decodeByteArray(newBgBytes, 0, newBgBytes!!.size)
+                !bgRemoved && originalBgFile?.isFile == true -> BitmapFactory.decodeFile(originalBgFile.path)
+                else -> null
+            }
+        }
+        previewRawBitmap = decoded
+    }
+
+    // Tạo bản làm mờ mỗi khi blurRadius hoặc ảnh nguồn thay đổi.
+    LaunchedEffect(previewRawBitmap, draft.background.blurRadius) {
+        val raw = previewRawBitmap
+        previewBlurredBitmap = if (raw == null || raw.isRecycled) {
+            null
+        } else {
+            withContext(Dispatchers.Default) { StackBlur.blurBitmap(raw, draft.background.blurRadius) }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cropBitmap?.recycle()
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) { ThemeImageCodec.decodePreviewBitmap(context.contentResolver, uri) }
+            withContext(Dispatchers.Main.immediate) {
+                if (bmp != null) {
+                    cropBitmap?.recycle()
+                    cropBitmap = bmp
+                } else {
+                    snackbar.showSnackbar("Không đọc được ảnh đã chọn")
+                }
+            }
+        }
+    }
+
+    fun requestClose() {
+        if (saving) return
+        if (hasChanges) confirmDiscard = true else onDone()
+    }
+
+    BackHandler(onBack = ::requestClose)
+
+    val effectiveHasImage = previewBlurredBitmap != null
+    val resolvedPreview = remember(draft, effectiveHasImage) {
+        ResolvedKeyboardTheme.fromSpec(
+            id = editId ?: "draft",
+            spec = draft,
+            imageFile = null,
+            hasPreviewBitmap = effectiveHasImage,
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (editingExisting) "Sửa chủ đề" else "Tạo chủ đề") },
+                navigationIcon = {
+                    IconButton(onClick = ::requestClose) { Icon(Icons.Filled.Close, contentDescription = "Đóng") }
+                },
+                actions = {
+                    TextButton(
+                        enabled = !saving,
+                        onClick = {
+                            // Chụp trạng thái bản nháp và slot mục tiêu trên luồng chính trước khi đẩy công việc sang IO/DataStore.
+                            val specSnapshot = draft
+                            val bytesSnapshot = newBgBytes
+                            val removedSnapshot = bgRemoved
+                            val targetSlotSnapshot = latestTargetSlot
+                            saving = true
+                            scope.launch {
+                                try {
+                                    val savedId = withContext(Dispatchers.IO) {
+                                        if (editId != null) {
+                                            val bgChange = when {
+                                                specSnapshot.background.type != ThemeBackgroundType.IMAGE || removedSnapshot ->
+                                                    ThemeRepository.BackgroundChange.Clear
+                                                bytesSnapshot != null -> ThemeRepository.BackgroundChange.Replace(bytesSnapshot)
+                                                else -> ThemeRepository.BackgroundChange.Keep
+                                            }
+                                            themeRepo.update(editId, specSnapshot, bgChange)?.id
+                                        } else {
+                                            val bytes = when {
+                                                specSnapshot.background.type != ThemeBackgroundType.IMAGE -> null
+                                                bytesSnapshot != null -> bytesSnapshot
+                                                !removedSnapshot && originalBgFile?.isFile == true ->
+                                                    try {
+                                                        originalBgFile.readBytes()
+                                                    } catch (_: IOException) {
+                                                        null
+                                                    }
+                                                else -> null
+                                            }
+                                            themeRepo.saveNew(specSnapshot, bytes).id
+                                        }
+                                    }
+                                    withContext(Dispatchers.Main.immediate) {
+                                        if (savedId != null) {
+                                            editor.update { it.withThemeSelection(savedId, targetSlotSnapshot) }
+                                        }
+                                        saving = false
+                                        onDone()
+                                    }
+                                } catch (e: IOException) {
+                                    Log.w(TAG, "Không lưu được chủ đề", e)
+                                    withContext(Dispatchers.Main.immediate) {
+                                        saving = false
+                                        snackbar.showSnackbar("Không lưu được chủ đề vào bộ nhớ")
+                                    }
+                                }
+                            }
+                        },
+                    ) { Text(if (saving) "Đang lưu…" else "Lưu") }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
+        // consumeWindowInsets + imePadding giúp ô nhập tên ở tab Chung không bị bàn phím che khi mở.
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+            // Khung xem trước ghim cố định trên cùng: dùng chính KeyboardView + PopupOverlayView thật.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PreviewMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = previewMode == mode,
+                        onClick = { previewMode = mode },
+                        label = { Text(mode.label) },
+                    )
+                }
+            }
+            EditorKeyboardPreview(settings, resolvedPreview, previewBlurredBitmap, previewMode)
+
+            val tabs = listOf("Nền", "Phím", "Chữ & Font", "Chung")
+            TabRow(selectedTabIndex = tabIndex) {
+                tabs.forEachIndexed { idx, label ->
+                    Tab(selected = tabIndex == idx, onClick = { tabIndex = idx }, text = { Text(label) })
+                }
+            }
+
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                when (tabIndex) {
+                    0 -> BackgroundTab(
+                        spec = draft,
+                        hasImage = previewRawBitmap != null,
+                        onUpdate = { draft = it },
+                        onPickImage = {
+                            try {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            } catch (_: ActivityNotFoundException) {
+                                scope.launch { snackbar.showSnackbar("Thiết bị không có trình chọn ảnh") }
+                            }
+                        },
+                        onRecrop = {
+                            previewRawBitmap?.takeUnless { it.isRecycled }?.let { raw ->
+                                val copy = raw.copy(Bitmap.Config.ARGB_8888, false)
+                                if (copy != null) {
+                                    cropBitmap?.recycle()
+                                    cropBitmap = copy
+                                }
+                            }
+                        },
+                        onPickColor = { colorTarget = it },
+                    )
+                    1 -> KeyStyleTab(spec = draft, onUpdate = { draft = it }, onPickColor = { colorTarget = it })
+                    2 -> TextFontTab(spec = draft, onUpdate = { draft = it }, onPickColor = { colorTarget = it })
+                    3 -> GeneralTab(
+                        spec = draft,
+                        canReset = editingExisting,
+                        onUpdate = { draft = it },
+                        onReset = {
+                            draft = originalSpec
+                            newBgBytes = null
+                            bgRemoved = false
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    colorTarget?.let { target ->
+        ColorPickerDialog(
+            title = target.title,
+            initialHex = target.initialHex,
+            allowAlpha = target.allowAlpha,
+            contrastAgainstHex = target.contrastAgainstHex,
+            onDismiss = { colorTarget = null },
+            onConfirm = { hex ->
+                draft = target.apply(draft, hex)
+                colorTarget = null
+            },
+        )
+    }
+
+    cropBitmap?.let { bmp ->
+        ImageCropDialog(
+            bitmap = bmp,
+            onDismiss = {
+                bmp.recycle()
+                cropBitmap = null
+            },
+            onConfirm = { bytes ->
+                bmp.recycle()
+                cropBitmap = null
+                newBgBytes = bytes
+                bgRemoved = false
+                draft = draft.copy(
+                    background = draft.background.copy(
+                        type = ThemeBackgroundType.IMAGE,
+                        imageFile = "background.webp",
+                    ),
+                )
+            },
+        )
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Bỏ thay đổi?") },
+            text = { Text("Các chỉnh sửa chưa lưu sẽ bị mất.") },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Ở lại") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = false
+                    onDone()
+                }) { Text("Bỏ thay đổi") }
+            },
+        )
+    }
+}
+
+private class PreviewViews(val keyboard: KeyboardView, val overlay: PopupOverlayView)
+
+@SuppressLint("ClickableViewAccessibility")
+@Composable
+private fun EditorKeyboardPreview(
+    settings: KeyboardSettings,
+    theme: ResolvedKeyboardTheme,
+    previewBitmap: Bitmap?,
+    mode: PreviewMode,
+) {
+    val context = LocalContext.current
+    val layouts = remember(context) { LayoutRepository(context.assets) }
+    val page = if (mode == PreviewMode.SYMBOLS) Page.SYMBOLS else Page.ALPHABET
+    val layout = remember(layouts, page, settings.numberRowShown) {
+        layouts.get(LayoutChooser.layoutName(page, settings.numberRowShown))
+    }
+    var previewWidthPx by remember { mutableIntStateOf(0) }
+
+    AndroidView(
+        factory = { ctx ->
+            val kb = KeyboardView(ctx).apply {
+                reserveNavigationInset = false
+                drawOwnBackground = true
+                setOnTouchListener { _, _ -> true }
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+            val overlay = PopupOverlayView(ctx).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+            FrameLayout(ctx).apply {
+                tag = PreviewViews(kb, overlay)
+                addView(kb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+                addView(overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            }
+        },
+        update = { frame ->
+            val views = frame.tag as PreviewViews
+            views.keyboard.setState(
+                KeyboardView.State(
+                    layout = layout,
+                    uppercase = false,
+                    shiftMode = ShiftState.Mode.OFF,
+                    spaceLabel = "Tiếng Việt · ${SettingsSummaries.methodName(settings.inputMethod)}",
+                    enterLabel = "↵",
+                    showHints = settings.showKeyHints,
+                ),
+            )
+            views.keyboard.setAppearance(KeyboardView.Appearance.from(settings))
+            views.keyboard.setTheme(theme, previewBitmap = previewBitmap)
+            views.overlay.setTheme(theme)
+            if (mode == PreviewMode.POPUP) {
+                val d = frame.resources.displayMetrics.density
+                val sampleW = (previewWidthPx.takeIf { it > 0 } ?: frame.width.takeIf { it > 0 } ?: (360 * d).toInt()).toFloat()
+                val cellW = 44f * d
+                val popupLayout = PopupLayout(
+                    labels = listOf("á", "à", "ả", "ã", "ạ"),
+                    key = KeyBounds(sampleW * 0.15f, 80f * d, sampleW * 0.15f + cellW, 130f * d),
+                    cellWidth = cellW,
+                    cellHeight = 46f * d,
+                    areaWidth = sampleW,
+                    minTop = 4f * d,
+                )
+                views.overlay.show(popupLayout, 0f, 0f, selected = 0)
+            } else {
+                views.overlay.hide()
+            }
+        },
+        onRelease = { frame ->
+            val views = frame.tag as PreviewViews
+            views.overlay.hide()
+            // Gỡ tham chiếu previewBitmap khi view rời cây Compose để giải phóng bộ nhớ ảnh nền tạm.
+            views.keyboard.setTheme(ResolvedKeyboardTheme.default(frame.context), previewBitmap = null)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { previewWidthPx = it.width }
+            .semantics { contentDescription = "Xem trước chủ đề bàn phím" },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun BackgroundTab(
+    spec: ThemeSpec,
+    hasImage: Boolean,
+    onUpdate: (ThemeSpec) -> Unit,
+    onPickImage: () -> Unit,
+    onRecrop: () -> Unit,
+    onPickColor: (ColorTarget) -> Unit,
+) {
+    val bg = spec.background
+    val types = listOf(ThemeBackgroundType.SOLID to "Màu đơn", ThemeBackgroundType.GRADIENT to "Gradient", ThemeBackgroundType.IMAGE to "Ảnh")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
+        types.forEachIndexed { i, (type, label) ->
+            SegmentedButton(
+                selected = bg.type == type,
+                onClick = { onUpdate(spec.copy(background = bg.copy(type = type))) },
+                shape = SegmentedButtonDefaults.itemShape(i, types.size),
+            ) { Text(label) }
+        }
+    }
+
+    ColorRow("Màu nền" + if (bg.type == ThemeBackgroundType.IMAGE) " (dự phòng)" else "", bg.color) {
+        onPickColor(
+            ColorTarget("Màu nền", bg.color) { s, hex ->
+                val guessedDark = ThemeColor.parse(hex)?.let(ThemeColor::isDark) ?: s.isDark
+                s.copy(isDark = guessedDark, background = s.background.copy(color = hex))
+            },
+        )
+    }
+
+    if (bg.type == ThemeBackgroundType.GRADIENT) {
+        ColorRow("Màu kết thúc gradient", bg.gradientEnd) {
+            onPickColor(ColorTarget("Màu kết thúc", bg.gradientEnd) { s, hex -> s.copy(background = s.background.copy(gradientEnd = hex)) })
+        }
+        SectionHeader("Góc gradient")
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ThemeBackgroundSpec.VALID_ANGLES.forEach { angle ->
+                FilterChip(
+                    selected = bg.gradientAngle == angle,
+                    onClick = { onUpdate(spec.copy(background = bg.copy(gradientAngle = angle))) },
+                    label = { Text("$angle°") },
+                )
+            }
+        }
+    }
+
+    if (bg.type == ThemeBackgroundType.IMAGE) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onPickImage, modifier = Modifier.weight(1f)) {
+                Text(if (hasImage) "Đổi ảnh nền" else "Chọn ảnh nền")
+            }
+            if (hasImage) {
+                OutlinedButton(onClick = onRecrop) { Text("Cắt lại") }
+            }
+        }
+        SliderRow(
+            label = "Độ mờ ảnh nền",
+            valueText = "${bg.blurRadius}",
+            value = bg.blurRadius.toFloat(),
+            range = 0f..ThemeBackgroundSpec.MAX_BLUR_RADIUS.toFloat(),
+            steps = ThemeBackgroundSpec.MAX_BLUR_RADIUS - 1,
+            onChange = { onUpdate(spec.copy(background = bg.copy(blurRadius = it.roundToInt()))) },
+            onDone = {},
+        )
+        SliderRow(
+            label = "Độ phủ tối",
+            valueText = "${bg.dimAlpha}%",
+            value = bg.dimAlpha.toFloat(),
+            range = 0f..ThemeBackgroundSpec.MAX_DIM_ALPHA.toFloat(),
+            steps = 15,
+            onChange = { onUpdate(spec.copy(background = bg.copy(dimAlpha = (it / 5f).roundToInt() * 5))) },
+            onDone = {},
+        )
+    }
+}
+
+@Composable
+private fun KeyStyleTab(
+    spec: ThemeSpec,
+    onUpdate: (ThemeSpec) -> Unit,
+    onPickColor: (ColorTarget) -> Unit,
+) {
+    val k = spec.key
+    SliderRow(
+        label = "Độ mờ đục phím",
+        valueText = "${k.opacity}%",
+        value = k.opacity.toFloat(),
+        range = 0f..100f,
+        steps = 19,
+        onChange = { onUpdate(spec.copy(key = k.copy(opacity = (it / 5f).roundToInt() * 5))) },
+        onDone = {},
+    )
+    SliderRow(
+        label = "Bo góc phím",
+        valueText = "${k.cornerRadiusDp} dp",
+        value = k.cornerRadiusDp.toFloat(),
+        range = 0f..ThemeKeySpec.MAX_CORNER_RADIUS_DP.toFloat(),
+        steps = ThemeKeySpec.MAX_CORNER_RADIUS_DP - 1,
+        onChange = { onUpdate(spec.copy(key = k.copy(cornerRadiusDp = it.roundToInt()))) },
+        onDone = {},
+    )
+    SettingSwitch("Bóng phím", k.shadowEnabled) { onUpdate(spec.copy(key = k.copy(shadowEnabled = it))) }
+    SettingSwitch("Viền phím", k.borderEnabled) { onUpdate(spec.copy(key = k.copy(borderEnabled = it))) }
+    if (k.borderEnabled) {
+        ColorRow("Màu viền phím", k.borderColor) {
+            onPickColor(ColorTarget("Màu viền phím", k.borderColor, allowAlpha = true) { s, hex -> s.copy(key = s.key.copy(borderColor = hex)) })
+        }
+        SliderRow(
+            label = "Độ dày viền",
+            valueText = String.format(Locale.ROOT, "%.1f dp", k.borderWidthDp),
+            value = k.borderWidthDp,
+            range = ThemeKeySpec.MIN_BORDER_WIDTH_DP..ThemeKeySpec.MAX_BORDER_WIDTH_DP,
+            steps = 5,
+            onChange = {
+                val snapped = (it * 4f).roundToInt() / 4f
+                onUpdate(spec.copy(key = k.copy(borderWidthDp = snapped)))
+            },
+            onDone = {},
+        )
+    }
+    ColorRow("Màu phím chữ", k.fillColor) {
+        onPickColor(
+            ColorTarget(
+                "Màu phím chữ",
+                k.fillColor,
+                contrastAgainstHex = if (k.opacity >= 60) spec.colors.text else null,
+            ) { s, hex -> s.copy(key = s.key.copy(fillColor = hex)) },
+        )
+    }
+    ColorRow("Màu phím chức năng", k.functionFillColor) {
+        onPickColor(ColorTarget("Màu phím chức năng", k.functionFillColor) { s, hex -> s.copy(key = s.key.copy(functionFillColor = hex)) })
+    }
+    ColorRow("Màu khi bấm phím", k.pressedColor) {
+        onPickColor(ColorTarget("Màu khi bấm phím", k.pressedColor) { s, hex -> s.copy(key = s.key.copy(pressedColor = hex)) })
+    }
+    ColorRow("Màu nhấn (Shift / chọn)", k.accentColor) {
+        onPickColor(
+            ColorTarget("Màu nhấn", k.accentColor) { s, hex ->
+                s.copy(key = s.key.copy(accentColor = hex), colors = s.colors.copy(popupAccent = hex))
+            },
+        )
+    }
+}
+
+@Composable
+private fun TextFontTab(
+    spec: ThemeSpec,
+    onUpdate: (ThemeSpec) -> Unit,
+    onPickColor: (ColorTarget) -> Unit,
+) {
+    val context = LocalContext.current
+    val c = spec.colors
+    SectionHeader("Font chữ")
+    ThemeFont.entries.forEach { font ->
+        val family = remember(font.id) { FontFamily(FontCatalog.typeface(context, font.id)) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable { onUpdate(spec.copy(font = font.id)) }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = spec.font == font.id, onClick = null)
+            Column(Modifier.padding(start = 12.dp)) {
+                Text(font.displayName, style = MaterialTheme.typography.bodyLarge, fontFamily = family)
+                Text(
+                    "Tiếng Việt · ĂÂÊÔƠƯĐ",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = family,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    SectionHeader("Màu chữ và bảng phụ")
+    ColorRow("Chữ phím chính", c.text) {
+        onPickColor(
+            ColorTarget("Chữ phím chính", c.text, contrastAgainstHex = if (spec.key.opacity >= 60) spec.key.fillColor else null) { s, hex ->
+                s.copy(colors = s.colors.copy(text = hex))
+            },
+        )
+    }
+    ColorRow("Chữ phím chức năng", c.functionText) {
+        onPickColor(ColorTarget("Chữ phím chức năng", c.functionText) { s, hex -> s.copy(colors = s.colors.copy(functionText = hex)) })
+    }
+    ColorRow("Ký tự góc phím", c.hint) {
+        onPickColor(ColorTarget("Ký tự góc phím", c.hint) { s, hex -> s.copy(colors = s.colors.copy(hint = hex)) })
+    }
+    ColorRow("Nền thanh trên cùng", c.topBarBg) {
+        onPickColor(ColorTarget("Nền thanh trên cùng", c.topBarBg, allowAlpha = true) { s, hex -> s.copy(colors = s.colors.copy(topBarBg = hex)) })
+    }
+    ColorRow("Chữ thanh trên cùng", c.topBarText) {
+        onPickColor(ColorTarget("Chữ thanh trên cùng", c.topBarText) { s, hex -> s.copy(colors = s.colors.copy(topBarText = hex)) })
+    }
+    ColorRow("Nền bảng nhấn giữ (popup)", c.popupBg) {
+        onPickColor(ColorTarget("Nền popup", c.popupBg) { s, hex -> s.copy(colors = s.colors.copy(popupBg = hex)) })
+    }
+    ColorRow("Chữ bảng nhấn giữ (popup)", c.popupText) {
+        onPickColor(ColorTarget("Chữ popup", c.popupText, contrastAgainstHex = c.popupBg) { s, hex -> s.copy(colors = s.colors.copy(popupText = hex)) })
+    }
+    SettingSwitch("Chủ đề tông tối", spec.isDark, note = "Ảnh hưởng màu lớp phủ mờ trên bảng Emoji, Bộ nhớ tạm và Sticker.") {
+        onUpdate(spec.copy(isDark = it))
+    }
+}
+
+@Composable
+private fun GeneralTab(
+    spec: ThemeSpec,
+    canReset: Boolean,
+    onUpdate: (ThemeSpec) -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = spec.name,
+            onValueChange = { onUpdate(spec.copy(name = it.take(ThemeSpec.MAX_NAME_LENGTH))) },
+            label = { Text("Tên chủ đề") },
+            singleLine = true,
+            supportingText = { Text("${spec.name.length}/${ThemeSpec.MAX_NAME_LENGTH}") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (canReset) {
+            OutlinedButton(onClick = onReset) { Text("Khôi phục về bản gốc") }
+        }
+    }
+}
+
+@Composable
+private fun ColorRow(label: String, hex: String, onClick: () -> Unit) {
+    val argb = ThemeColor.parseOrDefault(hex, 0xFF000000.toInt())
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(Color(argb))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+        )
+    }
+}
