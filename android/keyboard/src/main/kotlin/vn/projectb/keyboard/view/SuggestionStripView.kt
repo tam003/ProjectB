@@ -8,7 +8,6 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import androidx.annotation.VisibleForTesting
@@ -23,6 +22,8 @@ class SuggestionStripView(context: Context) : View(context) {
     }
 
     var listener: Listener? = null
+
+    val haptics = KeyHaptics(this)
 
     private var slots: List<Suggestion?> = SuggestionSlots.arrange(emptyList())
     private var labels: List<String?> = List(SuggestionSlots.COUNT) { null }
@@ -114,7 +115,7 @@ class SuggestionStripView(context: Context) : View(context) {
                 val slot = SuggestionSlots.slotAt(event.x, width)
                 if (slots.getOrNull(slot) != null) {
                     pressedSlot = slot
-                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    haptics.tap()
                     invalidate()
                 }
             }

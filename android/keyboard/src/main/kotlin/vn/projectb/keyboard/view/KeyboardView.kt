@@ -8,7 +8,6 @@ import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -64,6 +63,8 @@ class KeyboardView(context: Context) : View(context) {
     var popupOverlay: PopupOverlayView? = null
 
     var longPressMs: Long = DEFAULT_LONG_PRESS_MS
+
+    val haptics = KeyHaptics(this)
 
     var onNavigationInsetChanged: ((Int) -> Unit)? = null
 
@@ -268,7 +269,7 @@ class KeyboardView(context: Context) : View(context) {
                 pointerId = event.getPointerId(index)
                 dispatch(touch.down(key, x))
                 restartLongPress()
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                haptics.tap()
             }
             MotionEvent.ACTION_MOVE -> {
                 val index = event.findPointerIndex(pointerId)
@@ -296,11 +297,11 @@ class KeyboardView(context: Context) : View(context) {
                 Action.StopRepeat -> stopRepeat()
                 is Action.MoveCursor -> {
                     listener?.onCursorSwipe(action.steps)
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    haptics.tick()
                 }
                 Action.DeleteWord -> {
                     listener?.onDeleteWordSwipe()
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    haptics.tick()
                 }
                 is Action.OpenPopup -> openPopup(action.key)
                 is Action.PopupMove -> movePopup(action.x, action.y)

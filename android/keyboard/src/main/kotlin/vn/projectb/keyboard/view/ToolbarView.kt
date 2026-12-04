@@ -6,7 +6,6 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import androidx.annotation.VisibleForTesting
@@ -31,6 +30,8 @@ class ToolbarView(context: Context) : View(context) {
     }
 
     var listener: Listener? = null
+
+    val haptics = KeyHaptics(this)
 
     private val buttons = ToolbarButton.entries
     private var pressed = -1
@@ -84,7 +85,7 @@ class ToolbarView(context: Context) : View(context) {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pressed = indexAt(event.x)
-                if (pressed >= 0) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (pressed >= 0) haptics.tap()
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> if (pressed >= 0 && !inPressed(event)) clearPressed()
