@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -94,5 +96,44 @@ class ColorPickerDialogTest {
         }
         compose.onNodeWithText("Huỷ").performClick()
         assertEquals(true, dismissed)
+    }
+
+    @Test
+    fun invalidHexShowsErrorAndDisablesConfirm() {
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Màu chữ phím",
+                    initialHex = "#FF202124",
+                    allowAlpha = false,
+                    onDismiss = {},
+                    onConfirm = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Chọn").assertIsEnabled()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("#ZZZ")
+        compose.onNodeWithText("Mã màu không hợp lệ").assertExists()
+        compose.onNodeWithText("Chọn").assertIsNotEnabled()
+    }
+
+    @Test
+    fun eightDigitHexWhenAlphaDisallowedShowsErrorAndDisablesConfirm() {
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Màu chữ phím",
+                    initialHex = "#FF202124",
+                    allowAlpha = false,
+                    onDismiss = {},
+                    onConfirm = {},
+                )
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("#801A73E8")
+        compose.onNodeWithText("Mã màu không hợp lệ").assertExists()
+        compose.onNodeWithText("Chọn").assertIsNotEnabled()
     }
 }

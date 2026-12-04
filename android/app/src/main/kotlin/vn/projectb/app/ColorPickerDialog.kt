@@ -33,6 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
@@ -60,15 +63,19 @@ fun ColorPickerDialog(
     var hue by remember(startArgb) { mutableFloatStateOf(initHsv[0]) }
     var sat by remember(startArgb) { mutableFloatStateOf(initHsv[1]) }
     var value by remember(startArgb) { mutableFloatStateOf(initHsv[2]) }
-    var alpha by remember(startArgb) { mutableIntStateOf(if (allowAlpha) ThemeColor.alpha(startArgb) else 255) }
-    var hexInput by remember(startArgb) {
+    var alpha by remember(startArgb, allowAlpha) { mutableIntStateOf(if (allowAlpha) ThemeColor.alpha(startArgb) else 255) }
+    var hexInput by remember(startArgb, allowAlpha) {
         mutableStateOf(if (allowAlpha) ThemeColor.formatArgb(startArgb) else ThemeColor.formatRgb(startArgb))
     }
-    var hexError by remember { mutableStateOf(false) }
+    var hexError by remember(startArgb, allowAlpha) { mutableStateOf(false) }
 
     val currentArgb = ThemeColor.hsvToArgb(hue, sat, value, if (allowAlpha) alpha else 255)
     val contrastBg = remember(contrastAgainstHex) { contrastAgainstHex?.let(ThemeColor::parse) }
-    val lowContrast = contrastBg != null && ThemeColor.contrastRatio(currentArgb, contrastBg) < 3.0
+    val lowContrast = contrastBg != null && run {
+        // Pha màu bán trong suốt lên nền đối chiếu để tính tương phản đúng với màu hiển thị thực tế.
+        val effectiveFg = if (allowAlpha) ThemeColor.blendOver(currentArgb, contrastBg) else currentArgb
+        ThemeColor.contrastRatio(effectiveFg, contrastBg) < 3.0
+    }
 
     fun applyArgb(argb: Int) {
         val hsv = ThemeColor.rgbToHsv(argb)
@@ -143,7 +150,8 @@ fun ColorPickerDialog(
                                             },
                                             shape = CircleShape,
                                         )
-                                        .clickable { applyArgb(target) },
+                                        .semantics { contentDescription = "Màu gợi ý ${ThemeColor.formatRgb(swatch)}" }
+                                        .clickable(role = Role.Button) { applyArgb(target) },
                                 )
                             }
                         }
@@ -173,7 +181,8 @@ fun ColorPickerDialog(
                     value = hexInput,
                     onValueChange = { raw ->
                         hexInput = raw
-                        val parsed = ThemeColor.parse(raw)
+                        // Khi không cho phép alpha, từ chối mã 8 ký tự (#AARRGGBB) để không âm thầm bỏ qua kênh alpha.
+                        val parsed = ThemeColor.parse(raw)?.takeIf { allowAlpha || raw.trim().length == 7 }
                         if (parsed != null) {
                             val hsv = ThemeColor.rgbToHsv(parsed)
                             hue = hsv[0]
@@ -186,6 +195,7 @@ fun ColorPickerDialog(
                         }
                     },
                     label = { Text(if (allowAlpha) "Mã màu (#AARRGGBB)" else "Mã màu (#RRGGBB)") },
+                    supportingText = { if (hexError) Text("Mã màu không hợp lệ") },
                     singleLine = true,
                     isError = hexError,
                     modifier = Modifier.fillMaxWidth(),
@@ -202,7 +212,10 @@ fun ColorPickerDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } },
         confirmButton = {
-            TextButton(onClick = { onConfirm(ThemeColor.formatArgb(currentArgb)) }) { Text("Chọn") }
+            TextButton(
+                enabled = !hexError,
+                onClick = { onConfirm(ThemeColor.formatArgb(currentArgb)) },
+            ) { Text("Chọn") }
         },
     )
 }

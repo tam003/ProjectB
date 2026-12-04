@@ -1,7 +1,7 @@
 package vn.projectb.app
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -26,12 +26,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,7 +75,17 @@ fun ImageCropDialog(
                         .clipToBounds()
                         .background(Color.Black)
                         .border(2.dp, MaterialTheme.colorScheme.primary)
-                        .onSizeChanged { viewport = it }
+                        .onSizeChanged { newSize ->
+                            viewport = newSize
+                            // Kẹp lại khi khung nhìn đổi kích thước (xoay màn hình/đổi bố cục) để không hở viền đen.
+                            cropState = CropMath.clamp(
+                                cropState,
+                                bitmap.width.toFloat(),
+                                bitmap.height.toFloat(),
+                                newSize.width.toFloat(),
+                                newSize.height.toFloat(),
+                            )
+                        }
                         .pointerInput(bitmap, viewport) {
                             detectTransformGestures { _, pan, zoom, _ ->
                                 val next = CropState(
@@ -91,19 +104,28 @@ fun ImageCropDialog(
                             }
                         },
                 ) {
-                    Image(
-                        bitmap = imageBitmap,
-                        contentDescription = "Ảnh nền bàn phím",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
+                    // Vẽ trực tiếp trên Canvas theo đúng công thức của CropMath để bản xem trước khớp từng điểm ảnh với kết quả cắt.
+                    Canvas(
+                        Modifier
                             .fillMaxSize()
-                            .graphicsLayer(
-                                scaleX = cropState.scale,
-                                scaleY = cropState.scale,
-                                translationX = cropState.offsetX,
-                                translationY = cropState.offsetY,
-                            ),
-                    )
+                            .semantics { contentDescription = "Ảnh nền bàn phím" },
+                    ) {
+                        if (bitmap.width > 0 && bitmap.height > 0 && size.width > 0f && size.height > 0f) {
+                            val baseScale = max(size.width / bitmap.width, size.height / bitmap.height)
+                            val drawnW = bitmap.width * baseScale * cropState.scale
+                            val drawnH = bitmap.height * baseScale * cropState.scale
+                            val left = ((size.width - drawnW) / 2f + cropState.offsetX).roundToInt()
+                            val top = ((size.height - drawnH) / 2f + cropState.offsetY).roundToInt()
+                            drawImage(
+                                image = imageBitmap,
+                                dstOffset = IntOffset(left, top),
+                                dstSize = IntSize(
+                                    drawnW.roundToInt().coerceAtLeast(1),
+                                    drawnH.roundToInt().coerceAtLeast(1),
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         },
