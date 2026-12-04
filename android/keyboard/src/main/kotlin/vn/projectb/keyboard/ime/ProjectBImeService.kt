@@ -2,6 +2,7 @@ package vn.projectb.keyboard.ime
 
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -21,6 +22,8 @@ import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.os.UserManagerCompat
+import androidx.core.view.inputmethod.EditorInfoCompat
+import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlin.math.abs
@@ -35,6 +38,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.projectb.data.ClipboardPolicy
 import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.MediaItem
+import vn.projectb.data.MediaStorage
 import vn.projectb.data.OneHanded
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
@@ -59,11 +64,15 @@ import vn.projectb.keyboard.layout.LayoutRepository
 import vn.projectb.keyboard.layout.LayoutSpec
 import vn.projectb.keyboard.layout.NumberPad
 import vn.projectb.keyboard.layout.Page
+import vn.projectb.keyboard.media.MediaLinks
+import vn.projectb.keyboard.media.MediaSender
+import vn.projectb.keyboard.media.ThumbnailCache
 import vn.projectb.keyboard.view.ClipboardPanelView
 import vn.projectb.keyboard.view.EmojiPanelView
 import vn.projectb.keyboard.view.EmojiSearchBar
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.PopupOverlayView
+import vn.projectb.keyboard.view.StickerPanelView
 import vn.projectb.keyboard.view.SuggestionStripView
 import vn.projectb.keyboard.view.ToolbarButton
 import vn.projectb.keyboard.view.ToolbarToggleView
@@ -82,9 +91,10 @@ class ProjectBImeService :
     ToolbarView.Listener,
     EmojiPanelView.Listener,
     EmojiSearchBar.Listener,
-    ClipboardPanelView.Listener {
+    ClipboardPanelView.Listener,
+    StickerPanelView.Listener {
     /** Thứ đang chiếm chỗ vùng phím. */
-    private enum class Panel { KEYBOARD, EMOJI, CLIPBOARD }
+    private enum class Panel { KEYBOARD, EMOJI, CLIPBOARD, STICKER }
 
     // Lỗi lọt khỏi coroutine (đọc/ghi cài đặt) chỉ được ghi log: để nó lên luồng chính là sập cả bàn phím.
     // Main: RoomUserStore.load phải quay lại luồng chính, nơi mọi lần đọc/ghi bộ nhớ đệm của nó diễn ra.
@@ -129,9 +139,16 @@ class ProjectBImeService :
     private var body: FrameLayout? = null
     private var emojiPanel: EmojiPanelView? = null
     private var clipboardPanel: ClipboardPanelView? = null
+    private var stickerPanel: StickerPanelView? = null
     private var catalog: EmojiCatalog? = null
     private var catalogJob: Job? = null
     private var clipboardJob: Job? = null
+    private var stickerJob: Job? = null
+    private var thumbnails: ThumbnailCache? = null
+    private val mediaSender by lazy { MediaSender(this) }
+
+    // Tăng mỗi khi đổi ô nhập: lần gửi ảnh đang chuẩn bị dở (đổi PNG) không được rơi vào ô mới.
+    private var fieldSession = 0
     private var recentEmoji: List<String> = emptyList()
     private var emojiTones: Map<String, String> = emptyMap()
     private var searchResults: List<String> = emptyList()
@@ -169,8 +186,16 @@ class ProjectBImeService :
         clipboardWatcher.stop()
         headphones.stop()
         stopAwaitingUnlock()
+        thumbnails?.clear()
         scope.cancel()
         super.onDestroy()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            thumbnails?.clear()
+        }
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
@@ -178,6 +203,8 @@ class ProjectBImeService :
     override fun onCreateInputView(): View {
         clipboardJob?.cancel()
         clipboardJob = null
+        stickerJob?.cancel()
+        stickerJob = null
         val popupOverlay = PopupOverlayView(this).also { overlay = it }
         val strip = SuggestionStripView(this).also {
             it.listener = this
@@ -231,6 +258,8 @@ class ProjectBImeService :
         // View cũ (trước khi đổi cấu hình) đã bỏ: bảng tạo lại khi mở.
         emojiPanel = null
         clipboardPanel = null
+        stickerPanel = null
+        thumbnails?.clear()
         panel = Panel.KEYBOARD
         searching = false
         val column = LinearLayout(this).apply {
@@ -256,6 +285,7 @@ class ProjectBImeService :
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        fieldSession++
         // Compose dùng chung một View cho nhiều ô nhập nên chuyển ô gửi restarting = true kèm inputType mới.
         val inputTypeChanged = info.inputType != fieldInputType
         fieldInputType = info.inputType
@@ -300,6 +330,9 @@ class ProjectBImeService :
         overlay?.hide()
         clipboardJob?.cancel()
         clipboardJob = null
+        stickerJob?.cancel()
+        stickerJob = null
+        fieldSession++
         // Không sửa chữ: ô nhập có thể đã bỏ vùng soạn, setComposing lúc này sẽ chèn lại chữ.
         controller.commitAsShown()
         super.onFinishInputView(finishingInput)
@@ -415,8 +448,13 @@ class ProjectBImeService :
             }
             ToolbarButton.SETTINGS -> openSettings()
             ToolbarButton.ONE_HANDED -> saveSettings("chế độ một tay") { it.toggledOneHanded() }
-            ToolbarButton.STICKER, ToolbarButton.THEME ->
-                Toast.makeText(this, "${button.description}: sắp có", Toast.LENGTH_SHORT).show()
+            ToolbarButton.STICKER ->
+                if (FieldPolicy.isPassword(fieldInputType)) {
+                    Toast.makeText(this, "Không gửi ảnh vào ô mật khẩu", Toast.LENGTH_SHORT).show()
+                } else {
+                    showPanel(Panel.STICKER)
+                }
+            ToolbarButton.THEME -> Toast.makeText(this, "${button.description}: sắp có", Toast.LENGTH_SHORT).show()
         }
         render()
     }
@@ -627,11 +665,25 @@ class ProjectBImeService :
             }
             view.setPadding(0, 0, 0, keyboard.navigationInset)
         }
+        if (target == Panel.STICKER) {
+            val cache = thumbnails ?: ThumbnailCache(resources, scope).also { thumbnails = it }
+            val view = stickerPanel ?: StickerPanelView(this, cache) { item ->
+                userData?.media?.fileOf(item) ?: File(MediaStorage.dir(this), item.localPath)
+            }.also {
+                it.listener = this
+                frame.addView(it, FrameLayout.LayoutParams(match, match))
+                stickerPanel = it
+            }
+            view.setPadding(0, 0, 0, keyboard.navigationInset)
+            scope.launch(Dispatchers.IO) { mediaSender.cleanSendCache() }
+        }
         // INVISIBLE chứ không GONE: bàn phím giữ chiều cao cho thân, bảng MATCH_PARENT cao đúng bằng nó.
         keyboard.visibility = if (target == Panel.KEYBOARD) View.VISIBLE else View.INVISIBLE
         emojiPanel?.visibility = visibleIf(target == Panel.EMOJI)
         clipboardPanel?.visibility = visibleIf(target == Panel.CLIPBOARD)
+        stickerPanel?.visibility = visibleIf(target == Panel.STICKER)
         watchClipboard()
+        watchStickers()
         updateTopBar()
     }
 
@@ -639,6 +691,7 @@ class ProjectBImeService :
         val inset = keyboardView?.navigationInset ?: 0
         emojiPanel?.setPadding(0, 0, 0, inset)
         clipboardPanel?.setPadding(0, 0, 0, inset)
+        stickerPanel?.setPadding(0, 0, 0, inset)
     }
 
     private fun ensureEmojiCatalog() {
@@ -725,6 +778,83 @@ class ProjectBImeService :
                         }
                 }
             }
+        }
+    }
+
+    /** Chỉ theo dõi kho khi bảng đang mở, như bộ nhớ tạm. */
+    private fun watchStickers() {
+        stickerJob?.cancel()
+        stickerJob = null
+        val view = stickerPanel ?: return
+        if (panel != Panel.STICKER) return
+        val data = userData
+        if (data == null) {
+            view.showMessage(if (UserManagerCompat.isUserUnlocked(this)) "Đang mở kho sticker…" else "Mở khoá máy để dùng sticker")
+            return
+        }
+        stickerJob = scope.launch {
+            data.media.items
+                .catch { e -> Log.w(TAG, "Không đọc được kho sticker", e) }
+                .collect { view.showItems(it) }
+        }
+    }
+
+    override fun onSendMedia(item: MediaItem) {
+        val data = userData ?: return
+        val info = currentInputEditorInfo ?: return
+        val session = fieldSession
+        val accepted = EditorInfoCompat.getContentMimeTypes(info).toList()
+        val file = data.media.fileOf(item)
+        scope.launch {
+            val prepared = mediaSender.prepare(item, file, accepted)
+            if (session != fieldSession) return@launch
+            when (prepared) {
+                MediaSender.Prepared.Missing ->
+                    Toast.makeText(this@ProjectBImeService, "Không gửi được ảnh này", Toast.LENGTH_SHORT).show()
+                is MediaSender.Prepared.Share -> shareMedia(prepared, info)
+                is MediaSender.Prepared.Commit ->
+                    if (mediaSender.commit(prepared, currentInputConnection, info)) {
+                        data.media.markUsed(item.id)
+                    } else {
+                        val share = try {
+                            mediaSender.shareOf(item, file)
+                        } catch (e: IllegalArgumentException) {
+                            Log.w(TAG, "Không tạo được URI chia sẻ cho ảnh ${file.name}", e)
+                            Toast.makeText(this@ProjectBImeService, "Không gửi được ảnh này", Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        shareMedia(share, info)
+                    }
+            }
+        }
+    }
+
+    // Không đánh dấu đã dùng: không biết người dùng có gửi thật trong bảng chia sẻ hay không.
+    private fun shareMedia(prepared: MediaSender.Prepared.Share, info: EditorInfo) {
+        try {
+            mediaSender.share(prepared, info.packageName, this)
+            Toast.makeText(this, "Ô này không nhận ảnh trực tiếp, đã mở chia sẻ", Toast.LENGTH_SHORT).show()
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "Không mở được bảng chia sẻ", e)
+            Toast.makeText(this, "Không gửi được ảnh này", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onMissingMedia(item: MediaItem) {
+        val data = userData ?: return
+        scope.launch { data.media.delete(item) }
+        Toast.makeText(this, "Ảnh không còn, đã xoá khỏi kho", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onOpenStickerSettings() {
+        // CLEAR_TASK: app đang mở ở màn hình khác thì vẫn vào đúng màn hình Sticker và GIF.
+        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
+        intent.putExtra(MediaLinks.EXTRA_ROUTE, MediaLinks.STICKERS_ROUTE)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Log.w(TAG, "Không mở được màn hình sticker", e)
         }
     }
 
@@ -849,6 +979,7 @@ class ProjectBImeService :
             controller.refreshSuggestions()
             observeEmoji(data)
             watchClipboard()
+            watchStickers()
             // syncShortcuts thu thập Flow vô hạn từ Room: chạy coroutine riêng để không chặn observeEmoji và watchClipboard.
             scope.launch {
                 syncShortcuts(data.shortcuts.shortcuts, shortcutExpander::update) { message, e -> Log.w(TAG, message, e) }

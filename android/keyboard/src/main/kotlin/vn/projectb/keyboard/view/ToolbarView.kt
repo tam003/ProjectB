@@ -16,7 +16,7 @@ import vn.projectb.keyboard.R
 enum class ToolbarButton(val icon: String, val description: String, val ready: Boolean) {
     EMOJI("😊", "Biểu tượng cảm xúc", true),
     CLIPBOARD("📋", "Bộ nhớ tạm", true),
-    STICKER("GIF", "Sticker và GIF", false),
+    STICKER("GIF", "Sticker và GIF", true),
     THEME("🎨", "Giao diện", false),
     EDIT("⌶", "Sửa văn bản", true),
     ONE_HANDED("🤏", "Bàn phím một tay", true),

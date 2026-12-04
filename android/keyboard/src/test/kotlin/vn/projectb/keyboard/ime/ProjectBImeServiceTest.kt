@@ -116,6 +116,10 @@ class ProjectBImeServiceTest {
         service.onToolbarButton(vn.projectb.keyboard.view.ToolbarButton.CLIPBOARD)
         root.measure(wSpec, hSpec)
         assertEquals(expected, root.measuredHeight)
+
+        service.onToolbarButton(vn.projectb.keyboard.view.ToolbarButton.STICKER)
+        root.measure(wSpec, hSpec)
+        assertEquals(expected, root.measuredHeight)
     }
 
     private fun findKeyboard(view: View): KeyboardView = when (view) {
