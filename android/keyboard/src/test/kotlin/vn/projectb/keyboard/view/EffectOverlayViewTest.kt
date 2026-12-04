@@ -79,7 +79,7 @@ class EffectOverlayViewTest {
     fun drawsAllSixEffectsAndPreviewBubbleWithoutCrash() {
         var fakeClock = 1_000L
         val overlay = EffectOverlayView(context).apply {
-            clockMs = { fakeClock }
+            clock = EffectOverlayView.Clock { fakeClock }
             setTheme(ResolvedKeyboardTheme.fromSpec(BuiltInThemes.ID_OCEAN, BuiltInThemes.specFor(BuiltInThemes.ID_OCEAN, true)))
             measure(
                 View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
@@ -134,7 +134,7 @@ class EffectOverlayViewTest {
         val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         val activity = activityController.get()
         val overlay = EffectOverlayView(activity).apply {
-            clockMs = { fakeClock }
+            clock = EffectOverlayView.Clock { fakeClock }
         }
         val container = FrameLayout(activity).apply {
             addView(overlay, FrameLayout.LayoutParams(600, 300))
@@ -193,6 +193,70 @@ class EffectOverlayViewTest {
 
         overlay.setEffect(KeyEffectType.NONE)
         assertFalse(overlay.engine.hasActiveEffects)
+    }
+
+    @Test
+    fun visibilityAggregatedFalseAndPausedStopRgbBorderFromReschedulingFrames() {
+        var fakeClock = 2_000L
+        val activityController = Robolectric.buildActivity(Activity::class.java).setup()
+        val activity = activityController.get()
+        val overlay = EffectOverlayView(activity).apply {
+            clock = EffectOverlayView.Clock { fakeClock }
+        }
+        val container = FrameLayout(activity).apply {
+            addView(overlay, FrameLayout.LayoutParams(600, 300))
+        }
+        activity.setContentView(container)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        overlay.setEffect(KeyEffectType.RGB_BORDER)
+        shadowOf(Looper.getMainLooper()).idle()
+        val bmp = Bitmap.createBitmap(600, 300, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        try {
+            // Khi gắn cửa sổ, đang hiển thị và không tạm dừng, onDraw phải hẹn khung hình kế tiếp cho RGB_BORDER.
+            val initialScheduled = overlay.scheduledAnimationFrameCountForTest
+            fakeClock += 16L
+            overlay.draw(canvas)
+            assertEquals(initialScheduled + 1, overlay.scheduledAnimationFrameCountForTest)
+
+            // Khi onVisibilityAggregated(false), onDraw không được hẹn lại khung hình.
+            overlay.onVisibilityAggregated(false)
+            shadowOf(Looper.getMainLooper()).idle()
+            val afterHidden = overlay.scheduledAnimationFrameCountForTest
+            fakeClock += 16L
+            overlay.draw(canvas)
+            assertEquals(afterHidden, overlay.scheduledAnimationFrameCountForTest)
+
+            // Khi hiển thị tổng hợp trở lại nhưng setPaused(true), onDraw cũng không được hẹn lại khung hình.
+            overlay.onVisibilityAggregated(true)
+            overlay.setPaused(true)
+            shadowOf(Looper.getMainLooper()).idle()
+            val afterPaused = overlay.scheduledAnimationFrameCountForTest
+            fakeClock += 16L
+            overlay.draw(canvas)
+            assertEquals(afterPaused, overlay.scheduledAnimationFrameCountForTest)
+
+            // Khi setPaused(false), onDraw phải tiếp tục hẹn khung hình cho RGB_BORDER.
+            overlay.setPaused(false)
+            shadowOf(Looper.getMainLooper()).idle()
+            val afterResumed = overlay.scheduledAnimationFrameCountForTest
+            fakeClock += 16L
+            overlay.draw(canvas)
+            assertEquals(afterResumed + 1, overlay.scheduledAnimationFrameCountForTest)
+
+            // Khi tách khỏi cửa sổ, onDraw không được hẹn lại khung hình.
+            container.removeView(overlay)
+            shadowOf(Looper.getMainLooper()).idle()
+            val afterDetached = overlay.scheduledAnimationFrameCountForTest
+            fakeClock += 16L
+            overlay.draw(canvas)
+            assertEquals(afterDetached, overlay.scheduledAnimationFrameCountForTest)
+        } finally {
+            bmp.recycle()
+            shadowOf(Looper.getMainLooper()).idle()
+            activityController.destroy()
+        }
     }
 
     private fun hasNonTransparentPixel(bmp: Bitmap): Boolean {

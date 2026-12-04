@@ -585,6 +585,89 @@ class BackgroundBitmapCacheTest {
         scope.cancel()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun cacheClearDuringInFlightLoadRetriesAndLoadsOnSetAnimatedRunningTrue() {
+        val gifFile = File(tmp.root, "retry_anim.gif").apply { writeBytes(sampleTwoFrameGifBytes()) }
+        val pngFile = createPngFile("retry_static.png", 200, 100, Color.GREEN)
+        val io = StandardTestDispatcher()
+        val main = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + io)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = io, main = main)
+        val drawable = KeyboardBackgroundDrawable(cache)
+        drawable.setBounds(0, 0, 120, 60)
+
+        val animTheme = ResolvedKeyboardTheme.fromSpec(
+            "custom:retry_anim",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(
+                    type = ThemeBackgroundType.IMAGE,
+                    color = "#FF000000",
+                    imageFile = gifFile.name,
+                    dimAlpha = 0,
+                    animatedImage = true,
+                ),
+            ),
+            imageFile = gifFile,
+            updatedAt = 1L,
+        )
+        drawable.setTheme(animTheme)
+        // TRIM_MEMORY_UI_HIDDEN gọi cache.clear() khi tác vụ giải mã nền động vẫn đang chờ.
+        cache.clear()
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+
+        val animField = KeyboardBackgroundDrawable::class.java.getDeclaredField("animatedDrawable").apply { isAccessible = true }
+        assertNull(animField.get(drawable))
+
+        // Khi bàn phím mở lại, setAnimatedRunning(true) phải tự nạp lại nền động.
+        drawable.setAnimatedRunning(true)
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+
+        val decodedAnim = animField.get(drawable)
+        assertTrue(decodedAnim is AnimatedImageDrawable, "Phải nạp lại AnimatedImageDrawable sau khi clear(), thực tế=$decodedAnim")
+        assertTrue((decodedAnim as AnimatedImageDrawable).isRunning)
+
+        // Kiểm tra tương tự với ảnh tĩnh khi cache.clear() huỷ job giải mã đang bay.
+        drawable.setAnimatedRunning(false)
+        val staticTheme = ResolvedKeyboardTheme.fromSpec(
+            "custom:retry_static",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(
+                    type = ThemeBackgroundType.IMAGE,
+                    color = "#FF000000",
+                    imageFile = pngFile.name,
+                    blurRadius = 0,
+                    dimAlpha = 0,
+                    animatedImage = false,
+                ),
+            ),
+            imageFile = pngFile,
+            updatedAt = 2L,
+        )
+        drawable.setTheme(staticTheme)
+        cache.clear()
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+
+        val bmpField = KeyboardBackgroundDrawable::class.java.getDeclaredField("loadedBitmap").apply { isAccessible = true }
+        assertNull(bmpField.get(drawable))
+
+        drawable.setAnimatedRunning(true)
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+
+        val loadedBmp = bmpField.get(drawable) as? Bitmap
+        assertNotNull(loadedBmp, "Phải nạp lại bitmap tĩnh sau khi clear()")
+        val canvasBitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        drawable.draw(Canvas(canvasBitmap))
+        assertEquals(Color.GREEN, canvasBitmap.getPixel(60, 30))
+
+        canvasBitmap.recycle()
+        scope.cancel()
+    }
+
     private fun sampleTwoFrameGifBytes(): ByteArray =
         "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(
             0x02, 0x00, 0x02, 0x00, 0x80.toByte(), 0x00, 0x00,

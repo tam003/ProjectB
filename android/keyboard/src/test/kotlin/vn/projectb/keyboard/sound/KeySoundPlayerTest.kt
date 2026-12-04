@@ -19,6 +19,7 @@ import vn.projectb.keyboard.R
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -126,6 +127,27 @@ class KeySoundPlayerTest {
         val playbacks = shadowPool.getResourcePlaybacks(R.raw.snd_mech_key)
         assertEquals(2, playbacks.size)
         assertEquals(0.4f, playbacks[1].leftVolume)
+
+        player.release()
+    }
+
+    @Test
+    fun ringerModeTurningSilentBeforeLoadCompleteSuppressesPendingPlayback() {
+        val player = KeySoundPlayer(context)
+        player.play(SoundPack.MECHANICAL, KeySoundKind.STANDARD, volumePercent = 80, enabled = true)
+
+        // Người dùng chuyển máy sang Im lặng trước khi SoundPool giải mã xong mẫu âm.
+        audioManager.ringerMode = AudioManager.RINGER_MODE_SILENT
+        val pool = assertNotNull(player.currentSoundPool)
+        val shadowPool = shadowOf(pool)
+        shadowPool.notifyResourceLoaded(R.raw.snd_mech_key, true)
+
+        assertFalse(shadowPool.wasResourcePlayed(R.raw.snd_mech_key))
+
+        // Khi bật lại chuông Bình thường, mẫu đã đánh dấu nạp xong nên phát ngay ở lần bấm kế tiếp.
+        audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+        player.play(SoundPack.MECHANICAL, KeySoundKind.STANDARD, volumePercent = 70, enabled = true)
+        assertEquals(1, shadowPool.getResourcePlaybacks(R.raw.snd_mech_key).size)
 
         player.release()
     }

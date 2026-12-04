@@ -109,9 +109,24 @@ class KeyboardBackgroundDrawable(
 
     /** Bật/tắt chạy khung hình nền động theo vòng đời hiển thị của bàn phím để tránh hao pin khi ẩn. */
     fun setAnimatedRunning(running: Boolean) {
-        if (animatedRunning == running) return
+        val changed = animatedRunning != running
         animatedRunning = running
-        syncAnimatedPlayback()
+        if (
+            running &&
+            currentTheme?.background?.type == ThemeBackgroundType.IMAGE &&
+            animatedDrawable == null &&
+            loadedBitmap == null &&
+            pendingAnimatedJob?.isActive != true &&
+            pendingJob?.isActive != true
+        ) {
+            // Khôi phục lại yêu cầu giải mã nếu onTrimMemory(TRIM_MEMORY_UI_HIDDEN) đã huỷ tác vụ đang bay trước đó.
+            loadedAnimatedKey = null
+            loadedKey = null
+            updateShaderAndBitmap()
+        }
+        if (changed) {
+            syncAnimatedPlayback()
+        }
     }
 
     override fun setVisible(visible: Boolean, restart: Boolean): Boolean {

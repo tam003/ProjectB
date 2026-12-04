@@ -160,7 +160,8 @@ class KeySoundPlayer(context: Context) {
                 pendingVolume = 0f
             }
         }
-        if (volumeToPlay > 0f) {
+        // Kiểm tra lại chế độ chuông phòng trường hợp người dùng chuyển sang Im lặng/Rung lúc mẫu WAV đang nạp.
+        if (volumeToPlay > 0f && isRingerNormal()) {
             sp.play(sampleId, volumeToPlay, volumeToPlay, 1, 0, 1f)
         }
     }

@@ -574,9 +574,11 @@ private fun ThemeEditorContent(
                         throw t
                     }
                     tempBgPath = file.path
+                    // Đọc lại bản nháp mới nhất từ draftJson để không ghi đè các chỉnh sửa khác thực hiện lúc ghi tệp trên IO.
+                    val latestDraft = ThemeSpec.decodeRaw(draftJson) ?: draft
                     updateDraft(
-                        draft.copy(
-                            background = draft.background.copy(
+                        latestDraft.copy(
+                            background = latestDraft.background.copy(
                                 type = ThemeBackgroundType.IMAGE,
                                 imageFile = KbThemeArchive.BACKGROUND_WEBP,
                                 animatedImage = false,
@@ -621,9 +623,11 @@ private fun ThemeEditorContent(
                             throw t
                         }
                         tempBgPath = file.path
+                        // Đọc lại bản nháp mới nhất từ draftJson để không ghi đè các chỉnh sửa khác thực hiện lúc ghi tệp trên IO.
+                        val latestDraft = ThemeSpec.decodeRaw(draftJson) ?: draft
                         updateDraft(
-                            draft.copy(
-                                background = draft.background.copy(
+                            latestDraft.copy(
+                                background = latestDraft.background.copy(
                                     type = ThemeBackgroundType.IMAGE,
                                     imageFile = imageFileName,
                                     animatedImage = true,

@@ -234,8 +234,7 @@ class ProjectBImeService :
         soundPlayer?.release()
         soundPlayer = null
         themeBackground?.setAnimatedRunning(false)
-        effectOverlay?.clearEffects()
-        effectOverlay?.hideKeyPreview()
+        effectOverlay?.setPaused(true)
         clipboardWatcher.stop()
         headphones.stop()
         stopAwaitingUnlock()
@@ -266,8 +265,7 @@ class ProjectBImeService :
         themePanelJob = null
         themePanelGen++
         lastThemePanelSnapshot = null
-        effectOverlay?.clearEffects()
-        effectOverlay?.hideKeyPreview()
+        effectOverlay?.setPaused(true)
         val effectView = EffectOverlayView(this).also { effectOverlay = it }
         val popupOverlay = PopupOverlayView(this).also { overlay = it }
         val strip = SuggestionStripView(this).also {
@@ -392,6 +390,7 @@ class ProjectBImeService :
         updateAutoCaps()
         render()
         themeBackground?.setAnimatedRunning(true)
+        effectOverlay?.setPaused(false)
         keyboardView?.refreshInsets()
         syncPanelInsets()
     }
@@ -399,14 +398,14 @@ class ProjectBImeService :
     override fun onWindowShown() {
         super.onWindowShown()
         themeBackground?.setAnimatedRunning(true)
+        effectOverlay?.setPaused(false)
         keyboardView?.refreshInsets()
         syncPanelInsets()
     }
 
     override fun onWindowHidden() {
         themeBackground?.setAnimatedRunning(false)
-        effectOverlay?.clearEffects()
-        effectOverlay?.hideKeyPreview()
+        effectOverlay?.setPaused(true)
         super.onWindowHidden()
     }
 
@@ -424,8 +423,7 @@ class ProjectBImeService :
 
     override fun onFinishInputView(finishingInput: Boolean) {
         themeBackground?.setAnimatedRunning(false)
-        effectOverlay?.clearEffects()
-        effectOverlay?.hideKeyPreview()
+        effectOverlay?.setPaused(true)
         overlay?.hide()
         clipboardJob?.cancel()
         clipboardJob = null

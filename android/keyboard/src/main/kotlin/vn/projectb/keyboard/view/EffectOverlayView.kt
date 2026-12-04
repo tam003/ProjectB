@@ -27,17 +27,29 @@ import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
  * Không nhận sự kiện chạm và không tự phóng kích thước khi đo bằng `AT_MOST` để không làm nở cửa sổ IME.
  */
 class EffectOverlayView(context: Context) : View(context) {
+    /** Nguồn thời gian trả `Long` nguyên thủy để `onDraw` không tạo boxing `java.lang.Long` mỗi khung hình. */
+    fun interface Clock {
+        fun uptimeMillis(): Long
+    }
+
     @VisibleForTesting
     internal val engine = KeyEffectEngine()
 
     @VisibleForTesting
-    internal var clockMs: () -> Long = SystemClock::uptimeMillis
+    internal var clock: Clock = Clock(SystemClock::uptimeMillis)
 
     @VisibleForTesting
     internal val isPreviewShowing: Boolean get() = previewLabel != null
 
     @VisibleForTesting
     internal val previewTypefaceForTest get() = previewTextPaint.typeface
+
+    @VisibleForTesting
+    internal val isPausedForTest: Boolean get() = paused
+
+    @VisibleForTesting
+    internal var scheduledAnimationFrameCountForTest: Int = 0
+        private set
 
     private val density = resources.displayMetrics.density
     private var theme = ResolvedKeyboardTheme.default(context)
@@ -83,6 +95,8 @@ class EffectOverlayView(context: Context) : View(context) {
     private var previewKeyTop = 0f
     private var previewKeyRight = 0f
     private var previewKeyBottom = 0f
+    private var aggregatedVisible = true
+    private var paused = false
 
     init {
         refreshPalettes(theme)
@@ -132,7 +146,7 @@ class EffectOverlayView(context: Context) : View(context) {
         bottom: Float,
     ) {
         if (effect == KeyEffectType.NONE) return
-        engine.onKeyPress(effect, cx, cy, left, top, right, bottom, clockMs())
+        engine.onKeyPress(effect, cx, cy, left, top, right, bottom, clock.uptimeMillis())
         invalidate()
     }
 
@@ -166,6 +180,18 @@ class EffectOverlayView(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Tạm dừng/tiếp tục vòng lặp khung hình theo vòng đời cửa sổ IME để tránh vẽ ngầm khi ẩn. */
+    fun setPaused(value: Boolean) {
+        if (paused == value) return
+        paused = value
+        if (value) {
+            clearEffects()
+            hideKeyPreview()
+        } else if (effect == KeyEffectType.RGB_BORDER) {
+            invalidate()
+        }
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         // Tạo sẵn SweepGradient tại đây khi đổi kích thước để onDraw chỉ xoay Matrix, không cấp phát Shader.
@@ -178,10 +204,11 @@ class EffectOverlayView(context: Context) : View(context) {
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
+        aggregatedVisible = isVisible
         if (!isVisible) {
             clearEffects()
             hideKeyPreview()
-        } else if (effect == KeyEffectType.RGB_BORDER) {
+        } else if (!paused && effect == KeyEffectType.RGB_BORDER) {
             invalidate()
         }
     }
@@ -192,8 +219,13 @@ class EffectOverlayView(context: Context) : View(context) {
         super.onDetachedFromWindow()
     }
 
+    override fun postInvalidateOnAnimation() {
+        scheduledAnimationFrameCountForTest++
+        super.postInvalidateOnAnimation()
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val nowMs = clockMs()
+        val nowMs = clock.uptimeMillis()
         val keepAnimating = engine.step(effect, nowMs)
 
         drawGlows(canvas)
@@ -204,8 +236,8 @@ class EffectOverlayView(context: Context) : View(context) {
         }
         drawKeyPreview(canvas)
 
-        // Chỉ hẹn khung hình kế tiếp khi view đang hiện và còn hoạt ảnh đang chạy để tránh hao pin ngầm.
-        if (isShown && keepAnimating) {
+        // Chỉ hẹn khung hình kế tiếp khi view gắn cửa sổ, hiển thị toàn phần, không tạm dừng và còn hoạt ảnh để tránh hao pin ngầm.
+        if (!paused && isAttachedToWindow && isShown && aggregatedVisible && windowVisibility == View.VISIBLE && keepAnimating) {
             postInvalidateOnAnimation()
         }
     }

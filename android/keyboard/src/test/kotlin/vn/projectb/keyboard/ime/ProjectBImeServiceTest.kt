@@ -671,6 +671,7 @@ class ProjectBImeServiceTest {
             assertTrue(anim.isRunning)
 
             val effectOverlay = assertNotNull(findView(EffectOverlayView::class.java, root))
+            assertFalse(effectOverlay.isPausedForTest)
             root.measure(
                 View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(2_000, View.MeasureSpec.AT_MOST),
@@ -682,26 +683,36 @@ class ProjectBImeServiceTest {
 
             service.onFinishInputView(true)
             assertFalse(anim.isRunning)
+            assertTrue(effectOverlay.isPausedForTest)
             assertFalse(effectOverlay.engine.hasActiveEffects)
             assertFalse(effectOverlay.isPreviewShowing)
 
             service.onWindowShown()
             assertTrue(anim.isRunning)
+            assertFalse(effectOverlay.isPausedForTest)
 
             tapKey(keyboard, MotionEvent.ACTION_DOWN, 250f, 27f)
             service.onWindowHidden()
             assertFalse(anim.isRunning)
+            assertTrue(effectOverlay.isPausedForTest)
             assertFalse(effectOverlay.engine.hasActiveEffects)
             assertFalse(effectOverlay.isPreviewShowing)
 
             // Tạo lại input view phải dừng nền động cũ trước khi thay thế.
             service.onWindowShown()
             assertTrue(anim.isRunning)
-            service.onCreateInputView()
+            assertFalse(effectOverlay.isPausedForTest)
+            val nextRoot = service.onCreateInputView() as ViewGroup
             assertFalse(anim.isRunning)
+            assertTrue(effectOverlay.isPausedForTest)
+
+            val nextOverlay = assertNotNull(findView(EffectOverlayView::class.java, nextRoot))
+            assertFalse(nextOverlay.isPausedForTest)
         } finally {
             controller.destroy()
         }
+        val overlayAfterDestroy = ProjectBImeService::class.java.getDeclaredField("effectOverlay").apply { isAccessible = true }.get(service) as? EffectOverlayView
+        assertTrue(overlayAfterDestroy?.isPausedForTest == true)
     }
 
     private fun tapKey(keyboard: KeyboardView, action: Int, x: Float, y: Float) {
