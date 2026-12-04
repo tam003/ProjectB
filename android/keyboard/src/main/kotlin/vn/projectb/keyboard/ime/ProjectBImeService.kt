@@ -205,7 +205,19 @@ class ProjectBImeService :
             addView(toggle, LinearLayout.LayoutParams(barHeight, barHeight))
             addView(topContent, LinearLayout.LayoutParams(0, wrap, 1f))
         }
-        val bodyFrame = FrameLayout(this).apply { addView(keyboard, FrameLayout.LayoutParams(match, wrap)) }
+        val bodyFrame = object : FrameLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                // Đo bàn phím trước rồi ép bảng emoji/bộ nhớ tạm đúng chiều cao đó, tránh RecyclerView nở theo AT_MOST.
+                measureChildWithMargins(keyboard, widthMeasureSpec, 0, heightMeasureSpec, 0)
+                val wSpec = MeasureSpec.makeMeasureSpec(keyboard.measuredWidth, MeasureSpec.EXACTLY)
+                val hSpec = MeasureSpec.makeMeasureSpec(keyboard.measuredHeight, MeasureSpec.EXACTLY)
+                for (i in 0 until childCount) {
+                    val child = getChildAt(i)
+                    if (child !== keyboard && child.visibility != GONE) child.measure(wSpec, hSpec)
+                }
+                setMeasuredDimension(keyboard.measuredWidth, keyboard.measuredHeight)
+            }
+        }.apply { addView(keyboard, FrameLayout.LayoutParams(match, wrap)) }
         body = bodyFrame
         // View cũ (trước khi đổi cấu hình) đã bỏ: bảng tạo lại khi mở.
         emojiPanel = null

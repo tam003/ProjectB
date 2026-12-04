@@ -94,6 +94,30 @@ class ProjectBImeServiceTest {
         assertEquals(dp(40), measuredHeight(SuggestionStripView(context)))
     }
 
+    // Cửa sổ IME đo view gốc bằng AT_MOST (chiều cao màn hình): PopupOverlayView (MATCH_PARENT) không được nở hết
+    // chiều cao đó qua View.getDefaultSize, kéo theo cả bàn phím lên đỉnh màn hình.
+    @Test
+    fun inputViewDoesNotExpandToAtMostWindowHeight() {
+        val service = Robolectric.buildService(ProjectBImeService::class.java).create().get()
+        val root = service.onCreateInputView() as ViewGroup
+        findKeyboard(root).currentNavInset = { 0 }
+        val wSpec = View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY)
+        val hSpec = View.MeasureSpec.makeMeasureSpec(2_000, View.MeasureSpec.AT_MOST)
+        root.measure(wSpec, hSpec)
+        val expected = dp(40 + 4 * 54)
+        assertEquals(expected, root.measuredHeight)
+        val overlay = root.getChildAt(root.childCount - 1)
+        assertEquals(expected, overlay.measuredHeight)
+
+        service.onToolbarButton(vn.projectb.keyboard.view.ToolbarButton.EMOJI)
+        root.measure(wSpec, hSpec)
+        assertEquals(expected, root.measuredHeight)
+
+        service.onToolbarButton(vn.projectb.keyboard.view.ToolbarButton.CLIPBOARD)
+        root.measure(wSpec, hSpec)
+        assertEquals(expected, root.measuredHeight)
+    }
+
     private fun findKeyboard(view: View): KeyboardView = when (view) {
         is KeyboardView -> view
         is ViewGroup -> (0 until view.childCount).firstNotNullOf { runCatching { findKeyboard(view.getChildAt(it)) }.getOrNull() }

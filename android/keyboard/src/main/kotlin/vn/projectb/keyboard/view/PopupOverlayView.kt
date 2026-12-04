@@ -37,6 +37,14 @@ class PopupOverlayView(context: Context) : View(context) {
 
     val isShowing: Boolean get() = layout != null
 
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Cha (FrameLayout gốc của IME) là WRAP_CONTENT nên đo lượt đầu bằng AT_MOST: dùng getDefaultSize sẽ nở hết
+        // màn hình và kéo cả cửa sổ IME theo. Chỉ nhận kích thước khi cha đã chốt EXACTLY ở lượt đo MATCH_PARENT.
+        val w = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(widthMeasureSpec) else 0
+        val h = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(heightMeasureSpec) else 0
+        setMeasuredDimension(w, h)
+    }
+
     @VisibleForTesting
     internal val labels: List<String>? get() = layout?.labels
 
