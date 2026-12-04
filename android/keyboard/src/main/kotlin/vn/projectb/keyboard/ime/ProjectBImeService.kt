@@ -221,6 +221,12 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
     }
 
+    override fun onPopupCharacter(key: KeySpec, text: String) = Unit
+
+    override fun onCursorSwipe(steps: Int) = Unit
+
+    override fun onDeleteWordSwipe() = Unit
+
     override fun onSuggestionPicked(suggestion: Suggestion) {
         try {
             controller.onSuggestionPicked(suggestion)

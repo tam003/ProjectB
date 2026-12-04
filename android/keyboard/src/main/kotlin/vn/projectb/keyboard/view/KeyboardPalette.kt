@@ -11,6 +11,7 @@ internal data class KeyboardPalette(
     val pressed: Int,
     val text: Int,
     val accent: Int,
+    val hint: Int,
 ) {
     companion object {
         val LIGHT = KeyboardPalette(
@@ -21,6 +22,7 @@ internal data class KeyboardPalette(
             pressed = 0xFFB0B5BC.toInt(),
             text = 0xFF202124.toInt(),
             accent = 0xFF8AB4F8.toInt(),
+            hint = 0xFF5F6368.toInt(),
         )
 
         val DARK = KeyboardPalette(
@@ -32,6 +34,7 @@ internal data class KeyboardPalette(
             pressed = 0xFF5F6368.toInt(),
             text = 0xFFE8EAED.toInt(),
             accent = 0xFF1A73E8.toInt(),
+            hint = 0xFF9AA0A6.toInt(),
         )
 
         fun of(context: Context): KeyboardPalette {
