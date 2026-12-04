@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
 import vn.projectb.keyboard.ime.ProjectBImeService
+import vn.projectb.keyboard.media.MediaLinks
 
 class MainActivity : ComponentActivity() {
     private var setupStep by mutableStateOf(SetupStep.ENABLE)
@@ -31,6 +32,7 @@ class MainActivity : ComponentActivity() {
         val repository = SettingsRepository.get(this)
         // Activity của app chỉ chạy sau khi máy đã mở khoá, nên mở CSDL học từ ở đây là an toàn.
         val userData = UserData.get(this)
+        val startRoute = MediaLinks.allowedRoute(intent?.getStringExtra(MediaLinks.EXTRA_ROUTE))
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) {
@@ -42,6 +44,7 @@ class MainActivity : ComponentActivity() {
                             openImeSettings = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
                             showImePicker = { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() },
                         ),
+                        startRoute = startRoute,
                     )
                 }
             }

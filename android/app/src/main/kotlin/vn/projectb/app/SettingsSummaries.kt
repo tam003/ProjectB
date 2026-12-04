@@ -1,6 +1,7 @@
 package vn.projectb.app
 
 import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.MediaImporter
 import vn.projectb.data.OneHanded
 import vn.projectb.vietnamese.InputMethod
 
@@ -36,6 +37,21 @@ internal object SettingsSummaries {
         if (!s.clipboardEnabled) return "Tắt"
         val expiry = if (s.clipboardExpiryMinutes == 0) "không tự xoá" else "tự xoá sau ${expiryLabel(s.clipboardExpiryMinutes)}"
         return "${s.clipboardMaxItems} mục, $expiry"
+    }
+
+    fun media(count: Int): String = if (count == 0) "Chưa có mục nào" else "$count mục"
+
+    fun importResult(r: MediaImporter.Result): String {
+        val reasons = buildList {
+            if (r.tooLarge > 0) add("quá lớn")
+            if (r.unreadable > 0) add("không đọc được")
+        }
+        return buildList {
+            add("Đã thêm ${r.added}")
+            if (r.duplicates > 0) add("${r.duplicates} ảnh đã có trong kho")
+            val skipped = r.tooLarge + r.unreadable
+            if (skipped > 0) add("bỏ qua $skipped (${reasons.joinToString(", ")})")
+        }.joinToString(", ")
     }
 
     fun oneHandedLabel(mode: OneHanded): String = when (mode) {

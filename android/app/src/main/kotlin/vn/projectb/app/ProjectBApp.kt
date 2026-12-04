@@ -8,15 +8,22 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import vn.projectb.data.MediaImporter
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
 
@@ -28,10 +35,14 @@ fun ProjectBApp(
     repository: SettingsRepository,
     userData: UserData,
     actions: AppActions,
+    startRoute: String? = null,
     navController: NavHostController = rememberNavController(),
 ) {
     val loaded by repository.settings.collectAsState(initial = null)
     val shortcuts by userData.shortcuts.shortcuts.collectAsState(initial = emptyMap())
+    val mediaCount by userData.media.count.collectAsState(initial = 0)
+    val appContext = LocalContext.current.applicationContext
+    val importer = remember(userData) { MediaImporter(appContext.contentResolver, userData.media) }
     val editor = rememberSettingsEditor(repository)
     val back: () -> Unit = { navController.navigateUp() }
     // launchSingleTop: bấm nhanh hai lần vào một mục không mở hai màn hình chồng nhau.
@@ -40,7 +51,7 @@ fun ProjectBApp(
     // Ngoài cùng là Column chứ không phải Scaffold: mỗi màn hình có Scaffold riêng, lồng nhau sẽ chừa thanh hệ thống hai lần.
     Column(Modifier.fillMaxSize()) {
         NavHost(navController, startDestination = Routes.SETTINGS, modifier = Modifier.weight(1f)) {
-            composable(Routes.SETTINGS) { HomeScreen(setupStep, loaded, shortcuts.size, actions, open) }
+            composable(Routes.SETTINGS) { HomeScreen(setupStep, loaded, shortcuts.size, mediaCount, actions, open) }
             composable(Routes.THEMES) { ThemesPlaceholder() }
             composable(Routes.TRY) { TryScreen(back) }
             composable(Routes.PRIVACY) { PrivacyScreen(userData, back) }
@@ -53,8 +64,18 @@ fun ProjectBApp(
             composable(Routes.SUGGESTIONS) { loaded?.let { SuggestionsScreen(it, editor, back) } }
             composable(Routes.SHORTCUTS) { loaded?.let { ShortcutScreen(it, editor, userData.shortcuts, back) } }
             composable(Routes.CLIPBOARD) { loaded?.let { ClipboardScreen(it, editor, back) } }
+            composable(Routes.STICKERS) { StickerScreen(userData.media, importer, back) }
         }
         if (SHOW_THEME_TAB) BottomTabs(navController)
+    }
+
+    // Bàn phím mở app kèm route (kho trống → "Mở app để nhập"): vào thẳng màn hình đó một lần, xoay màn hình sau khi quay lại không nhảy lại.
+    var startRouteHandled by rememberSaveable(startRoute) { mutableStateOf(false) }
+    LaunchedEffect(startRoute) {
+        if (startRoute != null && !startRouteHandled) {
+            startRouteHandled = true
+            open(startRoute)
+        }
     }
 }
 

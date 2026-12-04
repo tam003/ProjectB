@@ -1,5 +1,7 @@
 package vn.projectb.app
 
+import vn.projectb.keyboard.media.MediaLinks
+
 object Routes {
     const val SETTINGS = "settings"
     const val THEMES = "themes"
@@ -10,6 +12,7 @@ object Routes {
     const val SUGGESTIONS = "settings/suggestions"
     const val SHORTCUTS = "settings/shortcuts"
     const val CLIPBOARD = "settings/clipboard"
+    const val STICKERS = MediaLinks.STICKERS_ROUTE
     const val PRIVACY = "settings/privacy"
     const val ABOUT = "settings/about"
     const val TRY = "try"

@@ -5,11 +5,17 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
@@ -20,6 +26,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import vn.projectb.data.MediaItem
+import vn.projectb.data.MediaKind
+import vn.projectb.data.MediaSource
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
 import vn.projectb.vietnamese.InputMethod
@@ -50,13 +59,17 @@ class ProjectBAppTest {
         }
     }
 
-    private fun show(step: SetupStep = SetupStep.DONE) {
+    private fun show(step: SetupStep = SetupStep.DONE, startRoute: String? = null) {
         val repository = SettingsRepository.get(context)
         val userData = UserData.get(context)
         compose.setContent {
-            MaterialTheme { ProjectBApp(step, repository, userData, AppActions(openImeSettings = {}, showImePicker = {})) }
+            MaterialTheme {
+                ProjectBApp(step, repository, userData, AppActions(openImeSettings = {}, showImePicker = {}), startRoute = startRoute)
+            }
         }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Bố cục bàn phím").fetchSemanticsNodes().isNotEmpty() }
+        if (startRoute == null) {
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Bố cục bàn phím").fetchSemanticsNodes().isNotEmpty() }
+        }
     }
 
     @Test
@@ -90,5 +103,67 @@ class ProjectBAppTest {
         compose.onNodeWithText("Phím").performClick()
         compose.onNodeWithText("Kiểu gõ VNI dùng số để bỏ dấu nên luôn có hàng số").assertExists()
         compose.onNodeWithText("Hàng số trên bàn phím chữ").assertIsNotEnabled()
+    }
+
+    @Test
+    fun homeShowsStickerRowAndOpensItsScreen() {
+        show()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Sticker và GIF"))
+        compose.onNodeWithText("Chưa có mục nào").assertExists()
+        compose.onNodeWithText("Sticker và GIF").performClick()
+        compose.onNodeWithText("Nhập từ máy").assertExists()
+        compose.onNodeWithText("Chưa có mục nào.").assertExists()
+    }
+
+    @Test
+    fun keyboardLinkOpensStickerScreenDirectly() {
+        show(startRoute = Routes.STICKERS)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Nhập từ máy").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Quay lại").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Bố cục bàn phím").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun keyboardLinkDoesNotReopenAfterBackAndRestore() {
+        val restoration = StateRestorationTester(compose)
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        restoration.setContent {
+            MaterialTheme {
+                ProjectBApp(SetupStep.DONE, repository, userData, AppActions(openImeSettings = {}, showImePicker = {}), startRoute = Routes.STICKERS)
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Nhập từ máy").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Quay lại").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Bố cục bàn phím").fetchSemanticsNodes().isNotEmpty() }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithText("Bố cục bàn phím").assertExists()
+        compose.onNodeWithText("Nhập từ máy").assertDoesNotExist()
+    }
+
+    @Test
+    fun stickerScreenShowsMissingIconAndDeletesOnLongPress() {
+        runBlocking {
+            UserData.get(context).media.add(
+                MediaItem(
+                    kind = MediaKind.STICKER,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = "missing.webp",
+                    mime = "image/webp",
+                    width = 100,
+                    height = 100,
+                    sizeBytes = 100,
+                    sha256 = "abc123",
+                    addedAt = 1L,
+                ),
+            )
+        }
+        show(startRoute = Routes.STICKERS)
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("⚠").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Sticker").performTouchInput { longClick() }
+        compose.onNodeWithText("Xoá ảnh này khỏi kho?").assertExists()
+        compose.onNodeWithText("Xoá").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Chưa có mục nào.").fetchSemanticsNodes().isNotEmpty() }
     }
 }

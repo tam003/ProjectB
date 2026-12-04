@@ -19,6 +19,7 @@ fun HomeScreen(
     setupStep: SetupStep,
     settings: KeyboardSettings?,
     shortcutCount: Int,
+    mediaCount: Int,
     actions: AppActions,
     navigate: (String) -> Unit,
 ) {
@@ -50,6 +51,7 @@ fun HomeScreen(
                 }
                 item { SectionHeader("Tiện ích") }
                 item { SettingsRow(AppIcons.clipboard, "Bộ nhớ tạm", SettingsSummaries.clipboard(settings)) { navigate(Routes.CLIPBOARD) } }
+                item { SettingsRow(AppIcons.stickers, "Sticker và GIF", SettingsSummaries.media(mediaCount)) { navigate(Routes.STICKERS) } }
             }
             item { SectionHeader("Quyền riêng tư") }
             item { SettingsRow(AppIcons.privacy, "Dữ liệu và quyền riêng tư", "Xoá dữ liệu đã học, xoá bộ nhớ tạm") { navigate(Routes.PRIVACY) } }

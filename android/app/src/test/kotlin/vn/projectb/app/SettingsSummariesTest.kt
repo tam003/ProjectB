@@ -1,6 +1,7 @@
 package vn.projectb.app
 
 import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.MediaImporter
 import vn.projectb.data.OneHanded
 import vn.projectb.vietnamese.InputMethod
 import kotlin.test.Test
@@ -50,5 +51,24 @@ class SettingsSummariesTest {
         assertEquals("50 mục, tự xoá sau 1 giờ", SettingsSummaries.clipboard(defaults))
         assertEquals("50 mục, không tự xoá", SettingsSummaries.clipboard(defaults.copy(clipboardExpiryMinutes = 0)))
         assertEquals("Tắt", SettingsSummaries.clipboard(defaults.copy(clipboardEnabled = false)))
+    }
+
+    @Test
+    fun mediaCount() {
+        assertEquals("Chưa có mục nào", SettingsSummaries.media(0))
+        assertEquals("12 mục", SettingsSummaries.media(12))
+    }
+
+    @Test
+    fun importResultLine() {
+        assertEquals("Đã thêm 3", SettingsSummaries.importResult(MediaImporter.Result(added = 3)))
+        assertEquals(
+            "Đã thêm 5, bỏ qua 2 (quá lớn)",
+            SettingsSummaries.importResult(MediaImporter.Result(added = 5, tooLarge = 2)),
+        )
+        assertEquals(
+            "Đã thêm 0, 1 ảnh đã có trong kho, bỏ qua 2 (quá lớn, không đọc được)",
+            SettingsSummaries.importResult(MediaImporter.Result(duplicates = 1, tooLarge = 1, unreadable = 1)),
+        )
     }
 }
