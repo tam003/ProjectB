@@ -1,7 +1,7 @@
 # Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
 
 - Ngày: 2026-12-03
-- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím), M2 (M2a: gợi ý từ, tự sửa, gõ tắt, học từ; M2b: nhấn giữ phím, cử chỉ, emoji, clipboard), M3 (app cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím — ngày 2026-12-04, nhánh `feat/m3-settings-layout`, xem [spec M3](2026-12-04-m3-settings-layout-design.md)) và M6a (gửi GIF và sticker nhập từ máy — ngày 2026-12-04, nhánh `feat/m6a-sticker-gif`, xem [spec M6a](2026-12-04-m6a-sticker-gif-send-design.md)) đã hoàn tất; tiếp theo là M4
+- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím), M2 (M2a: gợi ý từ, tự sửa, gõ tắt, học từ; M2b: nhấn giữ phím, cử chỉ, emoji, clipboard), M3 (app cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím — ngày 2026-12-04, nhánh `feat/m3-settings-layout`, xem [spec M3](2026-12-04-m3-settings-layout-design.md)), M6a (gửi GIF và sticker nhập từ máy — ngày 2026-12-04, nhánh `feat/m6a-sticker-gif`, xem [spec M6a](2026-12-04-m6a-sticker-gif-send-design.md)) và M4a (chủ đề có sẵn, lõi theme, `.kbtheme`, trình tạo theme — ngày 2026-12-04, nhánh `feat/m4a-themes`, xem [spec M4a](2026-12-04-m4a-themes-design.md), chờ kiểm thử tay trên emulator/máy thật) đã hoàn tất; tiếp theo là M4b
 - Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
 
 ## 1. Mục tiêu
@@ -102,13 +102,13 @@ Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn
 ### 5.3 Cài đặt
 
 App cài đặt dùng Navigation Compose, chia thành danh sách mục có mô tả tóm tắt và các màn hình con (chi tiết ở [spec M3](2026-12-04-m3-settings-layout-design.md)):
-- **Bàn phím:** Bố cục bàn phím (khung xem trước thật, chiều cao, cỡ chữ, khoảng cách phím, chế độ một tay), Phím (hàng số, ký tự ở góc phím, thời gian nhấn giữ), Âm thanh và rung (công tắc rung khi gõ; âm thanh sang M4).
+- **Bàn phím:** Bố cục bàn phím (khung xem trước thật theo chủ đề đang dùng, chiều cao, cỡ chữ, khoảng cách phím, chế độ một tay), Phím (hàng số, ký tự ở góc phím, thời gian nhấn giữ), Âm thanh và rung (công tắc rung khi gõ; âm thanh sang M4b).
 - **Kiểu gõ:** Kiểu gõ (Telex/VNI/VIQR và tuỳ chọn), Gợi ý và tự sửa, Gõ tắt.
 - **Tiện ích:** Bộ nhớ tạm, Sticker và GIF (đã có từ M6a).
 - **Quyền riêng tư:** Dữ liệu và quyền riêng tư (xoá dữ liệu đã học, xoá bộ nhớ tạm giữ mục đã ghim).
 - **Khác:** Giới thiệu và giấy phép (phiên bản và các tệp `NOTICE.txt`/LICENSE).
 - Nút **Gõ thử** trên thanh trên cùng mở màn hình thử 5 loại ô nhập (chữ thường, mật khẩu, số, số điện thoại, và ô nhận ảnh từ bảng sticker).
-- Khung thanh tab dưới (Chủ đề / Cài đặt) dựng sẵn nhưng ẩn ở M3 (`SHOW_THEME_TAB = false`), bật lại ở M4.
+- Thanh tab dưới (Chủ đề / Cài đặt) đã bật ở M4a (`SHOW_THEME_TAB = true`), chỉ hiển thị ở hai màn hình gốc và tự ẩn ở các màn hình con.
 
 Cài đặt lưu bằng DataStore (vùng device-protected cho Direct Boot). IME theo dõi qua Flow nên thay đổi có hiệu lực ngay.
 
@@ -118,17 +118,17 @@ Cài đặt lưu bằng DataStore (vùng device-protected cho Direct Boot). IME 
 
 ## 6. Theme, hiệu ứng, âm thanh
 
-- **Một theme gồm:**
-  - nền: màu, gradient, hoặc ảnh có làm mờ và chỉnh độ tối;
+- **Một theme gồm** *(đã làm phần tĩnh ở M4a; hiệu ứng và âm thanh ở M4b)*:
+  - nền: màu, gradient, hoặc ảnh có làm mờ (Stack Blur thuần Kotlin) và chỉnh độ tối;
   - phím: màu, độ trong, bo góc, viền, bóng;
-  - màu chữ, màu phím chức năng, màu popup;
-  - font (đóng gói vài font giấy phép mở);
-  - hiệu ứng bấm phím và bộ âm thanh.
-- **Theme có sẵn:** Sáng, Tối, Material You (Android 12+, lấy màu từ hình nền), vài theme màu. Có tuỳ chọn ghép cặp theme sáng/tối theo chế độ hệ thống.
-- **`.kbtheme`:** file zip gồm `theme.json` (có `formatVersion`) và ảnh. Một định dạng dùng chung cho theme tải từ server, theme tự tạo, và xuất/nhập để chia sẻ.
-- **Trình tạo theme:** có xem trước bàn phím cập nhật trực tiếp.
-- **Hiệu ứng:** popup phím, gợn sóng, hạt bay (sao, tim, tuyết), phím sáng lên, viền RGB chạy màu. Nền động (GIF/WebP) có cảnh báo tốn pin. Vẽ trên lớp phủ, dùng object pool.
-- **Âm thanh:** vài bộ âm gõ phím (tự làm hoặc CC0) cùng âm của hệ thống, chỉnh âm lượng (dời sang M4 làm cùng chủ đề).
+  - màu chữ, màu phím chức năng, màu popup, màu thanh trên cùng;
+  - font (đóng gói 4 bộ font SIL OFL 1.1 hỗ trợ đủ tiếng Việt: Be Vietnam Pro, Nunito, Lora, JetBrains Mono);
+  - hiệu ứng bấm phím và bộ âm thanh *(M4b)*.
+- **Theme có sẵn** *(đã xong ở M4a)*: 2 chủ đề tự thích nghi (Mặc định theo máy, Material You Android 12+) và 8 chủ đề màu/gradient cố định. Chọn chạm là áp ngay, kèm công tắc ghép cặp Sáng/Tối riêng và bảng chọn nhanh 🎨 ngay trên bàn phím (`Panel.THEME`).
+- **`.kbtheme`** *(đã xong ở M4a)*: file zip gồm `theme.json` (`formatVersion = 1`, `ignoreUnknownKeys = true` sẵn cho M4b) và ảnh nền `background.webp`. Xuất (lưu vào máy hoặc chia sẻ) và nhập an toàn (chống Zip Slip, giới hạn dung lượng thực). Bảng Room `custom_theme` (CSDL v4) và thư mục `filesDir/themes/`.
+- **Trình tạo theme** *(đã xong ở M4a)*: khung xem trước `KeyboardView` + `PopupOverlayView` ghim đầu màn hình (Chữ / Ký hiệu / Popup), cắt ảnh pan/zoom, chọn màu Swatch + HSV + HEX kèm gợi ý tương phản.
+- **Hiệu ứng** *(M4b)*: popup phím, gợn sóng, hạt bay (sao, tim, tuyết), phím sáng lên, viền RGB chạy màu. Nền động (GIF/WebP) có cảnh báo tốn pin. Vẽ trên lớp phủ, dùng object pool.
+- **Âm thanh** *(M4b)*: vài bộ âm gõ phím (tự làm hoặc CC0) cùng âm của hệ thống, chỉnh âm lượng.
 - **Rung:** ở M3 có công tắc bật/tắt rung khi gõ theo kiểu rung mặc định của hệ thống; chỉnh độ mạnh và thời gian (`VibrationEffect`) để sau nếu cần.
 
 ## 7. Sticker/GIF trên máy
@@ -216,7 +216,8 @@ Mỗi mốc có kế hoạch, code và kiểm tra riêng.
 | M2 | Gợi ý và tự sửa, gõ tắt, nhấn giữ ra ký tự phụ, cử chỉ, emoji, clipboard (**đã xong M2a + M2b trên `main`**) |
 | M3 | App cài đặt mới, bố cục bàn phím, bàn phím số, rung, TalkBack đọc phím (**đã xong trên nhánh `feat/m3-settings-layout`**) |
 | M6a | Gửi GIF và sticker nhập từ máy (làm trước M4; **đã xong trên nhánh `feat/m6a-sticker-gif`**) |
-| M4 | Chủ đề có sẵn, trình tạo theme, `.kbtheme`, hiệu ứng và âm thanh khi gõ |
+| M4a | Chủ đề có sẵn (10 chủ đề gồm Material You), lõi theme động, 4 font mở, bảng chọn nhanh 🎨, `.kbtheme` xuất/nhập, tab Chủ đề & trình tạo theme (**đã xong mã & kiểm thử tự động trên nhánh `feat/m4a-themes`, chờ kiểm tay trên emulator/máy thật**) |
+| M4b | Hiệu ứng khi gõ (popup nảy, gợn sóng, hạt bay, phím sáng, viền RGB), nền động GIF/WebP, âm thanh khi gõ |
 | M5 | Module `keyboard` trong tam003 (làm song song với M1–M4 được) |
 | M6 | Sticker/GIF trên app: kho cá nhân, nhập ảnh, tải về, bảng trên bàn phím, cửa hàng |
 
