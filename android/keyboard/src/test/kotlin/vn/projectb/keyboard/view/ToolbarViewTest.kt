@@ -48,7 +48,7 @@ class ToolbarViewTest {
         val provider = toolbar.accessibility.getAccessibilityNodeProvider(toolbar)!!
         assertEquals("Biểu tượng cảm xúc", provider.createAccessibilityNodeInfo(0)!!.contentDescription)
         assertEquals("Sticker và GIF", provider.createAccessibilityNodeInfo(2)!!.contentDescription)
-        assertEquals("Giao diện (sắp có)", provider.createAccessibilityNodeInfo(3)!!.contentDescription)
+        assertEquals("Giao diện", provider.createAccessibilityNodeInfo(3)!!.contentDescription)
         assertTrue(provider.performAction(1, AccessibilityNodeInfoCompat.ACTION_CLICK, null))
         assertEquals(listOf(ToolbarButton.CLIPBOARD), picked)
     }

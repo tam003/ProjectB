@@ -13,7 +13,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowToast
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
 import vn.projectb.keyboard.layout.KeySpec
@@ -23,6 +22,7 @@ import vn.projectb.keyboard.view.EmojiSearchBar
 import vn.projectb.keyboard.view.EmojiTab
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.SuggestionStripView
+import vn.projectb.keyboard.view.ThemePanelView
 import vn.projectb.keyboard.view.ToolbarButton
 import vn.projectb.keyboard.view.ToolbarToggleView
 import vn.projectb.keyboard.view.ToolbarView
@@ -144,9 +144,12 @@ class ProjectBImeServicePanelsTest {
     }
 
     @Test
-    fun unfinishedButtonsOnlySayComingSoon() {
+    fun themePanelReplacesKeysAndAbcReturns() {
         service.onToolbarButton(ToolbarButton.THEME)
-        assertEquals("Giao diện: sắp có", ShadowToast.getTextOfLatestToast())
+        assertEquals(View.VISIBLE, visibility<ThemePanelView>())
+        assertEquals(View.INVISIBLE, visibility<KeyboardView>())
+        service.onAlphabet()
+        assertEquals(View.GONE, visibility<ThemePanelView>())
         assertEquals(View.VISIBLE, visibility<KeyboardView>())
     }
 

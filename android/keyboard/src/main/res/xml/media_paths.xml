@@ -2,4 +2,5 @@
 <paths>
     <files-path name="media" path="media/" />
     <cache-path name="send" path="send/" />
+    <cache-path name="themes" path="themes/" />
 </paths>

@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Paint
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.SystemClock
 import android.text.InputType
 import android.util.Log
@@ -20,6 +21,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.core.os.UserManagerCompat
 import androidx.core.view.inputmethod.EditorInfoCompat
@@ -36,12 +38,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.ClipboardPolicy
+import vn.projectb.data.CustomThemeEntity
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaStorage
 import vn.projectb.data.OneHanded
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.ThemeSlot
 import vn.projectb.data.UserData
 import vn.projectb.keyboard.R
 import vn.projectb.keyboard.clipboard.ClipboardCapture
@@ -67,6 +72,10 @@ import vn.projectb.keyboard.layout.Page
 import vn.projectb.keyboard.media.MediaLinks
 import vn.projectb.keyboard.media.MediaSender
 import vn.projectb.keyboard.media.ThumbnailCache
+import vn.projectb.keyboard.theme.BackgroundBitmapCache
+import vn.projectb.keyboard.theme.KeyboardBackgroundDrawable
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
+import vn.projectb.keyboard.theme.ThemeResolver
 import vn.projectb.keyboard.view.ClipboardPanelView
 import vn.projectb.keyboard.view.EmojiPanelView
 import vn.projectb.keyboard.view.EmojiSearchBar
@@ -74,6 +83,8 @@ import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.PopupOverlayView
 import vn.projectb.keyboard.view.StickerPanelView
 import vn.projectb.keyboard.view.SuggestionStripView
+import vn.projectb.keyboard.view.ThemePanelEntry
+import vn.projectb.keyboard.view.ThemePanelView
 import vn.projectb.keyboard.view.ToolbarButton
 import vn.projectb.keyboard.view.ToolbarToggleView
 import vn.projectb.keyboard.view.ToolbarView
@@ -92,9 +103,10 @@ class ProjectBImeService :
     EmojiPanelView.Listener,
     EmojiSearchBar.Listener,
     ClipboardPanelView.Listener,
-    StickerPanelView.Listener {
+    StickerPanelView.Listener,
+    ThemePanelView.Listener {
     /** Thứ đang chiếm chỗ vùng phím. */
-    private enum class Panel { KEYBOARD, EMOJI, CLIPBOARD, STICKER }
+    private enum class Panel { KEYBOARD, EMOJI, CLIPBOARD, STICKER, THEME }
 
     // Lỗi lọt khỏi coroutine (đọc/ghi cài đặt) chỉ được ghi log: để nó lên luồng chính là sập cả bàn phím.
     // Main: RoomUserStore.load phải quay lại luồng chính, nơi mọi lần đọc/ghi bộ nhớ đệm của nó diễn ra.
@@ -140,6 +152,19 @@ class ProjectBImeService :
     private var emojiPanel: EmojiPanelView? = null
     private var clipboardPanel: ClipboardPanelView? = null
     private var stickerPanel: StickerPanelView? = null
+    private var themePanel: ThemePanelView? = null
+    private var contentColumn: LinearLayout? = null
+    private var themeBackground: KeyboardBackgroundDrawable? = null
+    private var backgroundCache: BackgroundBitmapCache? = null
+    private var customThemes: List<CustomThemeEntity> = emptyList()
+    private var themeJob: Job? = null
+    private var currentTheme: ResolvedKeyboardTheme? = null
+    private var lastSystemDark: Boolean? = null
+
+    @get:VisibleForTesting
+    internal val currentThemeForTest: ResolvedKeyboardTheme
+        get() = currentTheme ?: ResolvedKeyboardTheme.default(this)
+
     private var catalog: EmojiCatalog? = null
     private var catalogJob: Job? = null
     private var clipboardJob: Job? = null
@@ -187,6 +212,7 @@ class ProjectBImeService :
         headphones.stop()
         stopAwaitingUnlock()
         thumbnails?.clear()
+        backgroundCache?.clear()
         scope.cancel()
         super.onDestroy()
     }
@@ -195,6 +221,7 @@ class ProjectBImeService :
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             thumbnails?.clear()
+            backgroundCache?.clear()
         }
     }
 
@@ -226,6 +253,8 @@ class ProjectBImeService :
             it.listener = this
             it.popupOverlay = popupOverlay
             it.onNavigationInsetChanged = { syncPanelInsets() }
+            // Nền liền mạch do column vẽ qua themeBackground để ảnh/gradient nối suốt từ thanh trên xuống hết phím.
+            it.drawOwnBackground = false
             keyboardView = it
         }
         val barHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
@@ -259,15 +288,22 @@ class ProjectBImeService :
         emojiPanel = null
         clipboardPanel = null
         stickerPanel = null
+        themePanel = null
         thumbnails?.clear()
+        backgroundCache?.clear()
+        val bgCache = backgroundCache ?: BackgroundBitmapCache(scope, maxEntries = 2).also { backgroundCache = it }
+        val bgDrawable = KeyboardBackgroundDrawable(bgCache).also { themeBackground = it }
         panel = Panel.KEYBOARD
         searching = false
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            background = bgDrawable
             addView(topBar, LinearLayout.LayoutParams(match, wrap))
             addView(bodyFrame, LinearLayout.LayoutParams(match, wrap))
         }
+        contentColumn = column
         applyViewSettings()
+        applyTheme()
         render()
         controller.refreshSuggestions()
         return FrameLayout(this).apply {
@@ -323,9 +359,14 @@ class ProjectBImeService :
         syncPanelInsets()
     }
 
-    // Đổi kiểu điều hướng (cử chỉ ↔ 3 nút) đổi cấu hình qua resource overlay: đọc lại chiều cao thanh điều hướng.
+    // Đổi kiểu điều hướng (cử chỉ ↔ 3 nút) hoặc Dark Mode đổi cấu hình: cập nhật chủ đề và đọc lại chiều cao thanh điều hướng.
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val dark = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        if (lastSystemDark != dark) {
+            lastSystemDark = dark
+            applyTheme(isSystemDarkOverride = dark)
+        }
         keyboardView?.refreshInsets()
         syncPanelInsets()
     }
@@ -458,7 +499,7 @@ class ProjectBImeService :
                 } else {
                     showPanel(Panel.STICKER)
                 }
-            ToolbarButton.THEME -> Toast.makeText(this, "${button.description}: sắp có", Toast.LENGTH_SHORT).show()
+            ToolbarButton.THEME -> showPanel(Panel.THEME)
         }
         render()
     }
@@ -651,6 +692,7 @@ class ProjectBImeService :
         if (target == Panel.EMOJI) {
             val view = emojiPanel ?: EmojiPanelView(this, popupOverlay).also {
                 it.listener = this
+                currentTheme?.let(it::setTheme)
                 catalog?.let(it::setCatalog)
                 it.setRecent(recentEmoji)
                 it.setTones(emojiTones)
@@ -664,6 +706,7 @@ class ProjectBImeService :
         if (target == Panel.CLIPBOARD) {
             val view = clipboardPanel ?: ClipboardPanelView(this, popupOverlay).also {
                 it.listener = this
+                currentTheme?.let(it::setTheme)
                 frame.addView(it, FrameLayout.LayoutParams(match, match))
                 clipboardPanel = it
             }
@@ -675,16 +718,31 @@ class ProjectBImeService :
                 userData?.media?.fileOf(item) ?: File(MediaStorage.dir(this), item.localPath)
             }.also {
                 it.listener = this
+                currentTheme?.let(it::setTheme)
                 frame.addView(it, FrameLayout.LayoutParams(match, match))
                 stickerPanel = it
             }
             view.setPadding(0, 0, 0, keyboard.navigationInset)
+        }
+        if (target == Panel.THEME) {
+            val cache = backgroundCache ?: BackgroundBitmapCache(scope, maxEntries = 2).also { backgroundCache = it }
+            val view = themePanel ?: ThemePanelView(this, cache).also {
+                it.listener = this
+                currentTheme?.let(it::setTheme)
+                frame.addView(it, FrameLayout.LayoutParams(match, match))
+                themePanel = it
+            }
+            view.setPadding(0, 0, 0, keyboard.navigationInset)
+            val dark = lastSystemDark ?: ThemeResolver.isSystemDark(this)
+            view.resetSlot(if (dark) ThemeSlot.DARK else ThemeSlot.LIGHT)
+            refreshThemePanel()
         }
         // INVISIBLE chứ không GONE: bàn phím giữ chiều cao cho thân, bảng MATCH_PARENT cao đúng bằng nó.
         keyboard.visibility = if (target == Panel.KEYBOARD) View.VISIBLE else View.INVISIBLE
         emojiPanel?.visibility = visibleIf(target == Panel.EMOJI)
         clipboardPanel?.visibility = visibleIf(target == Panel.CLIPBOARD)
         stickerPanel?.visibility = visibleIf(target == Panel.STICKER)
+        themePanel?.visibility = visibleIf(target == Panel.THEME)
         watchClipboard()
         watchStickers()
         updateTopBar()
@@ -695,6 +753,7 @@ class ProjectBImeService :
         emojiPanel?.setPadding(0, 0, 0, inset)
         clipboardPanel?.setPadding(0, 0, 0, inset)
         stickerPanel?.setPadding(0, 0, 0, inset)
+        themePanel?.setPadding(0, 0, 0, inset)
     }
 
     private fun ensureEmojiCatalog() {
@@ -853,15 +912,31 @@ class ProjectBImeService :
         Toast.makeText(this, "Ảnh không còn, đã xoá khỏi kho", Toast.LENGTH_SHORT).show()
     }
 
-    override fun onOpenStickerSettings() {
-        // CLEAR_TASK: app đang mở ở màn hình khác thì vẫn vào đúng màn hình Sticker và GIF.
+    override fun onOpenStickerSettings() = openAppRoute(
+        route = MediaLinks.STICKERS_ROUTE,
+        what = "màn hình sticker",
+        // Giữ CLEAR_TASK cho tới khi MainActivity xử lý onNewIntent ở mốc sau.
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+    )
+
+    override fun onSelectTheme(themeId: String, targetSlot: ThemeSlot?) {
+        saveSettings("chủ đề bàn phím") { it.withThemeSelection(themeId, targetSlot) }
+    }
+
+    override fun onOpenThemesApp() = openAppRoute(MediaLinks.THEMES_ROUTE, "màn hình chủ đề")
+
+    private fun openAppRoute(
+        route: String,
+        what: String,
+        flags: Int = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+    ) {
         val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
-        intent.putExtra(MediaLinks.EXTRA_ROUTE, MediaLinks.STICKERS_ROUTE)
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        intent.putExtra(MediaLinks.EXTRA_ROUTE, route)
+        intent.addFlags(flags)
         try {
             startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            Log.w(TAG, "Không mở được màn hình sticker", e)
+            Log.w(TAG, "Không mở được $what", e)
         }
     }
 
@@ -910,9 +985,54 @@ class ProjectBImeService :
         applyFlags(currentInputEditorInfo)
         if (toneStyleChanged) controller.refreshSuggestions()
         applyViewSettings()
+        applyTheme()
         // Đổi số mục, hạn dùng hay tắt bộ nhớ tạm trong lúc bảng đang mở.
         watchClipboard()
         render()
+    }
+
+    private fun applyTheme(isSystemDarkOverride: Boolean? = null) {
+        val dark = isSystemDarkOverride ?: lastSystemDark ?: ThemeResolver.isSystemDark(this).also { lastSystemDark = it }
+        val resolved = ThemeResolver.resolve(this, settings, dark, userData?.themes, customThemes)
+        currentTheme = resolved
+        themeBackground?.setTheme(resolved)
+        keyboardView?.setTheme(resolved)
+        stripView?.setTheme(resolved)
+        toolbarView?.setTheme(resolved)
+        toggleView?.setTheme(resolved)
+        searchBar?.setTheme(resolved)
+        overlay?.setTheme(resolved)
+        emojiPanel?.setTheme(resolved)
+        clipboardPanel?.setTheme(resolved)
+        stickerPanel?.setTheme(resolved)
+        themePanel?.setTheme(resolved)
+        if (panel == Panel.THEME) refreshThemePanel()
+    }
+
+    private fun refreshThemePanel() {
+        val view = themePanel ?: return
+        val dark = lastSystemDark ?: ThemeResolver.isSystemDark(this)
+        val repo = userData?.themes
+        val customEntries = if (repo != null) {
+            customThemes.mapNotNull { entity ->
+                val spec = repo.loadSpecFromDir(entity.dirName) ?: return@mapNotNull null
+                val bg = repo.backgroundFileFor(entity.dirName, spec.background.imageFile)
+                ThemePanelEntry(entity.id, entity.name, ResolvedKeyboardTheme.fromSpec(entity.id, spec, bg, entity.updatedAt), isCustom = true)
+            }
+        } else {
+            emptyList()
+        }
+        val builtInEntries = BuiltInThemes.all(Build.VERSION.SDK_INT).map { entry ->
+            ThemePanelEntry(entry.id, entry.name, ThemeResolver.resolveById(this, entry.id, dark, null), isCustom = false)
+        }
+        view.setData(
+            entries = customEntries + builtInEntries,
+            singleSelectedId = settings.themeId,
+            lightSelectedId = settings.lightThemeId,
+            darkSelectedId = settings.darkThemeId,
+            pairEnabled = settings.themePairEnabled,
+            unlocked = userData != null,
+        )
     }
 
     private fun applyViewSettings() {
@@ -987,6 +1107,16 @@ class ProjectBImeService :
             observeEmoji(data)
             watchClipboard()
             watchStickers()
+            themeJob?.cancel()
+            themeJob = scope.launch {
+                data.themes.themes
+                    .catch { e -> Log.w(TAG, "Không đọc được danh sách chủ đề", e) }
+                    .collect { list ->
+                        customThemes = list
+                        applyTheme()
+                    }
+            }
+            applyTheme()
             // syncShortcuts thu thập Flow vô hạn từ Room: chạy coroutine riêng để không chặn observeEmoji và watchClipboard.
             scope.launch {
                 syncShortcuts(data.shortcuts.shortcuts, shortcutExpander::update) { message, e -> Log.w(TAG, message, e) }

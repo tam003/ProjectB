@@ -1,27 +1,52 @@
 package vn.projectb.keyboard.ime
 
+import android.app.Application
+import android.content.ComponentCallbacks2
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.os.Looper
+import android.os.UserManager
+import android.text.InputType
+import android.util.LruCache
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
+import java.io.File
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.UserData
+import vn.projectb.keyboard.media.MediaLinks
+import vn.projectb.keyboard.theme.BackgroundBitmapCache
+import vn.projectb.keyboard.theme.KeyboardBackgroundDrawable
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.SuggestionStripView
+import vn.projectb.keyboard.view.ThemePanelView
+import vn.projectb.keyboard.view.ToolbarButton
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -32,6 +57,7 @@ class ProjectBImeServiceTest {
     @Before
     fun clearSettingsSingleton() {
         SettingsRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        UserData::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
     }
 
     // Service bị huỷ (đổi bàn phím, hệ thống thu hồi) phải được giải phóng cùng view và bộ gợi ý của nó.
@@ -120,6 +146,212 @@ class ProjectBImeServiceTest {
         service.onToolbarButton(vn.projectb.keyboard.view.ToolbarButton.STICKER)
         root.measure(wSpec, hSpec)
         assertEquals(expected, root.measuredHeight)
+
+        service.onToolbarButton(vn.projectb.keyboard.view.ToolbarButton.THEME)
+        root.measure(wSpec, hSpec)
+        assertEquals(expected, root.measuredHeight)
+    }
+
+    @Test
+    fun darkModeConfigChangeUpdatesThemeImmediately() {
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onCreateInputView()
+            val darkConfig = Configuration(service.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+            }
+            service.onConfigurationChanged(darkConfig)
+            assertEquals(true, service.currentThemeForTest.isDark)
+
+            val lightConfig = Configuration(darkConfig).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
+            }
+            service.onConfigurationChanged(lightConfig)
+            assertEquals(false, service.currentThemeForTest.isDark)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun themeButtonOpensThemePanelSelectsThemeAndLaunchesThemesApp() {
+        assertTrue(ToolbarButton.THEME.ready)
+        assertEquals("themes", MediaLinks.THEMES_ROUTE)
+        assertEquals("themes", MediaLinks.allowedRoute("themes"))
+
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            val root = service.onCreateInputView() as ViewGroup
+            val keyboard = findKeyboard(root)
+            assertFalse(keyboard.drawOwnBackground)
+            assertIs<KeyboardBackgroundDrawable>(root.getChildAt(0).background)
+
+            service.onToolbarButton(ToolbarButton.THEME)
+            idle()
+
+            val panel = assertNotNull(findView(ThemePanelView::class.java, root))
+            assertEquals(View.VISIBLE, panel.visibility)
+            assertEquals(View.INVISIBLE, keyboard.visibility)
+
+            panel.clickEntry(BuiltInThemes.ID_OCEAN)
+            waitUntil { service.currentThemeForTest.id == BuiltInThemes.ID_OCEAN }
+
+            val component = ComponentName(service.packageName, "vn.projectb.app.MainActivity")
+            val shadowPm = shadowOf(service.packageManager)
+            shadowPm.addActivityIfNotPresent(component)
+            shadowPm.addIntentFilterForActivity(
+                component,
+                IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) },
+            )
+
+            service.onOpenThemesApp()
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val intent = assertNotNull(shadowOf(app).nextStartedActivity)
+            assertEquals(MediaLinks.THEMES_ROUTE, MediaLinks.allowedRoute(intent.getStringExtra(MediaLinks.EXTRA_ROUTE)))
+            assertTrue((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+            assertTrue((intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0)
+            assertTrue((intent.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP) != 0)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun directBootFallsBackCustomThemeAndShowsLockedNotice() {
+        val userManager = context.getSystemService(UserManager::class.java)!!
+        shadowOf(userManager).setUserUnlocked(false)
+        runBlocking {
+            SettingsRepository.get(context).update { it.copy(themeId = "custom:missing") }
+        }
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            val root = service.onCreateInputView() as ViewGroup
+            service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+            waitUntil { service.currentThemeForTest.id == BuiltInThemes.ID_SYSTEM }
+
+            service.onToolbarButton(ToolbarButton.THEME)
+            idle()
+
+            val panel = assertNotNull(findView(ThemePanelView::class.java, root))
+            assertEquals(View.VISIBLE, panel.lockedNotice.visibility)
+
+            panel.clickEntry(BuiltInThemes.ID_FOREST)
+            waitUntil { service.currentThemeForTest.id == BuiltInThemes.ID_FOREST }
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun pairedModeRefreshPreservesChosenSlotAndResetsOnReopen() {
+        val repo = SettingsRepository.get(context)
+        runBlocking {
+            repo.update { it.copy(themePairEnabled = true) }
+        }
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            val root = service.onCreateInputView() as ViewGroup
+            // Đảm bảo bắt đầu ở chế độ sáng để resetSlot chọn Ban ngày.
+            val lightConfig = Configuration(service.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
+            }
+            service.onConfigurationChanged(lightConfig)
+
+            service.onToolbarButton(ToolbarButton.THEME)
+            idle()
+            val panel = assertNotNull(findView(ThemePanelView::class.java, root))
+            waitUntil { panel.slotBar.visibility == View.VISIBLE }
+
+            // Chuyển sang khe Ban đêm rồi chọn hai lần liên tiếp: lần làm mới đầu tiên không được reset khe về Ban ngày.
+            panel.darkSlotButton.performClick()
+            panel.clickEntry(BuiltInThemes.ID_FOREST)
+            waitUntil { runBlocking { repo.settings.first() }.darkThemeId == BuiltInThemes.ID_FOREST }
+
+            panel.clickEntry(BuiltInThemes.ID_OCEAN)
+            waitUntil { runBlocking { repo.settings.first() }.darkThemeId == BuiltInThemes.ID_OCEAN }
+
+            // Đóng rồi mở lại bảng 🎨: phải reset về khe mặc định (Ban ngày).
+            service.onAlphabet()
+            service.onToolbarButton(ToolbarButton.THEME)
+            idle()
+            panel.clickEntry(BuiltInThemes.ID_SAKURA)
+            waitUntil { runBlocking { repo.settings.first() }.lightThemeId == BuiltInThemes.ID_SAKURA }
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun userDataThemesFlowAppliesSelectedCustomTheme() {
+        val data = UserData.get(context)
+        val saved = runBlocking {
+            data.themes.saveNew(BuiltInThemes.specFor(BuiltInThemes.ID_OCEAN, true).copy(name = "Riêng tư"))
+        }
+        runBlocking {
+            SettingsRepository.get(context).update { it.copy(themeId = saved.id) }
+        }
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onCreateInputView()
+            service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+            waitUntil { service.currentThemeForTest.id == saved.id }
+            assertEquals("Riêng tư", service.currentThemeForTest.name)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun trimMemoryUiHiddenClearsBackgroundBitmapCache() {
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        val temp = File.createTempFile("ime_bg_", ".png")
+        try {
+            temp.outputStream().use { out ->
+                Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            service.onCreateInputView()
+            val cacheField = ProjectBImeService::class.java.getDeclaredField("backgroundCache").apply { isAccessible = true }
+            val cache = assertNotNull(cacheField.get(service) as? BackgroundBitmapCache)
+            val lruField = BackgroundBitmapCache::class.java.getDeclaredField("lru").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val lru = lruField.get(cache) as LruCache<*, *>
+            var loaded: Bitmap? = null
+            cache.request(temp, 1L, 16, 16, 0) { loaded = it }
+            waitUntil { loaded != null }
+            assertEquals(1, lru.size())
+
+            service.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN - 1)
+            assertEquals(1, lru.size())
+
+            service.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            assertEquals(0, lru.size())
+        } finally {
+            temp.delete()
+            controller.destroy()
+        }
+    }
+
+    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun waitUntil(condition: () -> Boolean) {
+        repeat(150) {
+            idle()
+            if (condition()) return
+            Thread.sleep(20)
+        }
+        error("hết giờ chờ")
+    }
+
+    private fun <T : View> findView(type: Class<T>, view: View): T? = when {
+        type.isInstance(view) -> type.cast(view)
+        view is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findView(type, view.getChildAt(it)) }
+        else -> null
     }
 
     private fun findKeyboard(view: View): KeyboardView = when (view) {
