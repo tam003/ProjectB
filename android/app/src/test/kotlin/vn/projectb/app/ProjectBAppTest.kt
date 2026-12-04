@@ -1,6 +1,8 @@
 package vn.projectb.app
 
+import android.content.ComponentName
 import android.content.Context
+import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -13,8 +15,10 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
@@ -24,7 +28,16 @@ import vn.projectb.vietnamese.InputMethod
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp")
 class ProjectBAppTest {
-    @get:Rule
+    // ui-test-manifest chỉ gắn vào bản debug để không lọt vào APK release; đăng ký ComponentActivity ở đây để testReleaseUnitTest cũng chạy được.
+    @get:Rule(order = 0)
+    val registerActivity = object : ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Context>()
+            shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
+        }
+    }
+
+    @get:Rule(order = 1)
     val compose = createComposeRule()
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
