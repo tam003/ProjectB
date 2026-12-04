@@ -1,7 +1,7 @@
 # M4a — Chủ đề có sẵn, lõi theme, `.kbtheme` và trình tạo theme: Thiết kế
 
 - Ngày: 2026-12-04
-- Trạng thái: chờ người dùng duyệt
+- Trạng thái: đã duyệt
 - Thuộc: `docs/superpowers/specs/2026-12-03-vietnamese-keyboard-design.md` (spec tổng), phần đầu của mốc M4 (M4 tách thành M4a: chủ đề & trình tạo theme, M4b: hiệu ứng khi gõ, nền động & âm thanh)
 - Phạm vi: dữ liệu (`:core:data`), bàn phím (`:keyboard`), app cài đặt (`:app`)
 
