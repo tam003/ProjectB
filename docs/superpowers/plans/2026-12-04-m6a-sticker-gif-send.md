@@ -2876,11 +2876,15 @@ Toàn bộ 7 module đạt **663 test duy nhất** (**1.125 lượt chạy** g�
    - `TryScreen`: đặt viền và đệm 16dp trong `TextFieldDecorator` để chạm đâu trong khung cũng nhận tiêu điểm; huỷ `decodeJob` cũ khi gửi liên tiếp; kiểm `mimeTypeCount > 0` và chỉ cập nhật `receivedMime` khi có URI hợp lệ.
 7. **Quy ước commit:** Không gắn dòng `Co-Authored-By: Claude Opus 5.5` vào các commit thực tế.
 
-### Danh sách người dùng thử trên máy thật
+### Kết quả thử trên máy thật (người dùng kiểm ngày 2026-12-04)
 
-Cài `android/app/build/outputs/apk/debug/app-debug.apk`, nhập vài GIF động và ảnh tĩnh trong mục **Sticker và GIF**, sau đó thử trên:
-
-| App | GIF động | Sticker tĩnh (WebP/PNG) | Cách nhận (Trực tiếp `commitContent` / Bảng chia sẻ) | Ghi chú |
+| App | GIF động | Sticker tĩnh (`image/webp`) | Cách nhận | Ghi chú |
 |---|---|---|---|---|
-| **Zalo** | _(chờ người dùng thử)_ | _(chờ người dùng thử)_ | _(ghi lại)_ | |
-| **Messenger** | _(chờ người dùng thử)_ | _(chờ người dùng thử)_ | _(ghi lại)_ | |
+| **Zalo** (`com.zing.zalo`) | **Đạt (giới hạn từ Zalo Android)** — gửi được trực tiếp nhưng Zalo Android chuyển sang tin video (`VideoMessageNonCaption`, `00:00`) | **Đạt** — đính vào khung soạn (thêm chú thích được, chưa gửi liền), hiển thị dạng ảnh thường (`<img>`) | **Trực tiếp `commitContent`** (không cần bảng chia sẻ) | `contentMimeTypes=[text/*, image/png, image/*, video/*, application/*]`, không có MIME sticker riêng. Gboard, nút chọn ảnh trong Zalo và `ACTION_SEND` đều ra video `00:00` y hệt với `.gif`; thử thêm WebP động (`thu-dong.webp`) thì bị Zalo Android ép thành ảnh tĩnh. |
+| **Messenger** | **Đạt** — trên điện thoại hiển thị GIF bình thường (trên máy tính/web Messenger hiển thị dạng video) | *(chưa ghi riêng; dùng chung luồng `commitContent`)* | **Trực tiếp `commitContent`** | Không gặp vấn đề trên điện thoại. |
+
+### Ghi nhận cho M6 (từ kết quả máy thật M6a)
+
+- **Zalo Android:** giữ nguyên chiến lược gửi của M6a (`image/gif` cho GIF động, `image/webp` cho ảnh tĩnh qua `commitContent`); **không** chuyển GIF sang WebP động cho Zalo vì Zalo nén mất chuyển động.
+- **Telegram:** hỗ trợ nhận `image/webp` nền trong suốt qua `commitContent` thành sticker thật (tương thích sẵn với định dạng WebP 512px của M6a; kiểm thêm trên máy thật ở M6).
+- **WhatsApp:** ở M6 bổ sung hỗ trợ ưu tiên MIME `image/webp.wasticker` trong `MediaSendPlan` cho sticker tĩnh WebP (kiểm yêu cầu khung vuông 512×512 và giới hạn dung lượng của WhatsApp) để nhận thành sticker không viền thật thay vì ảnh thường.

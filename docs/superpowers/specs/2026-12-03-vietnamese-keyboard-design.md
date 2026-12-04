@@ -42,7 +42,7 @@ Module mới `keyboard` trong tam003 (MaybeFramework: Hono + Drizzle + PostgreSQ
 
 ### 2.3 Gửi sticker/GIF
 
-Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn MIME khớp với `EditorInfo.contentMimeTypes`. Ô nhập không nhận thì chép ảnh vào clipboard hoặc mở bảng chia sẻ, kèm thông báo ngắn.
+Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn MIME khớp với `EditorInfo.contentMimeTypes`. Ô nhập không nhận thì mở bảng chia sẻ (nhắm app đang gõ hoặc chooser hệ thống), kèm thông báo ngắn. Kết quả thử máy thật M6a: cả Zalo và Messenger đều nhận trực tiếp qua `commitContent`; ở M6 bổ sung hỗ trợ sticker thật cho Telegram (`image/webp` nền trong suốt) và WhatsApp (ưu tiên MIME `image/webp.wasticker` cho sticker tĩnh WebP 512×512).
 
 ## 3. Bộ gõ tiếng Việt (`:core:vietnamese`)
 
