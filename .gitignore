@@ -17,3 +17,4 @@ android/tools/dictbuilder/corpus/
 
 # Dữ liệu Unicode tải về để dựng emoji.tsv (dựng lại được)
 android/tools/emojidata/source/
+.superpowers/
