@@ -110,4 +110,13 @@ class InMemoryUserStoreTest {
         assertEquals(5, store.unigramCount("hòa"))
         assertEquals(3, store.bigramCount("hoà", "bình"))
     }
+
+    @Test
+    fun curlyApostropheIsStoredAsStraight() {
+        val store = InMemoryUserStore()
+        store.record(null, "don\u2019t")
+        store.record("don't", "know")
+        assertEquals(1, store.unigramCount("don't"))
+        assertEquals(1, store.bigramCount("don\u02BCt", "know"))
+    }
 }

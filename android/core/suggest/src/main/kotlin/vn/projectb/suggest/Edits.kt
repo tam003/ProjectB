@@ -37,7 +37,7 @@ internal object Edits {
             }
         }
         for (i in 0..word.length) {
-            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == '\'', added = c)
+            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == Apostrophes.STRAIGHT, added = c)
         }
         return out
     }

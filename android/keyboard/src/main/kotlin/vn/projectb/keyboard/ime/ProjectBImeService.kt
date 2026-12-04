@@ -318,11 +318,11 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
         userDataJob = scope.launch {
             if (!data.userStore.load()) {
-                Log.i(TAG, "user data load failed, will retry")
+                Log.i(TAG, "nạp dữ liệu học lỗi, sẽ thử lại")
                 learningRetry.onFailure()
                 return@launch
             }
-            Log.i(TAG, "user data loaded")
+            Log.i(TAG, "nạp dữ liệu học xong")
             userData = data
             suggester.user = data.userStore
             applyFlags(currentInputEditorInfo)

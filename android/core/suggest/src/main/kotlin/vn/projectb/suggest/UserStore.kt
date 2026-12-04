@@ -58,13 +58,14 @@ interface UserStore {
         const val LEARNED_MIN = 2
 
         /**
-         * NFC, chữ thường, dấu đặt kiểu cũ như từ điển (hoà → hòa): chữ dán vào ở dạng tách dấu (NFD) hay gõ theo kiểu
+         * NFC, chữ thường, dấu nháy thẳng, dấu đặt kiểu cũ như từ điển (hoà → hòa): chữ dán vào ở dạng tách dấu (NFD) hay gõ theo kiểu
          * đặt dấu khác vẫn là cùng một từ, nên đổi cài đặt kiểu dấu không làm mất từ đã học.
          */
         fun normalize(word: String): String = VietnameseText.withToneStyle(normalizePrefix(word), newStyle = false)
 
         /** Như [normalize] nhưng giữ chỗ đặt dấu: phần đầu "hoà" (kiểu mới) của "hoàn" không được thành "hòa". */
-        fun normalizePrefix(prefix: String): String = Normalizer.normalize(prefix, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+        fun normalizePrefix(prefix: String): String =
+            Apostrophes.normalize(Normalizer.normalize(prefix, Normalizer.Form.NFC)).lowercase(Locale.ROOT)
     }
 }
 

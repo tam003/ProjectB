@@ -264,4 +264,55 @@ class InputControllerSuggestionTest {
         assertEquals(emptyList(), shown.last())
         assertEquals(2, errors.size)
     }
+
+    // Mẩu sau dấu nháy (t của don't) hay sau số (x của a1x) không phải từ đứng riêng: chỉ hiện chính chữ đó, không học.
+    @Test
+    fun fragmentShowsOnlyTypedChipAndIsNotLearnedOnPick() {
+        typeAll("don't")
+        assertEquals(listOf("t"), latest)
+        controller.onSuggestionPicked(shown.last().single())
+        assertEquals("don't ", editor.text)
+        assertEquals(0, user.unigramCount("t"))
+        assertEquals(0, user.unigramCount("don't"))
+
+        val digits = FakeEditor()
+        val other = InputController(VietnameseEngine(), digits, suggester).apply {
+            flags = SuggestionFlags(suggestions = true, learning = true)
+            suggestionListener = SuggestionListener { shown += it }
+        }
+        "a1x".forEach { other.onCharacter(it.toString()) }
+        assertEquals(listOf("x"), latest)
+    }
+
+    // Enter gửi tin: từ cuối vẫn được học (kèm từ đứng trước), nhưng không tự sửa, không bung gõ tắt.
+    @Test
+    fun enterLearnsLastWordWithoutChangingIt() {
+        typeAll("xin chaof")
+        controller.onEnter()
+        assertEquals("xin chào", editor.text)
+        assertEquals(1, user.unigramCount("chào"))
+        assertEquals(1, user.bigramCount("xin", "chào"))
+
+        val plain = FakeEditor()
+        val literal = InputController(VietnameseEngine(), plain, suggester).apply {
+            flags = SuggestionFlags(autocorrect = true, shortcuts = true, learning = true)
+        }
+        "ko".forEach { literal.onCharacter(it.toString()) }
+        literal.onEnter()
+        assertEquals("ko", plain.text)
+        assertEquals(1, plain.enterCount)
+    }
+
+    @Test
+    fun enterDoesNotLearnWhenLearningOffOrFragment() {
+        controller.flags = SuggestionFlags(suggestions = true)
+        typeAll("chaof")
+        controller.onEnter()
+        assertEquals(0, user.unigramCount("chào"))
+
+        controller.flags = SuggestionFlags(suggestions = true, learning = true)
+        typeAll("a1x")
+        controller.onEnter()
+        assertEquals(0, user.unigramCount("x"))
+    }
 }

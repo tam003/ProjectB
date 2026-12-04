@@ -1,5 +1,6 @@
 package vn.projectb.keyboard.input
 
+import vn.projectb.suggest.Apostrophes
 import vn.projectb.suggest.Language
 import vn.projectb.suggest.ShortcutExpander
 import vn.projectb.suggest.Suggester
@@ -132,7 +133,7 @@ class InputController(
                 val word = commitPendingWord()
                 editor.commit(text)
                 // Bộ gõ tiếng Việt không nhận dấu nháy nên don't bị cắt làm hai: nhớ phần trước để học cả từ, không học mẩu "t".
-                joined = if (word != null && c != null && c in APOSTROPHES) Joined(prefix + word + text, prev) else null
+                joined = if (word != null && c != null && Apostrophes.isApostrophe(c)) Joined(prefix + word + text, prev) else null
                 previousWord = null
                 refreshSuggestions()
             }
@@ -179,7 +180,7 @@ class InputController(
         // Dấu cách tự thêm sau gợi ý thành dấu cách thừa ở cuối dòng (hoặc cuối tin nhắn vừa gửi).
         if (phantomSpace && isSpace(editor.textBeforeCursor(1)?.lastOrNull())) editor.replaceBeforeCursor(1, "")
         phantomSpace = false
-        commitPending()
+        commitLiterally()
         editor.performEnter()
         previousWord = null
         joined = null
@@ -192,7 +193,8 @@ class InputController(
         val prefix = joined?.prefix.orEmpty()
         val prev = joined?.previous ?: previousWord
         val reopened = reopenedWord
-        val glued = fragment
+        // Mẩu sau dấu nháy hay dính chữ trước: thanh gợi ý chỉ có chính mẩu đó, chọn nó không học gì.
+        val glued = fragment || joined != null
         // Đọc trước khi sửa: thay từ đang soạn không đổi chữ sau con trỏ, còn đọc giữa batchEdit thì có ô nhập trả chữ cũ.
         val next = editor.textAfterCursor(1)?.firstOrNull()
         // Ngay sau là dấu câu, dấu đóng ngoặc/nháy: dấu cách sẽ tách từ khỏi dấu câu của nó (chào , bạn). Nháy thẳng (")
@@ -230,6 +232,20 @@ class InputController(
     }
 
     /**
+     * Chốt từ đang soạn bằng Enter: giữ đúng chữ (không gõ tắt, không tự sửa) nhưng vẫn học như chốt bằng dấu cách, để
+     * từ cuối của mỗi tin nhắn không bị bỏ qua.
+     */
+    private fun commitLiterally() {
+        if (!isComposing) return
+        val join = joined
+        val prev = join?.previous ?: previousWord
+        val reopened = reopenedWord
+        val glued = fragment
+        val final = commitPendingWord() ?: return
+        if (final != reopened && !glued) learn(prev, join?.prefix.orEmpty() + final)
+    }
+
+    /**
      * Chốt từ đang soạn nguyên chữ đang hiện, không sửa ô nhập. Dùng khi người dùng/app đã dời con trỏ:
      * lúc đó setComposing sẽ kéo con trỏ về từ cũ, hoặc chèn lại chữ vào ô nhập app vừa xoá.
      */
@@ -259,6 +275,9 @@ class InputController(
         val listener = suggestionListener ?: return
         val suggestions = if (!flags.suggestions) {
             emptyList()
+        } else if (isComposing && (joined != null || fragment)) {
+            // Mẩu sau dấu nháy (t của don't) hay dính chữ trước (x của a1x): gợi ý cho riêng mẩu đó sẽ ra từ rác (don'tôi).
+            listOf(Suggestion(committedText(), SuggestionKind.TYPED, 0.0))
         } else {
             guarded(emptyList()) {
                 val includeEnglish = isVietnameseActive && engine.looksForeign
@@ -272,10 +291,12 @@ class InputController(
     // Chip chữ đang gõ phải là chữ dấu cách sẽ chốt (two hiện tươ nhưng chốt two), không phải chữ đang hiện.
     private fun withTypedAsCommitted(suggestions: List<Suggestion>): List<Suggestion> {
         if (!isComposing) return suggestions
-        val committed = if (plain.isNotEmpty()) plain.toString() else engine.finalWord
+        val committed = committedText()
         if (committed == composingText) return suggestions
         return suggestions.map { if (it.kind == SuggestionKind.TYPED) it.copy(text = committed) else it }.distinctBy { it.text }
     }
+
+    private fun committedText(): String = if (plain.isNotEmpty()) plain.toString() else engine.finalWord
 
     /** Chốt từ bằng dấu cách hoặc dấu câu: chỗ duy nhất áp gõ tắt, tự sửa và học từ. */
     private fun commitWord(separator: String) {
@@ -311,9 +332,12 @@ class InputController(
             null
         }
         val word = expansion ?: correction ?: final
-        if (word != shown) editor.setComposing(word)
-        editor.finishComposing()
-        editor.commit(separator)
+        // Một lần sửa: app không thấy bước giữa (từ đã thay mà chưa có dấu cách).
+        editor.batchEdit {
+            if (word != shown) editor.setComposing(word)
+            editor.finishComposing()
+            editor.commit(separator)
+        }
         if (word != final) {
             pendingRevert = Revert(final, word, separator, learnOriginal = correction != null, position = editor.cursorPosition())
         }
@@ -461,6 +485,8 @@ class InputController(
             val cp = text.codePointBefore(i)
             // Bộ chọn biến thể và dấu bao thuộc về ký tự đứng trước: sau chữ cái thì là một phần của từ, còn ❤️ ✌️ 1️⃣
             // là emoji, chữ gõ sau chúng là từ mới.
+            // Dấu nháy đứng sau chữ cái là dấu nháy trong từ (don't); đứng đầu là dấu mở ngoặc kép, chữ sau nó là từ mới.
+            if (i == end && isApostrophe(cp)) return i > 1 && Character.isLetter(text.codePointBefore(i - 1))
             if (!isEmojiMark(cp)) return if (i == end) joinsWord(cp) else Character.isLetter(cp)
             i -= Character.charCount(cp)
         }
@@ -480,9 +506,10 @@ class InputController(
     }
 
     // App web (Chrome) hay đổi dấu cách cuối thành NBSP để nó không bị gộp.
-    private fun isSpace(c: Char?): Boolean = c == ' ' || c == ' '
+    private fun isSpace(c: Char?): Boolean = c == ' ' || c == '\u00A0'
 
-    private fun isApostrophe(cp: Int): Boolean = cp < Character.MIN_SUPPLEMENTARY_CODE_POINT && cp.toChar() in APOSTROPHES
+    private fun isApostrophe(cp: Int): Boolean =
+        cp < Character.MIN_SUPPLEMENTARY_CODE_POINT && Apostrophes.isApostrophe(cp.toChar())
 
     private fun commitPendingWord(): String? {
         if (!isComposing) return null
@@ -523,7 +550,7 @@ class InputController(
     }
 
     private fun composesPlain(c: Char): Boolean =
-        !isVietnameseActive && flags.any && (c.isLetter() || (c in APOSTROPHES && plain.isNotEmpty()))
+        !isVietnameseActive && flags.any && (c.isLetter() || (Apostrophes.isApostrophe(c) && plain.isNotEmpty()))
 
     private fun learn(prev: String?, word: String) {
         if (!flags.learning) return
@@ -536,8 +563,8 @@ class InputController(
      * qua: chỉ học từ đơn. Dấu nháy đầu, cuối (students') là dấu câu chứ không thuộc từ.
      */
     private fun learnable(word: String): String? {
-        val trimmed = word.trim { it in APOSTROPHES }
-        return trimmed.takeIf { it.isNotEmpty() && it.all { c -> c.isLetter() || c in APOSTROPHES } }
+        val trimmed = word.trim(Apostrophes::isApostrophe)
+        return trimmed.takeIf { it.isNotEmpty() && it.all { c -> c.isLetter() || Apostrophes.isApostrophe(c) } }
     }
 
     private fun <T> guarded(fallback: T, block: () -> T): T = try {
@@ -552,9 +579,6 @@ class InputController(
 
         // Dấu đóng ngoặc, đóng nháy: gõ ngay sau gợi ý thì dính vào từ như dấu câu. Dấu mở thì giữ dấu cách trước nó.
         const val CLOSERS = ")]}\u201D\u2019\u00BB"
-
-        // Dấu nháy thẳng, dấu nháy cong (don’t) và dấu nháy dạng chữ (ʼ): đều nằm trong từ.
-        const val APOSTROPHES = "'’ʼ"
 
         // Đủ cho từ dài nhất được mở lại cộng dấu cách và từ đứng trước nó.
         const val REOPEN_LOOKBACK = 48

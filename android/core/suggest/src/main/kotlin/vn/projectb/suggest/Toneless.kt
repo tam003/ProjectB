@@ -10,7 +10,7 @@ object Toneless {
         val out = StringBuilder(decomposed.length)
         for (c in decomposed) {
             when {
-                c in '̀'..'ͯ' -> Unit
+                c in '\u0300'..'\u036F' -> Unit
                 c == 'đ' -> out.append('d')
                 else -> out.append(c)
             }
@@ -36,7 +36,7 @@ object Toneless {
     }
 
     // Chỉ năm dấu thanh; dấu phụ (U+0302 mũ, U+0306 trăng, U+031B móc) là một phần của chữ cái.
-    private val TONE_MARKS = charArrayOf('̀', '́', '̃', '̉', '̣')
+    private val TONE_MARKS = charArrayOf('\u0300', '\u0301', '\u0303', '\u0309', '\u0323')
 
     /** Chữ có dấu thanh → (chữ đã bỏ dấu thanh, dấu thanh). Dựng một lần cho cả dải Latin mở rộng của tiếng Việt. */
     private val TONED: Map<Char, Pair<Char, Char>> = buildMap {

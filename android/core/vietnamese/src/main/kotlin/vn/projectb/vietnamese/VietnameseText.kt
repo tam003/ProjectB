@@ -12,7 +12,7 @@ object VietnameseText {
      * phải âm tiết thì trả nguyên: dời dấu của chữ nước ngoài (café) sẽ làm hỏng chữ.
      */
     fun withToneStyle(word: String, newStyle: Boolean): String {
-        if (word.all { it < '' }) return word
+        if (word.all { it < '\u0080' }) return word
         val (letters, tone) = parse(word) ?: return word
         return TonePlacement.render(letters, tone, newStyle)
     }

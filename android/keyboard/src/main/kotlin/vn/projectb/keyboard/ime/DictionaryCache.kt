@@ -69,7 +69,7 @@ internal class DictionaryCache(
                 Dispatchers.IO,
                 { path -> assets.open(path) },
                 { path, e -> Log.w(TAG, "Không nạp được từ điển $path", e) },
-                { path, ms -> Log.i(TAG, "dictionary ${path.substringAfterLast('/').substringBefore('.')} loaded in $ms ms") },
+                { path, ms -> Log.i(TAG, "nạp từ điển ${path.substringAfterLast('/').substringBefore('.')} xong trong $ms ms") },
             ).also { shared = it }
         }
     }

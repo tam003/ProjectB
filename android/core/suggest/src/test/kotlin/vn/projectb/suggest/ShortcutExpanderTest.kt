@@ -54,4 +54,12 @@ class ShortcutExpanderTest {
         assertNull(custom.expand("hn", "hn", InputMethod.TELEX))
         assertEquals("không", custom.expand("ko", "ko", InputMethod.TELEX))
     }
+
+    // Kiểu dấu đổi sau khi đặt chữ tắt (hoà ↔ hòa, thuỷ ↔ thủy): chữ tắt vẫn bung.
+    @Test
+    fun keysMatchAcrossToneStyles() {
+        assertEquals("hoà bình", ShortcutExpander(mapOf("hoà" to "hoà bình")).expand("hòa", "hoaf", null))
+        assertEquals("hoà bình", ShortcutExpander(mapOf("hòa" to "hoà bình")).expand("hoà", "hoaf", null))
+        assertEquals("thuỷ thủ", ShortcutExpander(mapOf("thủy" to "thuỷ thủ")).expand("Thuỷ", "thuyr", null)?.lowercase())
+    }
 }

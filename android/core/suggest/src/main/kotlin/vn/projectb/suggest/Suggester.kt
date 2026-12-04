@@ -5,19 +5,16 @@ import java.util.Locale
 import kotlin.math.ln
 import vn.projectb.vietnamese.VietnameseText
 
-/** Gợi ý từ và đoán từ tiếp theo. Gọi từ luồng chính; riêng hai từ điển được gán từ luồng nền khi nạp xong. */
+/** Gợi ý từ và đoán từ tiếp theo. Mọi hàm và thuộc tính (kể cả gán từ điển khi nạp xong) chỉ dùng từ luồng chính. */
 class Suggester(var user: UserStore = InMemoryUserStore()) {
-    @Volatile
     var vietnamese: Dictionary? = null
 
-    @Volatile
     var english: Dictionary? = null
 
     /**
      * Kiểu đặt dấu của người dùng (mặc định kiểu cũ, như `KeyboardSettings.newToneStyle`). Từ điển lưu một kiểu duy
      * nhất (kiểu cũ: hòa, khỏe, thủy); gợi ý và tự sửa được viết lại theo kiểu này (hoà, khoẻ, thuỷ).
      */
-    @Volatile
     var newToneStyle: Boolean = false
 
     /**
@@ -35,7 +32,8 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         val learned = Learned(prev)
         val dictionaries = dictionaries(language, includeEnglish)
         if (composing.isEmpty()) return predictNext(prev, learned, dictionaries)
-        val raw = composing.lowercase(Locale.ROOT)
+        // Dấu nháy cong (don’t) tra như dấu nháy thẳng của từ điển; ô chữ đang gõ vẫn hiện đúng chữ đã gõ.
+        val raw = Apostrophes.normalize(composing).lowercase(Locale.ROOT)
         val typed = canonical(raw)
         // Kiểu cũ dời dấu khi có phụ âm cuối (hòa nhưng hoàn): "hòa" hay "hoà" đều có thể sắp thành "hoàn", nên tra cả
         // chữ gõ nguyên văn, dạng chuẩn của từ điển lẫn dạng dấu kiểu mới.
@@ -118,8 +116,8 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
      */
     fun autocorrect(previousWord: String?, typed: String, language: Language): String? {
         if (typed.length !in MIN_CORRECT_LENGTH..MAX_CORRECT_LENGTH) return null
-        if (!typed.all { it.isLetter() || it == '\'' }) return null
-        val lower = typed.lowercase(Locale.ROOT)
+        if (!typed.all { it.isLetter() || Apostrophes.isApostrophe(it) }) return null
+        val lower = Apostrophes.normalize(typed).lowercase(Locale.ROOT)
         val word = canonical(lower)
         val dict = (if (language == Language.VI) vietnamese else english) ?: return null
         if (dict.idOf(word) >= 0 || user.isKnown(lower) || user.isKnown(word)) return null
@@ -338,7 +336,7 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
      */
     private fun isKnownWord(typed: String, typedKey: String, language: Language, dictionaries: List<Dictionary>): Boolean {
         if (dictionaries.any { it.hasTonelessKey(typedKey) }) return true
-        if (typed.any { it >= '' }) return false
+        if (typed.any { it >= '\u0080' }) return false
         return when (language) {
             Language.VI -> (english?.idOf(typed) ?: -1) >= 0
             Language.EN -> vietnamese?.hasTonelessKey(typedKey) == true

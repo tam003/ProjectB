@@ -208,4 +208,17 @@ class SuggesterTest {
         // Tự sửa tính trên thanh gợi ý không có tiếng Anh, như khi thanh gợi ý bị ẩn.
         assertTrue(store.completionCalls > calls)
     }
+
+    // Dấu nháy cong (bàn phím iOS, chữ dán vào) là cùng dấu nháy trong từ: cùng gợi ý, cùng tự sửa như dấu nháy thẳng.
+    @Test
+    fun curlyApostropheBehavesLikeStraight() {
+        val s = Suggester().apply { english = dictOf(mapOf("don't" to 5000L, "done" to 3000L, "can't" to 90_000L)) }
+        val straight = s.suggest(null, "don'", Language.EN).map { it.text }
+        assertEquals("can't", s.autocorrect(null, "cann't", Language.EN))
+        for (a in listOf("\u2019", "\u02BC", "\u2018", "\u201B", "\u00B4", "`")) {
+            val typed = "don$a"
+            assertEquals(straight.map { if (it == "don'") typed else it }, s.suggest(null, typed, Language.EN).map { it.text }, a)
+            assertEquals("can't", s.autocorrect(null, "cann${a}t", Language.EN), a)
+        }
+    }
 }
