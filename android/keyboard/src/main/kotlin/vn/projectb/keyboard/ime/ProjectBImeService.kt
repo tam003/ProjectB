@@ -815,9 +815,12 @@ class ProjectBImeService :
             suggester.user = data.userStore
             applyFlags(currentInputEditorInfo)
             controller.refreshSuggestions()
-            syncShortcuts(data.shortcuts.shortcuts, shortcutExpander::update) { message, e -> Log.w(TAG, message, e) }
             observeEmoji(data)
             watchClipboard()
+            // syncShortcuts thu thập Flow vô hạn từ Room: chạy coroutine riêng để không chặn observeEmoji và watchClipboard.
+            scope.launch {
+                syncShortcuts(data.shortcuts.shortcuts, shortcutExpander::update) { message, e -> Log.w(TAG, message, e) }
+            }
         }
     }
 

@@ -15,10 +15,12 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowToast
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.UserData
 import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.view.ClipboardPanelView
 import vn.projectb.keyboard.view.EmojiPanelView
 import vn.projectb.keyboard.view.EmojiSearchBar
+import vn.projectb.keyboard.view.EmojiTab
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.SuggestionStripView
 import vn.projectb.keyboard.view.ToolbarButton
@@ -28,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -39,6 +42,7 @@ class ProjectBImeServicePanelsTest {
     @Before
     fun setUp() {
         SettingsRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+        UserData::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
         serviceController = Robolectric.buildService(ProjectBImeService::class.java).create()
         service = serviceController.get()
         root = service.onCreateInputView()
@@ -144,5 +148,40 @@ class ProjectBImeServicePanelsTest {
         service.onToolbarButton(ToolbarButton.THEME)
         assertEquals("Giao diện: sắp có", ShadowToast.getTextOfLatestToast())
         assertEquals(View.VISIBLE, visibility<KeyboardView>())
+    }
+
+    @Test
+    fun recentEmojiAndTonesUpdateAfterUserDataLoads() {
+        service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+        val userDataField = ProjectBImeService::class.java.getDeclaredField("userData").apply { isAccessible = true }
+        val recentField = ProjectBImeService::class.java.getDeclaredField("recentEmoji").apply { isAccessible = true }
+        val tonesField = ProjectBImeService::class.java.getDeclaredField("emojiTones").apply { isAccessible = true }
+
+        val deadline = System.currentTimeMillis() + 3_000
+        while (userDataField.get(service) == null && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+        assertNotNull(userDataField.get(service), "userData phải nạp xong sau onStartInputView")
+
+        service.onToolbarButton(ToolbarButton.EMOJI)
+        service.onEmoji("😀")
+        service.onToneChosen("👍", "👍🏽")
+
+        val updateDeadline = System.currentTimeMillis() + 3_000
+        while (
+            ("😀" !in (recentField.get(service) as List<*>) || (tonesField.get(service) as Map<*, *>)["👍"] != "👍🏽") &&
+            System.currentTimeMillis() < updateDeadline
+        ) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+
+        service.onAlphabet()
+        service.onToolbarButton(ToolbarButton.EMOJI)
+        val panel = assertNotNull(find<EmojiPanelView>())
+        assertEquals(EmojiTab.Recent, panel.currentTab)
+        assertTrue("😀" in panel.shown, "Expected 😀 in recent panel but was ${panel.shown}")
+        assertEquals("👍🏽", (tonesField.get(service) as Map<*, *>)["👍"])
     }
 }
