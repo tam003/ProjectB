@@ -3340,13 +3340,15 @@ class BuildDictionaryTest {
             unigrams = mapOf(
                 "dont" to 10L, "don't" to 30L, "its" to 100L, "it's" to 250L, "cant" to 5L, "can't" to 14L, "go" to 50L,
                 "thats" to 2L, "that's" to 40L, "fridays" to 5L, "friday's" to 40L, "id" to 5L, "i'd" to 40L,
+                "lets" to 5L, "let's" to 40L,
             ),
             bigrams = mapOf(("dont" to "go") to 3L, ("don't" to "go") to 9L, ("its" to "go") to 4L),
         )
         val kept = ApostropheForms.dropBareForms(counts)
-        // Đúng 3 lần thì bỏ; dưới 3 lần (its 2,5 lần, cant 2,8 lần) thì giữ. Sở hữu (friday's) và 'd không tính.
+        // Đúng 3 lần thì bỏ; dưới 3 lần (its 2,5 lần, cant 2,8 lần) thì giữ. Sở hữu (friday's), 'd và let's không
+        // tính: lets là động từ (it lets you).
         assertEquals(
-            setOf("don't", "its", "it's", "cant", "can't", "go", "that's", "fridays", "friday's", "id", "i'd"),
+            setOf("don't", "its", "it's", "cant", "can't", "go", "that's", "fridays", "friday's", "id", "i'd", "lets", "let's"),
             kept.unigrams.keys,
         )
         assertEquals(setOf("don't" to "go", "its" to "go"), kept.bigrams.keys)
@@ -3669,10 +3671,11 @@ object ApostropheForms {
     const val DEFAULT_RATIO = 3
 
     // Chỉ các dạng rút gọn. 's sau danh từ là sở hữu (friday's, america's): dạng bỏ dấu nháy là số nhiều có thật
-    // (fridays, americas), nên 's chỉ xét sau đại từ. 'd bỏ qua vì id, wed, shed là từ có thật.
+    // (fridays, americas), nên 's chỉ xét sau đại từ. 'd bỏ qua vì id, wed, shed là từ có thật; let's cũng bỏ qua vì lets
+    // là động từ (it lets you).
     private val SUFFIXES = listOf("n't", "'re", "'ve", "'ll", "'m")
     private val S_BASES = setOf(
-        "that", "it", "he", "she", "let", "what", "there", "here", "who", "where", "how", "when", "why", "this",
+        "that", "it", "he", "she", "what", "there", "here", "who", "where", "how", "when", "why", "this",
         "everyone", "someone", "somebody", "nobody",
     )
 
@@ -3735,13 +3738,13 @@ mai	nhé
 rồi	nhé
 thôi	nhé
 nha	bạn
-em	ạ
-anh	ạ
 
 # Gọi nhau
 bạn	ơi
 anh	ơi
 em	ơi
+anh	ạ
+em	ạ
 chị	ơi
 mẹ	ơi
 bố	ơi
@@ -3875,7 +3878,7 @@ Expected: mỗi lệnh in `Đã đọc 300000 câu, K cặp tự soạn: N từ,
 >
 > Dựng lại sau khi lọc rác, gộp hai kiểu đặt dấu và thêm cặp tự soạn (Task 9): VI 98 cặp tự soạn, 5262 từ, 297664 bigram, 1600774 byte; EN 49503 từ, 200000 bigram, 2357241 byte. Dựng hai lần cho ra file giống hệt từng byte (`cmp`). Trang download của Leipzig trả HTTP 503 khi kiểm lại giấy phép, nên dòng giấy phép trong `NOTICE.txt` giữ nguyên "CC BY", chỉ bỏ URL lặp.
 >
-> Dựng lại sau khi giới hạn hai cặp tự soạn mỗi từ trước (nâng giảm dần, không cộng dồn) và bỏ dạng thiếu dấu nháy tiếng Anh: VI 83 cặp tự soạn, 5262 từ, 297659 bigram, 1600749 byte; EN bỏ 8 chữ (cant doesnt dont hes im lets thats wont), 49495 từ, 199991 bigram, 2357028 byte. Hai lần dựng giống hệt từng byte. Dòng giấy phép trong `NOTICE.txt` ghi "Creative Commons licence CC BY" kèm trang điều khoản https://wortschatz.uni-leipzig.de/en/usage.
+> Dựng lại sau khi giới hạn hai cặp tự soạn mỗi từ trước (nâng giảm dần, không cộng dồn) và bỏ dạng thiếu dấu nháy tiếng Anh: VI 83 cặp tự soạn, 5262 từ, 297659 bigram, 1600749 byte; EN bỏ 7 chữ (cant doesnt dont hes im thats wont; giữ lets vì là động từ), 49496 từ, 199998 bigram, 2357084 byte. Hai lần dựng giống hệt từng byte. Dòng giấy phép trong `NOTICE.txt` ghi "Creative Commons licence CC BY" kèm trang điều khoản https://wortschatz.uni-leipzig.de/en/usage.
 
 - [ ] **Step 6: Kiểm tra dung lượng**
 
@@ -3979,6 +3982,8 @@ class DictionaryBenchmarkTest {
         assertEquals("ơn", next("cảm").first())
         assertTrue("chào" in next("xin"), next("xin").toString())
         assertTrue("vâng" in next("dạ"), next("dạ").toString())
+        assertTrue("ơi" in next("anh"), next("anh").toString())
+        assertTrue("ơi" in next("em"), next("em").toString())
         assertEquals("chào", suggester.suggest("xin", "ch", Language.VI).first().text)
     }
 
@@ -4232,13 +4237,16 @@ class RealDictionarySuggestionTest {
 
     @Test
     fun missingApostropheIsRestored() {
-        for (word in listOf("dont", "doesnt", "cant", "thats", "lets", "wont")) {
+        for (word in listOf("dont", "doesnt", "cant", "thats", "wont")) {
             assertTrue(suggester.english!!.idOf(word) < 0, word)
             assertTrue(top(null, word, Language.EN).first().contains('\''), "$word: ${top(null, word, Language.EN)}")
         }
         assertEquals("don't", suggester.autocorrect(null, "dont", Language.EN))
         assertEquals("can't", suggester.autocorrect(null, "cant", Language.EN))
         assertEquals("its", top(null, "its", Language.EN).first())
+        // lets là động từ (it lets you), không phải let's viết thiếu.
+        assertTrue(suggester.english!!.idOf("lets") >= 0)
+        assertNull(suggester.autocorrect("it", "lets", Language.EN))
     }
 
     @Test

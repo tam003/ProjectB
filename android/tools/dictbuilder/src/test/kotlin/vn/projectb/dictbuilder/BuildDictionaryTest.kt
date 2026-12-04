@@ -79,13 +79,15 @@ class BuildDictionaryTest {
             unigrams = mapOf(
                 "dont" to 10L, "don't" to 30L, "its" to 100L, "it's" to 250L, "cant" to 5L, "can't" to 14L, "go" to 50L,
                 "thats" to 2L, "that's" to 40L, "fridays" to 5L, "friday's" to 40L, "id" to 5L, "i'd" to 40L,
+                "lets" to 5L, "let's" to 40L,
             ),
             bigrams = mapOf(("dont" to "go") to 3L, ("don't" to "go") to 9L, ("its" to "go") to 4L),
         )
         val kept = ApostropheForms.dropBareForms(counts)
-        // Đúng 3 lần thì bỏ; dưới 3 lần (its 2,5 lần, cant 2,8 lần) thì giữ. Sở hữu (friday's) và 'd không tính.
+        // Đúng 3 lần thì bỏ; dưới 3 lần (its 2,5 lần, cant 2,8 lần) thì giữ. Sở hữu (friday's), 'd và let's không
+        // tính: lets là động từ (it lets you).
         assertEquals(
-            setOf("don't", "its", "it's", "cant", "can't", "go", "that's", "fridays", "friday's", "id", "i'd"),
+            setOf("don't", "its", "it's", "cant", "can't", "go", "that's", "fridays", "friday's", "id", "i'd", "lets", "let's"),
             kept.unigrams.keys,
         )
         assertEquals(setOf("don't" to "go", "its" to "go"), kept.bigrams.keys)

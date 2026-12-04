@@ -63,6 +63,8 @@ class DictionaryBenchmarkTest {
         assertEquals("ơn", next("cảm").first())
         assertTrue("chào" in next("xin"), next("xin").toString())
         assertTrue("vâng" in next("dạ"), next("dạ").toString())
+        assertTrue("ơi" in next("anh"), next("anh").toString())
+        assertTrue("ơi" in next("em"), next("em").toString())
         assertEquals("chào", suggester.suggest("xin", "ch", Language.VI).first().text)
     }
 

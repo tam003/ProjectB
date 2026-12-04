@@ -9,10 +9,11 @@ object ApostropheForms {
     const val DEFAULT_RATIO = 3
 
     // Chỉ các dạng rút gọn. 's sau danh từ là sở hữu (friday's, america's): dạng bỏ dấu nháy là số nhiều có thật
-    // (fridays, americas), nên 's chỉ xét sau đại từ. 'd bỏ qua vì id, wed, shed là từ có thật.
+    // (fridays, americas), nên 's chỉ xét sau đại từ. 'd bỏ qua vì id, wed, shed là từ có thật; let's cũng bỏ qua vì lets
+    // là động từ (it lets you).
     private val SUFFIXES = listOf("n't", "'re", "'ve", "'ll", "'m")
     private val S_BASES = setOf(
-        "that", "it", "he", "she", "let", "what", "there", "here", "who", "where", "how", "when", "why", "this",
+        "that", "it", "he", "she", "what", "there", "here", "who", "where", "how", "when", "why", "this",
         "everyone", "someone", "somebody", "nobody",
     )
 

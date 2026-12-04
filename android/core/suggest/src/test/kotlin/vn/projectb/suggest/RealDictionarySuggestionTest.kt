@@ -176,13 +176,16 @@ class RealDictionarySuggestionTest {
 
     @Test
     fun missingApostropheIsRestored() {
-        for (word in listOf("dont", "doesnt", "cant", "thats", "lets", "wont")) {
+        for (word in listOf("dont", "doesnt", "cant", "thats", "wont")) {
             assertTrue(suggester.english!!.idOf(word) < 0, word)
             assertTrue(top(null, word, Language.EN).first().contains('\''), "$word: ${top(null, word, Language.EN)}")
         }
         assertEquals("don't", suggester.autocorrect(null, "dont", Language.EN))
         assertEquals("can't", suggester.autocorrect(null, "cant", Language.EN))
         assertEquals("its", top(null, "its", Language.EN).first())
+        // lets là động từ (it lets you), không phải let's viết thiếu.
+        assertTrue(suggester.english!!.idOf("lets") >= 0)
+        assertNull(suggester.autocorrect("it", "lets", Language.EN))
     }
 
     @Test
