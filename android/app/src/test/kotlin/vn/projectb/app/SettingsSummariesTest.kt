@@ -3,6 +3,7 @@ package vn.projectb.app
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaImporter
 import vn.projectb.data.OneHanded
+import vn.projectb.data.SoundPack
 import vn.projectb.vietnamese.InputMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,8 +29,22 @@ class SettingsSummariesTest {
 
     @Test
     fun feedbackAndInputMethod() {
-        assertEquals("Rung khi gõ: bật", SettingsSummaries.feedback(defaults))
-        assertEquals("Rung khi gõ: tắt", SettingsSummaries.feedback(defaults.copy(hapticsEnabled = false)))
+        assertEquals("Rung: bật · Âm: tắt", SettingsSummaries.feedback(defaults))
+        assertEquals("Rung: tắt · Âm: tắt", SettingsSummaries.feedback(defaults.copy(hapticsEnabled = false)))
+        assertEquals(
+            "Rung: bật · Âm: theo chủ đề",
+            SettingsSummaries.feedback(defaults.copy(soundEnabled = true, soundPack = KeyboardSettings.THEME_FOLLOW)),
+        )
+        assertEquals(
+            "Rung: bật · Âm: Phím cơ",
+            SettingsSummaries.feedback(defaults.copy(soundEnabled = true, soundPack = SoundPack.MECHANICAL.id)),
+        )
+        assertEquals(
+            "Rung: tắt · Âm: Giọt nước",
+            SettingsSummaries.feedback(
+                defaults.copy(hapticsEnabled = false, soundEnabled = true, soundPack = SoundPack.WATER_DROP.id),
+            ),
+        )
         assertEquals("Telex · tiếng Việt bật", SettingsSummaries.inputMethod(defaults))
         assertEquals("VNI · tiếng Việt tắt", SettingsSummaries.inputMethod(defaults.copy(inputMethod = InputMethod.VNI, vietnameseEnabled = false)))
     }

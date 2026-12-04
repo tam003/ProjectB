@@ -2,8 +2,10 @@ package vn.projectb.app
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import android.view.View
 import android.widget.FrameLayout
@@ -73,10 +75,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -89,8 +93,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.ImageHeader
+import vn.projectb.data.ImageSniffer
 import vn.projectb.data.KbThemeArchive
+import vn.projectb.data.KeyEffectType
 import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeBackgroundSpec
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeColor
@@ -142,6 +150,76 @@ private data class ColorTarget(
     val contrastAgainstHex: String? = null,
     val apply: (ThemeSpec, String) -> ThemeSpec,
 )
+
+private class PendingAnimatedBackground(val bytes: ByteArray, val mime: String)
+
+private sealed interface PickedImageResult {
+    data class Animated(val bytes: ByteArray, val mime: String) : PickedImageResult
+    data object AnimatedTooLarge : PickedImageResult
+    data class Static(val bitmap: Bitmap) : PickedImageResult
+    data object Unreadable : PickedImageResult
+}
+
+private fun decodeBitmapSafely(path: String): Bitmap? = try {
+    BitmapFactory.decodeFile(path)
+} catch (_: RuntimeException) {
+    null
+}
+
+private fun inspectPickedImage(resolver: ContentResolver, uri: Uri): PickedImageResult {
+    val input = try {
+        resolver.openInputStream(uri)
+    } catch (_: Exception) {
+        null
+    } ?: return PickedImageResult.Unreadable
+
+    var sniffedHeader: ImageHeader? = null
+    val animatedBytes = try {
+        input.use { stream ->
+            val head = ByteArray(ImageSniffer.HEADER_BYTES)
+            var headLen = 0
+            while (headLen < head.size) {
+                val n = stream.read(head, headLen, head.size - headLen)
+                if (n < 0) break
+                headLen += n
+            }
+            val sniff = ImageSniffer.sniff(head.copyOf(headLen))
+            sniffedHeader = sniff
+            if (sniff?.animated != true) {
+                null
+            } else {
+                val out = ByteArrayOutputStream()
+                out.write(head, 0, headLen)
+                val buf = ByteArray(16 * 1024)
+                var total = headLen
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    total += n
+                    // Dừng đọc ngay khi ảnh động vượt ngưỡng 4 MB để không chiếm bộ nhớ vô ích.
+                    if (total > KbThemeArchive.MAX_IMAGE_BYTES) return PickedImageResult.AnimatedTooLarge
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        }
+    } catch (_: IOException) {
+        return PickedImageResult.Unreadable
+    } catch (_: RuntimeException) {
+        return PickedImageResult.Unreadable
+    }
+
+    val sniff = sniffedHeader
+    if (sniff?.animated == true && animatedBytes != null) {
+        return PickedImageResult.Animated(animatedBytes, sniff.mime)
+    }
+    val bmp = try {
+        ThemeImageCodec.decodePreviewBitmap(resolver, uri)
+    } catch (_: RuntimeException) {
+        null
+    }
+    return if (bmp != null) PickedImageResult.Static(bmp) else PickedImageResult.Unreadable
+}
 
 /** Màn hình tạo mới hoặc sửa chủ đề với khung xem trước ghim cố định và 4 tab chỉnh sửa chi tiết. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -245,6 +323,7 @@ private fun ThemeEditorContent(
     }
     var tempBgPath by rememberSaveable(editId, fromId, originalSpec) { mutableStateOf<String?>(null) }
     var cropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingAnimated by remember { mutableStateOf<PendingAnimatedBackground?>(null) }
     var previewRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewBlurredBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var tabIndex by rememberSaveable(editId, fromId) { mutableIntStateOf(0) }
@@ -262,8 +341,8 @@ private fun ThemeEditorContent(
         val origSnapshot = originalBgFile
         val decoded = withContext(Dispatchers.IO) {
             when {
-                pathSnapshot != null -> BitmapFactory.decodeFile(pathSnapshot)
-                origSnapshot?.isFile == true -> BitmapFactory.decodeFile(origSnapshot.path)
+                pathSnapshot != null -> decodeBitmapSafely(pathSnapshot)
+                origSnapshot?.isFile == true -> decodeBitmapSafely(origSnapshot.path)
                 else -> null
             }
         }
@@ -284,12 +363,21 @@ private fun ThemeEditorContent(
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val bmp = withContext(Dispatchers.IO) { ThemeImageCodec.decodePreviewBitmap(context.contentResolver, uri) }
+            val result = withContext(Dispatchers.IO) { inspectPickedImage(context.contentResolver, uri) }
             withContext(Dispatchers.Main.immediate) {
-                if (bmp != null) {
-                    cropBitmap = bmp
-                } else {
-                    snackbar.showSnackbar("Không đọc được ảnh đã chọn")
+                when (result) {
+                    is PickedImageResult.Animated -> {
+                        pendingAnimated = PendingAnimatedBackground(result.bytes, result.mime)
+                    }
+                    PickedImageResult.AnimatedTooLarge -> {
+                        snackbar.showSnackbar("Ảnh động vượt quá giới hạn 4 MB")
+                    }
+                    is PickedImageResult.Static -> {
+                        cropBitmap = result.bitmap
+                    }
+                    PickedImageResult.Unreadable -> {
+                        snackbar.showSnackbar("Không đọc được ảnh đã chọn")
+                    }
                 }
             }
         }
@@ -399,11 +487,13 @@ private fun ThemeEditorContent(
                 }
             }
 
+            val hasBackgroundImage = previewRawBitmap != null ||
+                (draft.background.animatedImage && (tempBgPath != null || originalBgFile?.isFile == true))
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 when (tabIndex) {
                     0 -> BackgroundTab(
                         spec = draft,
-                        hasImage = previewRawBitmap != null,
+                        hasImage = hasBackgroundImage,
                         onUpdate = ::updateDraft,
                         onPickImage = {
                             try {
@@ -489,6 +579,7 @@ private fun ThemeEditorContent(
                             background = draft.background.copy(
                                 type = ThemeBackgroundType.IMAGE,
                                 imageFile = KbThemeArchive.BACKGROUND_WEBP,
+                                animatedImage = false,
                             ),
                         ),
                     )
@@ -496,6 +587,55 @@ private fun ThemeEditorContent(
                         deleteTempFileAsync(prevPath)
                     }
                 }
+            },
+        )
+    }
+
+    pendingAnimated?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { pendingAnimated = null },
+            title = { Text("Dùng nền động?") },
+            text = { Text("Nền động (GIF/WebP) có thể tốn pin hơn nền tĩnh. Bạn có muốn sử dụng làm nền bàn phím không?") },
+            dismissButton = { TextButton(onClick = { pendingAnimated = null }) { Text("Huỷ") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    val prevPath = tempBgPath
+                    val cacheDir = context.applicationContext.cacheDir
+                    val isGif = pending.mime == "image/gif"
+                    val ext = if (isGif) "gif" else "webp"
+                    val imageFileName = if (isGif) KbThemeArchive.BACKGROUND_GIF else KbThemeArchive.BACKGROUND_WEBP
+                    pendingAnimated = null
+                    scope.launch {
+                        val file = File(cacheDir, "editor-draft-${UUID.randomUUID()}.$ext")
+                        try {
+                            withContext(Dispatchers.IO) {
+                                file.writeBytes(pending.bytes)
+                            }
+                        } catch (t: Throwable) {
+                            withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+                            if (t is IOException) {
+                                Log.w(TAG, "Không lưu được ảnh nền động tạm trình sửa theme", t)
+                                snackbar.showSnackbar("Không lưu được ảnh nền động")
+                                return@launch
+                            }
+                            throw t
+                        }
+                        tempBgPath = file.path
+                        updateDraft(
+                            draft.copy(
+                                background = draft.background.copy(
+                                    type = ThemeBackgroundType.IMAGE,
+                                    imageFile = imageFileName,
+                                    animatedImage = true,
+                                    blurRadius = 0,
+                                ),
+                            ),
+                        )
+                        if (prevPath != null && prevPath != file.path) {
+                            deleteTempFileAsync(prevPath)
+                        }
+                    }
+                }) { Text("Tiếp tục") }
             },
         )
     }
@@ -651,19 +791,23 @@ private fun BackgroundTab(
             Button(onClick = onPickImage, modifier = Modifier.weight(1f)) {
                 Text(if (hasImage) "Đổi ảnh nền" else "Chọn ảnh nền")
             }
-            if (hasImage) {
+            if (hasImage && !bg.animatedImage) {
                 OutlinedButton(onClick = onRecrop) { Text("Cắt lại") }
             }
         }
-        SliderRow(
-            label = "Độ mờ ảnh nền",
-            valueText = "${bg.blurRadius}",
-            value = bg.blurRadius.toFloat(),
-            range = 0f..ThemeBackgroundSpec.MAX_BLUR_RADIUS.toFloat(),
-            steps = ThemeBackgroundSpec.MAX_BLUR_RADIUS - 1,
-            onChange = { onUpdate(spec.copy(background = bg.copy(blurRadius = it.roundToInt()))) },
-            onDone = {},
-        )
+        if (bg.animatedImage) {
+            Note("Đang dùng nền động (GIF/WebP). Chỉnh độ phủ tối bên dưới để chữ dễ đọc hơn.")
+        } else {
+            SliderRow(
+                label = "Độ mờ ảnh nền",
+                valueText = "${bg.blurRadius}",
+                value = bg.blurRadius.toFloat(),
+                range = 0f..ThemeBackgroundSpec.MAX_BLUR_RADIUS.toFloat(),
+                steps = ThemeBackgroundSpec.MAX_BLUR_RADIUS - 1,
+                onChange = { onUpdate(spec.copy(background = bg.copy(blurRadius = it.roundToInt()))) },
+                onDone = {},
+            )
+        }
         SliderRow(
             label = "Độ phủ tối",
             valueText = "${bg.dimAlpha}%",
@@ -805,6 +949,7 @@ private fun TextFontTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GeneralTab(
     spec: ThemeSpec,
@@ -821,6 +966,36 @@ private fun GeneralTab(
             supportingText = { Text("${spec.name.length}/${ThemeSpec.MAX_NAME_LENGTH}") },
             modifier = Modifier.fillMaxWidth(),
         )
+        Text(
+            text = "Hiệu ứng mặc định của chủ đề",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { heading() },
+        )
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KeyEffectType.entries.forEach { effect ->
+                FilterChip(
+                    selected = spec.effect == effect,
+                    onClick = { onUpdate(spec.copy(effect = effect)) },
+                    label = { Text(effect.displayName) },
+                )
+            }
+        }
+        Text(
+            text = "Bộ âm mặc định của chủ đề",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.semantics { heading() },
+        )
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SoundPack.entries.forEach { pack ->
+                FilterChip(
+                    selected = spec.soundPack == pack.id,
+                    onClick = { onUpdate(spec.copy(soundPack = pack.id)) },
+                    label = { Text(pack.displayName) },
+                )
+            }
+        }
         if (canReset) {
             OutlinedButton(onClick = onReset) { Text("Khôi phục về bản gốc") }
         }

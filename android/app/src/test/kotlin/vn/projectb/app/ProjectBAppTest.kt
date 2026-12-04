@@ -19,8 +19,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -29,6 +31,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
@@ -37,7 +40,10 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +59,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.KbThemeArchive
+import vn.projectb.data.KeyEffectType
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaDao
 import vn.projectb.data.MediaImporter
@@ -61,6 +69,7 @@ import vn.projectb.data.MediaKind
 import vn.projectb.data.MediaRepository
 import vn.projectb.data.MediaSource
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeBackgroundSpec
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeSlot
@@ -491,5 +500,304 @@ class ProjectBAppTest {
             compose.onAllNodesWithText("Không lưu được chủ đề vào bộ nhớ").fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(1, runBlocking { userData.themes.themes.first() }.size)
+    }
+
+    @Test
+    fun feedbackScreenShowsSoundEffectsAndPersistsChanges() {
+        val repository = SettingsRepository.get(context)
+        show()
+
+        compose.onNodeWithText("Rung: bật · Âm: tắt").assertExists()
+        compose.onNodeWithText("Âm thanh và rung").performClick()
+
+        // Không còn chữ giữ chỗ "sắp có" / "bản sau" nữa.
+        compose.onNodeWithText("sắp có", substring = true, ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("bản sau", substring = true, ignoreCase = true).assertDoesNotExist()
+
+        // Đủ 3 phần: Âm thanh, Hiệu ứng, Rung.
+        compose.onNodeWithText("Âm thanh").assertExists()
+        compose.onNodeWithText("Âm thanh khi gõ").assertExists()
+        compose.onNodeWithText("Không phát âm thanh khi máy ở chế độ Im lặng hoặc Rung.").assertExists()
+        compose.onNodeWithText("Bộ âm thanh").assertExists()
+        SoundPack.entries.forEach { pack ->
+            compose.onNodeWithText(pack.displayName).performScrollTo().assertExists()
+        }
+        compose.onNodeWithText("Âm lượng âm gõ phím").performScrollTo().assertExists()
+        compose.onNodeWithText("70%").performScrollTo().assertExists()
+
+        compose.onNodeWithText("Hiệu ứng").performScrollTo().assertExists()
+        compose.onNodeWithText("Phóng to phím khi chạm").performScrollTo().assertExists()
+        compose.onNodeWithText("Hiệu ứng khi gõ").performScrollTo().assertExists()
+        KeyEffectType.entries.forEach { effect ->
+            compose.onNodeWithText(effect.displayName).performScrollTo().assertExists()
+        }
+        assertEquals(2, compose.onAllNodesWithText("Theo chủ đề").fetchSemanticsNodes().size)
+
+        compose.onNodeWithText("Rung").performScrollTo().assertExists()
+        compose.onNodeWithText("Rung khi gõ").performScrollTo().assertExists()
+
+        // Bật âm thanh, chọn Phím cơ, chỉnh âm lượng, tắt phóng to phím và chọn hiệu ứng Gợn sóng.
+        compose.onNodeWithText("Âm thanh khi gõ").performScrollTo().performClick()
+        compose.onNodeWithText("Phím cơ").performScrollTo().performClick()
+        compose.onNode(hasStateDescription("70%")).performScrollTo().performTouchInput {
+            click(percentOffset(0.2f, 0.5f))
+        }
+        compose.onNodeWithText("Phóng to phím khi chạm").performScrollTo().performClick()
+        compose.onNodeWithText("Gợn sóng").performScrollTo().performClick()
+
+        compose.waitUntil(5_000) {
+            val s = runBlocking { repository.settings.first() }
+            s.soundEnabled &&
+                s.soundPack == SoundPack.MECHANICAL.id &&
+                s.soundVolume != KeyboardSettings.DEFAULT_SOUND_VOLUME &&
+                !s.keyPopupEnabled &&
+                s.keyEffect == KeyEffectType.RIPPLE.name
+        }
+        val updated = runBlocking { repository.settings.first() }
+        assertTrue(updated.soundEnabled)
+        assertEquals(SoundPack.MECHANICAL.id, updated.soundPack)
+        assertTrue(updated.soundVolume in 0..100 && updated.soundVolume != KeyboardSettings.DEFAULT_SOUND_VOLUME)
+        assertFalse(updated.keyPopupEnabled)
+        assertEquals(KeyEffectType.RIPPLE.name, updated.keyEffect)
+
+        // Quay lại trang chủ: dòng tóm tắt phải phản ánh ngay bộ âm mới.
+        compose.onNodeWithContentDescription("Quay lại").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Rung: bật · Âm: Phím cơ").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun themeEditorGeneralTabSelectsAndSavesEffectAndSoundPack() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        var done = false
+        compose.setContent {
+            MaterialTheme {
+                val editor = rememberSettingsEditor(repository)
+                ThemeEditorScreen(
+                    editId = null,
+                    fromId = null,
+                    slot = null,
+                    settings = KeyboardSettings(),
+                    themeRepo = userData.themes,
+                    editor = editor,
+                    onDone = { done = true },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Chung").performClick()
+        compose.onNodeWithText("Hiệu ứng mặc định của chủ đề").assertExists()
+        compose.onNodeWithText("Bộ âm mặc định của chủ đề").assertExists()
+
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("Chủ đề hiệu ứng")
+        compose.onNodeWithText("Gợn sóng").performScrollTo().performClick()
+        compose.onNodeWithText("Phím cơ").performScrollTo().performClick()
+        compose.onNodeWithText("Lưu").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            done && runBlocking { userData.themes.themes.first().any { it.name == "Chủ đề hiệu ứng" } }
+        }
+        val saved = runBlocking { userData.themes.themes.first().first { it.name == "Chủ đề hiệu ứng" } }
+        val savedSpec = runBlocking { userData.themes.loadSpec(saved.id) }
+        assertNotNull(savedSpec)
+        assertEquals(KeyEffectType.RIPPLE, savedSpec.effect)
+        assertEquals(SoundPack.MECHANICAL.id, savedSpec.soundPack)
+    }
+
+    @Test
+    fun themeEditorAnimatedGifShowsBatteryWarningHidesCropBlurAndPreservesBytes() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        val gifBytes = sampleTwoFrameGifBytes()
+        val gifFile = File(context.cacheDir, "pick-anim.gif").apply { writeBytes(gifBytes) }
+        val registryOwner = pickerResultOwner(Uri.fromFile(gifFile))
+        var done = false
+
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                    val editor = rememberSettingsEditor(repository)
+                    ThemeEditorScreen(
+                        editId = null,
+                        fromId = null,
+                        slot = null,
+                        settings = KeyboardSettings(),
+                        themeRepo = userData.themes,
+                        editor = editor,
+                        onDone = { done = true },
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("Ảnh").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Chọn ảnh nền").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Dùng nền động?").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Nền động (GIF/WebP) có thể tốn pin hơn nền tĩnh. Bạn có muốn sử dụng làm nền bàn phím không?").assertExists()
+        compose.onNodeWithText("Tiếp tục").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Đang dùng nền động (GIF/WebP). Chỉnh độ phủ tối bên dưới để chữ dễ đọc hơn.").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Cắt lại").assertDoesNotExist()
+        compose.onNodeWithText("Độ mờ ảnh nền").assertDoesNotExist()
+        compose.onNodeWithText("Đổi ảnh nền").assertExists()
+        compose.onNodeWithText("Độ phủ tối").assertExists()
+
+        compose.onNodeWithText("Lưu").performClick()
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            done && runBlocking { userData.themes.themes.first().isNotEmpty() }
+        }
+        val saved = runBlocking { userData.themes.themes.first().first() }
+        val savedSpec = runBlocking { userData.themes.loadSpec(saved.id) }
+        assertNotNull(savedSpec)
+        assertEquals(ThemeBackgroundType.IMAGE, savedSpec.background.type)
+        assertTrue(savedSpec.background.animatedImage)
+        assertEquals(KbThemeArchive.BACKGROUND_GIF, savedSpec.background.imageFile)
+        assertEquals(0, savedSpec.background.blurRadius)
+        val storedBytes = runBlocking { userData.themes.backgroundFile(saved.id)?.readBytes() }
+        assertNotNull(storedBytes)
+        assertContentEquals(gifBytes, storedBytes)
+    }
+
+    @Test
+    fun themeEditorAnimatedWebpSavesBackgroundWebpAndCancelKeepsSolid() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        val webpBytes = sampleAnimatedWebpHeaderBytes()
+        val webpFile = File(context.cacheDir, "pick-anim.webp").apply { writeBytes(webpBytes) }
+        val registryOwner = pickerResultOwner(Uri.fromFile(webpFile))
+        var done = false
+
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                    val editor = rememberSettingsEditor(repository)
+                    ThemeEditorScreen(
+                        editId = null,
+                        fromId = null,
+                        slot = null,
+                        settings = KeyboardSettings(),
+                        themeRepo = userData.themes,
+                        editor = editor,
+                        onDone = { done = true },
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("Ảnh").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Chọn ảnh nền").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Dùng nền động?").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Huỷ").performClick()
+        compose.onNodeWithText("Dùng nền động?").assertDoesNotExist()
+        compose.onNodeWithText("Chọn ảnh nền").assertExists()
+
+        compose.onNodeWithText("Chọn ảnh nền").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Dùng nền động?").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Tiếp tục").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Đổi ảnh nền").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Lưu").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            done && runBlocking { userData.themes.themes.first().isNotEmpty() }
+        }
+        val saved = runBlocking { userData.themes.themes.first().first() }
+        val savedSpec = runBlocking { userData.themes.loadSpec(saved.id) }
+        assertNotNull(savedSpec)
+        assertTrue(savedSpec.background.animatedImage)
+        assertEquals(KbThemeArchive.BACKGROUND_WEBP, savedSpec.background.imageFile)
+        val storedBytes = runBlocking { userData.themes.backgroundFile(saved.id)?.readBytes() }
+        assertNotNull(storedBytes)
+        assertContentEquals(webpBytes, storedBytes)
+    }
+
+    @Test
+    fun themeEditorOversizedAnimatedGifShowsErrorSnackbar() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        val oversized = ByteArray(KbThemeArchive.MAX_IMAGE_BYTES + 16).also { buf ->
+            "GIF89a".toByteArray(Charsets.US_ASCII).copyInto(buf)
+            buf[6] = 10
+            buf[8] = 10
+        }
+        val gifFile = File(context.cacheDir, "pick-oversized.gif").apply { writeBytes(oversized) }
+        val registryOwner = pickerResultOwner(Uri.fromFile(gifFile))
+
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                    val editor = rememberSettingsEditor(repository)
+                    ThemeEditorScreen(
+                        editId = null,
+                        fromId = null,
+                        slot = null,
+                        settings = KeyboardSettings(),
+                        themeRepo = userData.themes,
+                        editor = editor,
+                        onDone = {},
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("Ảnh").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Chọn ảnh nền").performClick()
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Ảnh động vượt quá giới hạn 4 MB").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Dùng nền động?").assertDoesNotExist()
+    }
+
+    private fun sampleTwoFrameGifBytes(): ByteArray =
+        "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(
+            0x02, 0x00, 0x02, 0x00, 0x80.toByte(), 0x00, 0x00,
+            0xFF.toByte(), 0x00, 0x00, 0x00, 0x00, 0xFF.toByte(),
+            0x21, 0xFF.toByte(), 0x0B,
+        ) + "NETSCAPE2.0".toByteArray(Charsets.US_ASCII) + byteArrayOf(
+            0x03, 0x01, 0x00, 0x00, 0x00,
+            0x21, 0xF9.toByte(), 0x04, 0x00, 0x05, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x84.toByte(), 0x51, 0x00,
+            0x21, 0xF9.toByte(), 0x04, 0x00, 0x05, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x8C.toByte(), 0x53, 0x00,
+            0x3B,
+        )
+
+    private fun sampleAnimatedWebpHeaderBytes(): ByteArray =
+        "RIFF".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(32, 0, 0, 0) +
+            "WEBPVP8X".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(10, 0, 0, 0, 0x02, 0, 0, 0, 9, 0, 0, 9, 0, 0, 0, 0, 0, 0)
+
+    private fun pickerResultOwner(uri: Uri) = object : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                @Suppress("UNCHECKED_CAST")
+                dispatchResult(requestCode, uri as O)
+            }
+        }
     }
 }

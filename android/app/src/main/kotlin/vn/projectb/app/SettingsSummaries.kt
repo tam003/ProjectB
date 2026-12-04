@@ -3,6 +3,7 @@ package vn.projectb.app
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaImporter
 import vn.projectb.data.OneHanded
+import vn.projectb.data.SoundPack
 import vn.projectb.vietnamese.InputMethod
 
 /** Dòng chữ xám dưới mỗi mục ở trang Cài đặt: cho biết đang chọn gì mà không phải mở mục ra. */
@@ -18,7 +19,14 @@ internal object SettingsSummaries {
         },
     )
 
-    fun feedback(s: KeyboardSettings): String = "Rung khi gõ: ${onOff(s.hapticsEnabled)}"
+    fun feedback(s: KeyboardSettings): String {
+        val sound = when {
+            !s.soundEnabled -> "tắt"
+            s.soundPack == KeyboardSettings.THEME_FOLLOW -> "theo chủ đề"
+            else -> SoundPack.fromId(s.soundPack).displayName
+        }
+        return "Rung: ${onOff(s.hapticsEnabled)} · Âm: $sound"
+    }
 
     fun inputMethod(s: KeyboardSettings): String = "${methodName(s.inputMethod)} · tiếng Việt ${onOff(s.vietnameseEnabled)}"
 
