@@ -144,4 +144,39 @@ class SettingsRepositoryTest {
         assertEquals(true, settings.hapticsEnabled)
         assertEquals(false, settings.numberRow)
     }
+
+    @Test
+    fun themeSettingsDefaultPersistAndRejectBlank() = runTest {
+        val store = store()
+        val repository = SettingsRepository(store)
+        val defaults = repository.settings.first()
+        assertEquals(BuiltInThemes.ID_SYSTEM, defaults.themeId)
+        assertEquals(false, defaults.themePairEnabled)
+        assertEquals(BuiltInThemes.ID_LIGHT, defaults.lightThemeId)
+        assertEquals(BuiltInThemes.ID_DARK, defaults.darkThemeId)
+
+        repository.update {
+            it.copy(
+                themeId = "custom:abc",
+                themePairEnabled = true,
+                lightThemeId = BuiltInThemes.ID_SAKURA,
+                darkThemeId = BuiltInThemes.ID_AMOLED,
+            )
+        }
+        val saved = repository.settings.first()
+        assertEquals("custom:abc", saved.themeId)
+        assertEquals(true, saved.themePairEnabled)
+        assertEquals(BuiltInThemes.ID_SAKURA, saved.lightThemeId)
+        assertEquals(BuiltInThemes.ID_AMOLED, saved.darkThemeId)
+
+        store.edit {
+            it[stringPreferencesKey("theme_id")] = "   "
+            it[stringPreferencesKey("light_theme_id")] = ""
+            it[stringPreferencesKey("dark_theme_id")] = ""
+        }
+        val sanitized = repository.settings.first()
+        assertEquals(BuiltInThemes.ID_SYSTEM, sanitized.themeId)
+        assertEquals(BuiltInThemes.ID_LIGHT, sanitized.lightThemeId)
+        assertEquals(BuiltInThemes.ID_DARK, sanitized.darkThemeId)
+    }
 }

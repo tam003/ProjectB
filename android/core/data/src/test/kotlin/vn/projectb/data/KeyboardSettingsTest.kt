@@ -36,4 +36,33 @@ class KeyboardSettingsTest {
         assertEquals(HandSide.LEFT, right.switchedOneHandedSide().oneHandedSide)
         assertEquals(OneHanded.OFF, KeyboardSettings().switchedOneHandedSide().oneHanded)
     }
+
+    @Test
+    fun activeThemeIdFollowsSingleOrPairedMode() {
+        val single = KeyboardSettings(themeId = BuiltInThemes.ID_OCEAN, themePairEnabled = false)
+        assertEquals(BuiltInThemes.ID_OCEAN, single.activeThemeId(isSystemDark = false))
+        assertEquals(BuiltInThemes.ID_OCEAN, single.activeThemeId(isSystemDark = true))
+
+        val paired = KeyboardSettings(
+            themePairEnabled = true,
+            lightThemeId = BuiltInThemes.ID_SAKURA,
+            darkThemeId = BuiltInThemes.ID_AMOLED,
+        )
+        assertEquals(BuiltInThemes.ID_SAKURA, paired.activeThemeId(isSystemDark = false))
+        assertEquals(BuiltInThemes.ID_AMOLED, paired.activeThemeId(isSystemDark = true))
+    }
+
+    @Test
+    fun withThemeSelectionAndClearDeletedTheme() {
+        val base = KeyboardSettings(themePairEnabled = true)
+        val day = base.withThemeSelection("custom:1", ThemeSlot.LIGHT)
+        val both = day.withThemeSelection("custom:1", ThemeSlot.DARK)
+        assertEquals("custom:1", both.lightThemeId)
+        assertEquals("custom:1", both.darkThemeId)
+
+        val cleaned = both.copy(themeId = "custom:1").clearDeletedTheme("custom:1")
+        assertEquals(BuiltInThemes.ID_SYSTEM, cleaned.themeId)
+        assertEquals(BuiltInThemes.ID_LIGHT, cleaned.lightThemeId)
+        assertEquals(BuiltInThemes.ID_DARK, cleaned.darkThemeId)
+    }
 }

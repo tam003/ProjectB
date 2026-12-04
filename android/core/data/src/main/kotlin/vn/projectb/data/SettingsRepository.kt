@@ -70,6 +70,10 @@ private object Keys {
     val ONE_HANDED_SIDE = stringPreferencesKey("one_handed_side")
     val NUMBER_ROW = booleanPreferencesKey("number_row")
     val HAPTICS = booleanPreferencesKey("haptics_enabled")
+    val THEME_ID = stringPreferencesKey("theme_id")
+    val THEME_PAIR = booleanPreferencesKey("theme_pair_enabled")
+    val LIGHT_THEME_ID = stringPreferencesKey("light_theme_id")
+    val DARK_THEME_ID = stringPreferencesKey("dark_theme_id")
 }
 
 // Giá trị ngoài khoảng (file sửa tay, phiên bản cũ) được kéo về khoảng hợp lệ khi đọc, không làm hỏng bàn phím.
@@ -102,8 +106,16 @@ private fun Preferences.toSettings(): KeyboardSettings {
         oneHandedSide = enumOrDefault(this[Keys.ONE_HANDED_SIDE], defaults.oneHandedSide),
         numberRow = this[Keys.NUMBER_ROW] ?: defaults.numberRow,
         hapticsEnabled = this[Keys.HAPTICS] ?: defaults.hapticsEnabled,
+        themeId = nonBlankOrDefault(Keys.THEME_ID, defaults.themeId),
+        themePairEnabled = this[Keys.THEME_PAIR] ?: defaults.themePairEnabled,
+        lightThemeId = nonBlankOrDefault(Keys.LIGHT_THEME_ID, defaults.lightThemeId),
+        darkThemeId = nonBlankOrDefault(Keys.DARK_THEME_ID, defaults.darkThemeId),
     )
 }
+
+// Chuỗi rỗng hoặc chỉ toàn khoảng trắng trong DataStore (file sửa tay/lỗi ghi) phải lùi về mặc định để bàn phím luôn có chủ đề hợp lệ.
+private fun Preferences.nonBlankOrDefault(key: Preferences.Key<String>, default: String): String =
+    this[key]?.trim()?.ifEmpty { null } ?: default
 
 private inline fun <reified E : Enum<E>> enumOrDefault(name: String?, default: E): E =
     name?.let { stored -> enumValues<E>().firstOrNull { it.name == stored } } ?: default
@@ -133,4 +145,8 @@ private fun MutablePreferences.write(settings: KeyboardSettings) {
     this[Keys.ONE_HANDED_SIDE] = settings.oneHandedSide.name
     this[Keys.NUMBER_ROW] = settings.numberRow
     this[Keys.HAPTICS] = settings.hapticsEnabled
+    this[Keys.THEME_ID] = settings.themeId
+    this[Keys.THEME_PAIR] = settings.themePairEnabled
+    this[Keys.LIGHT_THEME_ID] = settings.lightThemeId
+    this[Keys.DARK_THEME_ID] = settings.darkThemeId
 }

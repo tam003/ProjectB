@@ -3,6 +3,8 @@ package vn.projectb.data
 import vn.projectb.vietnamese.EngineConfig
 import vn.projectb.vietnamese.InputMethod
 
+enum class ThemeSlot { LIGHT, DARK }
+
 data class KeyboardSettings(
     val vietnameseEnabled: Boolean = true,
     val inputMethod: InputMethod = InputMethod.TELEX,
@@ -28,6 +30,10 @@ data class KeyboardSettings(
     val oneHandedSide: HandSide = HandSide.RIGHT,
     val numberRow: Boolean = false,
     val hapticsEnabled: Boolean = true,
+    val themeId: String = BuiltInThemes.ID_SYSTEM,
+    val themePairEnabled: Boolean = false,
+    val lightThemeId: String = BuiltInThemes.ID_LIGHT,
+    val darkThemeId: String = BuiltInThemes.ID_DARK,
 ) {
     fun toEngineConfig() = EngineConfig(
         method = inputMethod,
@@ -62,6 +68,27 @@ data class KeyboardSettings(
         OneHanded.RIGHT -> withOneHanded(OneHanded.LEFT)
         OneHanded.OFF -> this
     }
+
+    /** Khi bật ghép cặp, bàn phím đổi giữa chủ đề Sáng và Tối theo giao diện hệ thống thay vì dùng một chủ đề cố định. */
+    fun activeThemeId(isSystemDark: Boolean): String = when {
+        !themePairEnabled -> themeId
+        isSystemDark -> darkThemeId
+        else -> lightThemeId
+    }
+
+    /** Chế độ đơn ghi vào `themeId`; chế độ ghép cặp tách riêng hai ô Sáng/Tối để không ghi đè lẫn nhau. */
+    fun withThemeSelection(id: String, targetSlot: ThemeSlot? = null): KeyboardSettings = when {
+        !themePairEnabled -> copy(themeId = id)
+        targetSlot == ThemeSlot.DARK -> copy(darkThemeId = id)
+        else -> copy(lightThemeId = id)
+    }
+
+    /** Khi người dùng xoá chủ đề tự tạo, các khoá đang trỏ vào nó lùi về mặc định tương ứng. */
+    fun clearDeletedTheme(deletedId: String): KeyboardSettings = copy(
+        themeId = if (themeId == deletedId) BuiltInThemes.ID_SYSTEM else themeId,
+        lightThemeId = if (lightThemeId == deletedId) BuiltInThemes.ID_LIGHT else lightThemeId,
+        darkThemeId = if (darkThemeId == deletedId) BuiltInThemes.ID_DARK else darkThemeId,
+    )
 
     companion object {
         const val MIN_LONG_PRESS_MS = 200
