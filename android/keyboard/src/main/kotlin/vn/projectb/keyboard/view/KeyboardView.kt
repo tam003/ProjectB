@@ -57,11 +57,9 @@ class KeyboardView(context: Context) : View(context) {
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val rect = RectF()
 
-    /** Inset thanh điều hướng hiện tại của cửa sổ, null nếu chưa gắn vào cửa sổ. */
+    /** Inset thanh điều hướng hiện tại (xem [NavigationBarInset]), null nếu chưa biết; khi đó dùng bản insets gửi tới view. */
     @VisibleForTesting
-    internal var currentNavInset: () -> Int? = {
-        ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom
-    }
+    internal var currentNavInset: () -> Int? = { NavigationBarInset.current(this) }
 
     private val longPress = Runnable { onLongPressTimeout() }
     private var repeatStartedAt = 0L

@@ -25,9 +25,10 @@ class ViewMetricsTest {
         assertEquals(16f * density, SuggestionStripView(context).labelTextSize)
     }
 
+    // Không đọc được WindowMetrics (dưới API 30): dùng insets gửi tới view.
     @Test
     fun navigationBarInsetIsAddedBelowTheKeys() {
-        val keyboard = KeyboardView(context)
+        val keyboard = KeyboardView(context).apply { currentNavInset = { null } }
         val keys = measuredHeight(keyboard)
         ViewCompat.dispatchApplyWindowInsets(keyboard, navInsets(63))
         assertEquals(keys + 63, measuredHeight(keyboard))
@@ -42,7 +43,7 @@ class ViewMetricsTest {
     // refreshInsets và bàn phím lấy theo insets hiện tại của cửa sổ.
     @Test
     fun refreshUsesCurrentWindowInsetsWhenADispatchWasMissed() {
-        val keyboard = KeyboardView(context)
+        val keyboard = KeyboardView(context).apply { currentNavInset = { null } }
         val keys = measuredHeight(keyboard)
         ViewCompat.dispatchApplyWindowInsets(keyboard, navInsets(0))
         keyboard.currentNavInset = { 63 }
@@ -50,10 +51,19 @@ class ViewMetricsTest {
         assertEquals(keys + 63, measuredHeight(keyboard))
     }
 
+    // Cửa sổ IME giữ insets cũ sau khi đổi kiểu điều hướng: số đọc từ WindowMetrics thắng bản insets cũ gửi tới view.
+    @Test
+    fun windowMetricsWinOverStaleDispatchedInsets() {
+        val keyboard = KeyboardView(context).apply { currentNavInset = { 126 } }
+        val keys = measuredHeight(KeyboardView(context).apply { currentNavInset = { 0 } })
+        ViewCompat.dispatchApplyWindowInsets(keyboard, navInsets(63))
+        assertEquals(keys + 126, measuredHeight(keyboard))
+    }
+
     // Đo lại vì lý do khác (đổi bố cục phím) cũng lấy insets hiện tại chứ không giữ số cũ.
     @Test
     fun measureUsesCurrentWindowInsets() {
-        val keyboard = KeyboardView(context)
+        val keyboard = KeyboardView(context).apply { currentNavInset = { 0 } }
         val keys = measuredHeight(keyboard)
         keyboard.currentNavInset = { 126 }
         keyboard.requestLayout()

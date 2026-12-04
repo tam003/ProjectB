@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
 import android.text.InputType
@@ -152,6 +153,12 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
 
     override fun onWindowShown() {
         super.onWindowShown()
+        keyboardView?.refreshInsets()
+    }
+
+    // Đổi kiểu điều hướng (cử chỉ ↔ 3 nút) đổi cấu hình qua resource overlay: đọc lại chiều cao thanh điều hướng.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
         keyboardView?.refreshInsets()
     }
 

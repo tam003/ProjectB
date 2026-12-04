@@ -3,6 +3,7 @@ package vn.projectb.keyboard.ime
 import android.content.Context
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -61,6 +62,8 @@ class ProjectBImeServiceTest {
     fun navigationInsetReachesKeysOnceThroughInputView() {
         val service = Robolectric.buildService(ProjectBImeService::class.java).create().get()
         val root = service.onCreateInputView()
+        // Robolectric không có WindowMetrics của cửa sổ IME: kiểm đường insets gửi qua view.
+        findKeyboard(root).currentNavInset = { null }
         val plain = measuredHeight(root)
         ViewCompat.dispatchApplyWindowInsets(
             root,
@@ -89,6 +92,12 @@ class ProjectBImeServiceTest {
     fun tallLandscapeKeepsPortraitHeights() {
         assertEquals(dp(4 * 54), measuredHeight(KeyboardView(context)))
         assertEquals(dp(40), measuredHeight(SuggestionStripView(context)))
+    }
+
+    private fun findKeyboard(view: View): KeyboardView = when (view) {
+        is KeyboardView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOf { runCatching { findKeyboard(view.getChildAt(it)) }.getOrNull() }
+        else -> error("không có KeyboardView")
     }
 
     private fun measuredHeight(view: View): Int {
