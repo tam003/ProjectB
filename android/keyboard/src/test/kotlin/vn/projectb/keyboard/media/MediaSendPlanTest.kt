@@ -43,4 +43,57 @@ class MediaSendPlanTest {
         assertFalse(MediaSendPlan.matches("image/png", "image/gif"))
         assertFalse(MediaSendPlan.matches("image", "image/gif"))
     }
+
+    @Test
+    fun whatsappExplicitWastickerSelectsWaStickerAndSquare512ForStaticWebp() {
+        assertEquals(
+            SendPlan.Commit(MediaSendPlan.WA_STICKER, convertToPng = false, fitSquare512 = true),
+            plan("image/webp", MediaKind.STICKER, "image/webp.wasticker", "image/webp", "image/png"),
+        )
+        assertEquals(
+            SendPlan.Commit(MediaSendPlan.WA_STICKER, convertToPng = false, fitSquare512 = true),
+            plan("image/webp", MediaKind.STICKER, "IMAGE/WEBP.WASTICKER; version=1"),
+        )
+    }
+
+    @Test
+    fun animatedWebpDoesNotUseWhatsappStaticWasticker() {
+        assertEquals(
+            SendPlan.Commit("image/webp", convertToPng = false, fitSquare512 = false),
+            plan("image/webp", MediaKind.GIF, "image/webp.wasticker", "image/webp"),
+        )
+        assertEquals(
+            SendPlan.Share,
+            plan("image/webp", MediaKind.GIF, "image/webp.wasticker"),
+        )
+    }
+
+    @Test
+    fun wildcardEditorReceivesStandardWebpInsteadOfWasticker() {
+        assertEquals(
+            SendPlan.Commit("image/webp", convertToPng = false, fitSquare512 = false),
+            plan("image/webp", MediaKind.STICKER, "image/*"),
+        )
+        assertEquals(
+            SendPlan.Commit("image/webp", convertToPng = false, fitSquare512 = false),
+            plan("image/webp", MediaKind.STICKER, "*/*"),
+        )
+    }
+
+    @Test
+    fun telegramTransparentWebpSendsOriginalWebpWithoutPngConversion() {
+        assertEquals(
+            SendPlan.Commit("image/webp", convertToPng = false, fitSquare512 = false),
+            plan("image/webp", MediaKind.STICKER, "image/webp", "image/png", "image/gif"),
+        )
+    }
+
+    @Test
+    fun mediaLinksAllowsStoreAndStorageRoutes() {
+        assertEquals(MediaLinks.STORE_ROUTE, MediaLinks.allowedRoute(MediaLinks.STORE_ROUTE))
+        assertEquals(MediaLinks.STORAGE_ROUTE, MediaLinks.allowedRoute(MediaLinks.STORAGE_ROUTE))
+        assertEquals(MediaLinks.STICKERS_ROUTE, MediaLinks.allowedRoute(MediaLinks.STICKERS_ROUTE))
+        assertEquals(MediaLinks.THEMES_ROUTE, MediaLinks.allowedRoute(MediaLinks.THEMES_ROUTE))
+        assertEquals(null, MediaLinks.allowedRoute("unknown/route"))
+    }
 }

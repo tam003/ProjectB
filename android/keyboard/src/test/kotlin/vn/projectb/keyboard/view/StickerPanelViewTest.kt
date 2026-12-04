@@ -26,12 +26,17 @@ import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
 import vn.projectb.data.MediaSource
+import vn.projectb.data.PackEntity
+import vn.projectb.data.PackSource
 import vn.projectb.keyboard.media.ThumbnailCache
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
+import vn.projectb.network.RemoteGifItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -46,13 +51,25 @@ class StickerPanelViewTest {
     @Before
     fun setUp() {
         dir = File(context.cacheDir, "sticker-panel-test").apply { deleteRecursively(); mkdirs() }
-        panel = StickerPanelView(context, ThumbnailCache(context.resources, scope, io = Dispatchers.Unconfined)) { File(dir, it.localPath) }
+        panel = StickerPanelView(context, ThumbnailCache(context.resources, scope, io = Dispatchers.Unconfined)) {
+            it.localPath?.let { path -> File(dir, path) }
+        }
         panel.listener = object : StickerPanelView.Listener {
             override fun onSendMedia(item: MediaItem) { events += "send ${item.id}" }
             override fun onMissingMedia(item: MediaItem) { events += "missing ${item.id}" }
             override fun onOpenStickerSettings() { events += "open" }
             override fun onAlphabet() { events += "abc" }
             override fun onBackspace() { events += "del" }
+            override fun onSelectTab(tab: StickerTab) { events += "tab $tab" }
+            override fun onOpenSearch(gifMode: Boolean) { events += "search $gifMode" }
+            override fun onToggleFavorite(item: MediaItem) { events += "fav ${item.id}" }
+            override fun onDownloadMedia(item: MediaItem) { events += "download ${item.id}" }
+            override fun onRemoveLocalFile(item: MediaItem) { events += "removeFile ${item.id}" }
+            override fun onDeleteMedia(item: MediaItem) { events += "delete ${item.id}" }
+            override fun onAddItemToPack(item: MediaItem, packId: Long) { events += "addPack ${item.id}:$packId" }
+            override fun onEditTagsInApp(item: MediaItem) { events += "tags ${item.id}" }
+            override fun onSendRemoteGif(gif: RemoteGifItem) { events += "sendGif ${gif.remoteId}" }
+            override fun onBookmarkRemoteGif(gif: RemoteGifItem, provider: String) { events += "bookmarkGif $provider:${gif.remoteId}" }
         }
     }
 
@@ -199,5 +216,183 @@ class StickerPanelViewTest {
         val darkTheme = ResolvedKeyboardTheme.fromSpec(BuiltInThemes.ID_DARK, BuiltInThemes.DARK_SPEC)
         panel.setTheme(darkTheme)
         assertEquals(1, changedCount)
+    }
+
+    private fun tabViews(): List<TextView> =
+        (0 until panel.tabStrip.childCount).map { panel.tabStrip.getChildAt(it) as TextView }
+
+    private fun menuLabels(): List<String> =
+        (0 until panel.contextMenuList.childCount).map { (panel.contextMenuList.getChildAt(it) as TextView).text.toString() }
+
+    private fun clickMenuRow(label: String) {
+        val row = (0 until panel.contextMenuList.childCount)
+            .map { panel.contextMenuList.getChildAt(it) as TextView }
+            .first { it.text.toString() == label }
+        row.performClick()
+    }
+
+    @Test
+    fun tabsIncludeRecentFavoritesPacksAndSearchGifAndFireCallbacks() {
+        val pack = PackEntity(id = 7L, name = "Mèo cute", source = PackSource.USER, sortOrder = 0)
+        panel.setPacks(listOf(pack))
+        layout()
+
+        val labels = tabViews().map { it.text.toString() }
+        assertEquals(listOf("Gần đây", "Yêu thích", "Mèo cute", "Tìm GIF"), labels)
+
+        tabViews()[1].performClick()
+        assertEquals(StickerTab.Favorites, panel.currentTab)
+        tabViews()[2].performClick()
+        assertEquals(StickerTab.Pack(7L, "Mèo cute"), panel.currentTab)
+        tabViews()[3].performClick()
+        assertEquals(StickerTab.SearchGif, panel.currentTab)
+
+        panel.searchButton.performClick()
+        tabViews()[0].performClick()
+        panel.searchButton.performClick()
+
+        assertEquals(
+            listOf(
+                "tab ${StickerTab.Favorites}",
+                "tab ${StickerTab.Pack(7L, "Mèo cute")}",
+                "tab ${StickerTab.SearchGif}",
+                "search true",
+                "tab ${StickerTab.Recent}",
+                "search false",
+            ),
+            events,
+        )
+    }
+
+    @Test
+    fun attributionBannerShowsOnlyOnSearchGifTabAndRemoteGifLongPressBookmarksOnly() {
+        val gif = RemoteGifItem(
+            remoteId = "gp-1",
+            title = "Vỗ tay",
+            previewUrl = "https://cdn.example.com/gp1-small.gif",
+            fullUrl = "https://cdn.example.com/gp1.gif",
+        )
+        panel.selectTab(StickerTab.SearchGif)
+        panel.showRemoteGifs(listOf(gif), provider = "giphy", attributionText = "Powered by GIPHY")
+        layout()
+
+        assertEquals(View.VISIBLE, panel.attributionView.visibility)
+        assertEquals("Powered by GIPHY", panel.attributionView.text.toString())
+
+        val cell = panel.grid.getChildAt(0) as ViewGroup
+        cell.performClick()
+        cell.performLongClick()
+        assertEquals(View.VISIBLE, panel.contextMenuOverlay.visibility)
+        val labels = menuLabels()
+        assertEquals(listOf("Lưu đánh dấu vào kho"), labels)
+        assertFalse("Tải về máy" in labels)
+
+        clickMenuRow("Lưu đánh dấu vào kho")
+        assertEquals(View.GONE, panel.contextMenuOverlay.visibility)
+        assertEquals(listOf("sendGif gp-1", "bookmarkGif giphy:gp-1"), events)
+
+        // Chuyển về tab kho thì ẩn dòng ghi nguồn.
+        panel.selectTab(StickerTab.Recent)
+        assertEquals(View.GONE, panel.attributionView.visibility)
+    }
+
+    @Test
+    fun contextMenuRespectsServerVsGiphyAndDownloadedVsOnlineRules() {
+        val userPack = PackEntity(id = 10L, name = "Vui vẻ", source = PackSource.USER)
+        panel.setPacks(listOf(userPack))
+
+        val serverOnline = MediaItem(
+            id = 1L,
+            kind = MediaKind.STICKER,
+            source = MediaSource.SERVER,
+            localPath = null,
+            mime = "image/webp",
+            width = 512,
+            height = 512,
+            sizeBytes = 1024,
+            sha256 = "a".repeat(64),
+            addedAt = 1L,
+            remoteId = "s1",
+            previewUrl = "/p/s1.webp",
+            fullUrl = "/f/s1.webp",
+            isFavorite = false,
+        )
+        val giphyOnline = MediaItem(
+            id = 2L,
+            kind = MediaKind.GIF,
+            source = MediaSource.GIPHY,
+            localPath = null,
+            mime = "image/gif",
+            width = 200,
+            height = 200,
+            sizeBytes = 2048,
+            sha256 = null,
+            addedAt = 2L,
+            remoteId = "g2",
+            previewUrl = "https://cdn.giphy.com/p2.gif",
+            fullUrl = "https://cdn.giphy.com/f2.gif",
+            isFavorite = true,
+        )
+        png("server-downloaded.png")
+        val serverDownloaded = MediaItem(
+            id = 3L,
+            kind = MediaKind.STICKER,
+            source = MediaSource.SERVER,
+            localPath = "server-downloaded.png",
+            mime = "image/png",
+            width = 24,
+            height = 24,
+            sizeBytes = 100,
+            sha256 = "b".repeat(64),
+            addedAt = 3L,
+            remoteId = "s3",
+            previewUrl = "/p/s3.png",
+            fullUrl = "/f/s3.png",
+            isFavorite = false,
+        )
+
+        panel.showItems(listOf(serverOnline, giphyOnline, serverDownloaded))
+        layout()
+
+        // Mục SERVER online: hiện huy hiệu ☁, có nút "Tải về máy", KHÔNG có "Xoá file (giữ đánh dấu)".
+        val cell0 = panel.grid.getChildAt(0) as ViewGroup
+        assertEquals(View.VISIBLE, cell0.getChildAt(2).visibility) // cloudBadge
+        assertEquals(View.GONE, cell0.getChildAt(3).visibility) // favoriteBadge
+        // Chạm mục online chưa có previewCache vẫn gọi onSendMedia chứ không gọi onMissingMedia.
+        cell0.performClick()
+        cell0.performLongClick()
+        val serverOnlineMenu = menuLabels()
+        assertTrue("Yêu thích" in serverOnlineMenu)
+        assertTrue("Thêm vào bộ: Vui vẻ" in serverOnlineMenu)
+        assertTrue("Quản lý tag trong app" in serverOnlineMenu)
+        assertTrue("Tải về máy" in serverOnlineMenu)
+        assertFalse("Xoá file (giữ đánh dấu)" in serverOnlineMenu)
+        assertTrue("Xoá khỏi kho" in serverOnlineMenu)
+        clickMenuRow("Tải về máy")
+
+        // Mục GIPHY online: hiện ★ và ☁, KHÔNG được phép có "Tải về máy".
+        val cell1 = panel.grid.getChildAt(1) as ViewGroup
+        assertEquals(View.VISIBLE, cell1.getChildAt(2).visibility)
+        assertEquals(View.VISIBLE, cell1.getChildAt(3).visibility)
+        cell1.performLongClick()
+        val giphyMenu = menuLabels()
+        assertTrue("Bỏ yêu thích" in giphyMenu)
+        assertFalse("Tải về máy" in giphyMenu)
+        assertFalse("Xoá file (giữ đánh dấu)" in giphyMenu)
+        clickMenuRow("Bỏ yêu thích")
+
+        // Mục SERVER đã tải: ẩn ☁, hiện "Xoá file (giữ đánh dấu)", KHÔNG có "Tải về máy".
+        val cell2 = panel.grid.getChildAt(2) as ViewGroup
+        assertEquals(View.GONE, cell2.getChildAt(2).visibility)
+        cell2.performLongClick()
+        val serverDownloadedMenu = menuLabels()
+        assertFalse("Tải về máy" in serverDownloadedMenu)
+        assertTrue("Xoá file (giữ đánh dấu)" in serverDownloadedMenu)
+        clickMenuRow("Xoá file (giữ đánh dấu)")
+
+        assertEquals(
+            listOf("send 1", "download 1", "fav 2", "removeFile 3"),
+            events,
+        )
     }
 }

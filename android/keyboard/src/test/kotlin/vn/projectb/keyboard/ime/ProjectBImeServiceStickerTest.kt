@@ -40,12 +40,16 @@ import vn.projectb.data.MediaSource
 import vn.projectb.data.MediaStorage
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
+import vn.projectb.keyboard.layout.KeyCode
+import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.media.MediaLinks
 import vn.projectb.keyboard.media.ShadowFileProvider
 import vn.projectb.keyboard.media.ThumbnailCache
 import vn.projectb.keyboard.view.KeyboardView
+import vn.projectb.keyboard.view.MediaSearchBar
 import vn.projectb.keyboard.view.StickerPanelView
 import vn.projectb.keyboard.view.ToolbarButton
+import vn.projectb.network.RemoteGifItem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -202,7 +206,7 @@ class ProjectBImeServiceStickerTest {
         waitUntil { connection.commitCount == 1 }
         assertEquals("image/gif", connection.mime)
         assertTrue((connection.flags and InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0)
-        waitUntil { runBlocking { data.media.findBySha(item.sha256)!! }.useCount == 1 }
+        waitUntil { runBlocking { data.media.findBySha(item.sha256!!)!! }.useCount == 1 }
     }
 
     @Test
@@ -222,7 +226,7 @@ class ProjectBImeServiceStickerTest {
         assertNotNull(intent.clipData?.getItemAt(0)?.uri)
         assertEquals("Ô này không nhận ảnh trực tiếp, đã mở chia sẻ", ShadowToast.getTextOfLatestToast())
         idle()
-        assertEquals(0, runBlocking { data.media.findBySha(item.sha256)!! }.useCount)
+        assertEquals(0, runBlocking { data.media.findBySha(item.sha256!!)!! }.useCount)
     }
 
     @Test
@@ -248,7 +252,7 @@ class ProjectBImeServiceStickerTest {
         assertEquals(0, firstConnection.commitCount)
         assertEquals(0, secondConnection.commitCount)
         assertNull(shadowOf(ApplicationProvider.getApplicationContext<Application>()).peekNextStartedActivity())
-        assertEquals(0, runBlocking { data.media.findBySha(item.sha256)!! }.useCount)
+        assertEquals(0, runBlocking { data.media.findBySha(item.sha256!!)!! }.useCount)
     }
 
     @Test
@@ -279,7 +283,7 @@ class ProjectBImeServiceStickerTest {
         assertEquals(Intent.ACTION_SEND, intent.action)
         assertEquals("com.zing.zalo", intent.`package`)
         assertEquals("Ô này không nhận ảnh trực tiếp, đã mở chia sẻ", ShadowToast.getTextOfLatestToast())
-        assertEquals(0, runBlocking { data.media.findBySha(item.sha256)!! }.useCount)
+        assertEquals(0, runBlocking { data.media.findBySha(item.sha256!!)!! }.useCount)
     }
 
     @Test
@@ -325,7 +329,7 @@ class ProjectBImeServiceStickerTest {
 
         waitUntil { ShadowToast.getTextOfLatestToast() == "Không gửi được ảnh này" }
         assertEquals(0, connection.commitCount)
-        assertEquals(0, runBlocking { data.media.findBySha(item.sha256)!! }.useCount)
+        assertEquals(0, runBlocking { data.media.findBySha(item.sha256!!)!! }.useCount)
     }
 
     @Test
@@ -408,6 +412,108 @@ class ProjectBImeServiceStickerTest {
 
         assertEquals(0, connection.commitCount)
         assertNull(shadowOf(ApplicationProvider.getApplicationContext<Application>()).peekNextStartedActivity())
-        assertEquals(0, runBlocking { data.media.findBySha(item.sha256)!! }.useCount)
+        assertEquals(0, runBlocking { data.media.findBySha(item.sha256!!)!! }.useCount)
+    }
+
+    @Test
+    fun mediaSearchRoutesTypingAwayFromHostEditorAndFiltersLocalVault() {
+        val committed = StringBuilder()
+        val connection = object : BaseInputConnection(View(service), true) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.append(text ?: "")
+                return true
+            }
+
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                committed.append(text ?: "")
+                return true
+            }
+        }
+        start(InputType.TYPE_CLASS_TEXT, connection = connection)
+        val data = awaitUserData()
+        runBlocking {
+            data.media.dir.mkdirs()
+            File(data.media.dir, "cat.gif").writeBytes("GIF89a".toByteArray() + ByteArray(20))
+            File(data.media.dir, "dog.gif").writeBytes("GIF89a".toByteArray() + ByteArray(20))
+            data.media.add(
+                MediaItem(
+                    kind = MediaKind.GIF,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = "cat.gif",
+                    mime = "image/gif",
+                    width = 10,
+                    height = 10,
+                    sizeBytes = 26,
+                    sha256 = "sha-cat",
+                    addedAt = 10L,
+                    name = "meo vui",
+                ),
+            )
+            data.media.add(
+                MediaItem(
+                    kind = MediaKind.GIF,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = "dog.gif",
+                    mime = "image/gif",
+                    width = 10,
+                    height = 10,
+                    sizeBytes = 26,
+                    sha256 = "sha-dog",
+                    addedAt = 20L,
+                    name = "cho ngoan",
+                ),
+            )
+        }
+
+        service.onToolbarButton(ToolbarButton.STICKER)
+        val panel = assertNotNull(find(StickerPanelView::class.java))
+        waitUntil { panel.grid.adapter?.itemCount == 2 }
+
+        panel.searchButton.performClick()
+        idle()
+        val searchBar = assertNotNull(find(MediaSearchBar::class.java))
+        assertEquals(View.VISIBLE, searchBar.visibility)
+        assertEquals(View.VISIBLE, find(KeyboardView::class.java)!!.visibility)
+
+        service.onKey(KeySpec(label = "m"))
+        service.onKey(KeySpec(label = "e"))
+        service.onKey(KeySpec(label = "o"))
+        assertEquals("meo", searchBar.query)
+        // Bảo đảm quyền riêng tư: chữ gõ trong thanh tìm sticker KHÔNG rò vào ô nhập của app khác.
+        assertEquals("", committed.toString())
+
+        service.onKey(KeySpec(code = KeyCode.ENTER))
+        idle()
+        assertEquals(View.VISIBLE, panel.visibility)
+        waitUntil { panel.grid.adapter?.itemCount == 1 }
+
+        searchBar.closeButton.performClick()
+        idle()
+        assertEquals(View.GONE, searchBar.visibility)
+        waitUntil { panel.grid.adapter?.itemCount == 2 }
+    }
+
+    @Test
+    fun bookmarkRemoteGifAndFavoriteAndRemoveLocalFileUpdateRepository() {
+        start()
+        val data = awaitUserData()
+        val gif = RemoteGifItem(
+            remoteId = "k-77",
+            title = "Vẫy tay",
+            previewUrl = "https://cdn.klipy.com/p77.gif",
+            fullUrl = "https://cdn.klipy.com/f77.gif",
+            mime = "image/gif",
+            width = 180,
+            height = 180,
+            sizeBytes = 4096,
+        )
+        stickerListener().onBookmarkRemoteGif(gif, provider = "klipy")
+        waitUntil { runBlocking { data.media.findByRemoteId(MediaSource.KLIPY, "k-77") } != null }
+        val bookmarked = runBlocking { data.media.findByRemoteId(MediaSource.KLIPY, "k-77")!! }
+        assertNull(bookmarked.localPath)
+        assertFalse(bookmarked.isDownloaded)
+
+        stickerListener().onToggleFavorite(bookmarked)
+        waitUntil { runBlocking { data.media.findById(bookmarked.id) }?.isFavorite == true }
     }
 }

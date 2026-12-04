@@ -81,13 +81,14 @@ class KeyboardViewThemeTest {
         val toolbar = ToolbarView(context).apply { setTheme(theme) }
         val toggle = ToolbarToggleView(context).apply { setTheme(theme) }
         val search = EmojiSearchBar(context).apply { setTheme(theme) }
+        val mediaSearch = MediaSearchBar(context).apply { setTheme(theme) }
         val tabs = EmojiTabsView(context).apply { setTheme(theme) }
         val emoji = EmojiPanelView(context, overlay).apply { setTheme(theme) }
         val clipboard = ClipboardPanelView(context, overlay).apply { setTheme(theme) }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        val sticker = StickerPanelView(context, ThumbnailCache(context.resources, scope)) { File(it.localPath) }.apply { setTheme(theme) }
+        val sticker = StickerPanelView(context, ThumbnailCache(context.resources, scope)) { it.localPath?.let(::File) }.apply { setTheme(theme) }
         try {
-            for (v in listOf(overlay, strip, toolbar, toggle, search, tabs, emoji, clipboard, sticker)) {
+            for (v in listOf(overlay, strip, toolbar, toggle, search, mediaSearch, tabs, emoji, clipboard, sticker)) {
                 v.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY))
                 v.layout(0, 0, 800, 400)
                 val bmp = Bitmap.createBitmap(800, 400, Bitmap.Config.ARGB_8888)

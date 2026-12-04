@@ -2,14 +2,22 @@ package vn.projectb.keyboard.view
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.Animatable
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
 import androidx.recyclerview.widget.DiffUtil
@@ -19,15 +27,40 @@ import java.io.File
 import kotlinx.coroutines.Job
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
+import vn.projectb.data.MediaSource
+import vn.projectb.data.PackEntity
+import vn.projectb.data.PackSource
+import vn.projectb.keyboard.media.OnlinePreviewCache
 import vn.projectb.keyboard.media.ThumbnailCache
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
+import vn.projectb.network.KeyboardApiClient
+import vn.projectb.network.RemoteGifItem
 
-/** Bảng sticker/GIF thay chỗ vùng phím: lưới ảnh, chạm để gửi (spec §4.1). */
+/** Các tab trên thanh đầu của bảng sticker/GIF. */
+sealed interface StickerTab {
+    data object Recent : StickerTab
+
+    data object Favorites : StickerTab
+
+    data class Pack(val id: Long, val name: String) : StickerTab
+
+    data object SearchGif : StickerTab
+}
+
+/** Bảng sticker/GIF thay chỗ vùng phím: thanh tab (Gần đây, Yêu thích, Bộ, Tìm GIF), lưới ảnh và menu ngữ cảnh nhấn giữ. */
 class StickerPanelView(
     context: Context,
     private val thumbnails: ThumbnailCache,
-    private val fileOf: (MediaItem) -> File,
+    private val fileOf: (MediaItem) -> File?,
+    private var previewCache: OnlinePreviewCache? = null,
+    private val baseUrlProvider: () -> String = { KeyboardApiClient.DEFAULT_BASE_URL },
 ) : LinearLayout(context) {
+    // Giữ constructor 3 tham số để cú pháp trailing lambda `StickerPanelView(ctx, cache) { ... }` vẫn khớp `fileOf`.
+    constructor(
+        context: Context,
+        thumbnails: ThumbnailCache,
+        fileOf: (MediaItem) -> File?,
+    ) : this(context, thumbnails, fileOf, previewCache = null, baseUrlProvider = { KeyboardApiClient.DEFAULT_BASE_URL })
     interface Listener {
         fun onSendMedia(item: MediaItem)
 
@@ -38,6 +71,26 @@ class StickerPanelView(
         fun onAlphabet()
 
         fun onBackspace()
+
+        fun onSelectTab(tab: StickerTab) {}
+
+        fun onOpenSearch(gifMode: Boolean) {}
+
+        fun onToggleFavorite(item: MediaItem) {}
+
+        fun onDownloadMedia(item: MediaItem) {}
+
+        fun onRemoveLocalFile(item: MediaItem) {}
+
+        fun onDeleteMedia(item: MediaItem) {}
+
+        fun onAddItemToPack(item: MediaItem, packId: Long) {}
+
+        fun onEditTagsInApp(item: MediaItem) {}
+
+        fun onSendRemoteGif(gif: RemoteGifItem) {}
+
+        fun onBookmarkRemoteGif(gif: RemoteGifItem, provider: String) {}
     }
 
     var listener: Listener? = null
@@ -46,12 +99,35 @@ class StickerPanelView(
     private var theme = ResolvedKeyboardTheme.default(context)
     private val adapter = CellAdapter()
     private val layoutManager = GridLayoutManager(context, MIN_COLUMNS)
+    private var packs: List<PackEntity> = emptyList()
+    private var currentAttribution: String? = null
+    private var currentGifProvider: String = ""
 
-    private val titleView = TextView(context).apply {
-        text = "Sticker và GIF"
+    @VisibleForTesting
+    internal var currentTab: StickerTab = StickerTab.Recent
+        private set
+
+    @VisibleForTesting
+    internal val tabStrip = LinearLayout(context).apply {
+        orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        setPadding((12 * density).toInt(), 0, 0, 0)
+    }
+
+    private val tabScroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(tabStrip, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+    }
+
+    @VisibleForTesting
+    internal val attributionView = TextView(context).apply {
+        gravity = Gravity.CENTER_VERTICAL or Gravity.END
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        val hPad = (12 * density).toInt()
+        val vPad = (2 * density).toInt()
+        setPadding(hPad, vPad, hPad, vPad)
+        visibility = View.GONE
     }
 
     @VisibleForTesting
@@ -76,6 +152,11 @@ class StickerPanelView(
     internal val alphabetButton = button("ABC", "Về bàn phím chữ", 15f) { listener?.onAlphabet() }
 
     @VisibleForTesting
+    internal val searchButton = button("🔍 Tìm", "Tìm sticker và GIF", 14f) {
+        listener?.onOpenSearch(currentTab == StickerTab.SearchGif)
+    }
+
+    @VisibleForTesting
     internal val backspaceButton = button("⌫", "Xoá", 15f) { listener?.onBackspace() }
 
     private val emptyBox = LinearLayout(context).apply {
@@ -87,23 +168,59 @@ class StickerPanelView(
         openAppButton.setPadding(pad * 2, 0, pad * 2, 0)
     }
 
+    @VisibleForTesting
+    internal val contextMenuList = LinearLayout(context).apply {
+        orientation = VERTICAL
+        val pad = (8 * density).toInt()
+        setPadding(0, pad, 0, pad)
+    }
+
+    private val contextMenuCard = ScrollView(context).apply {
+        addView(contextMenuList, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+
+    // Dùng lớp phủ ngay trong bảng thay vì AlertDialog để hoạt động an toàn bên trong cửa sổ IME (không cần Activity token).
+    @VisibleForTesting
+    internal val contextMenuOverlay = FrameLayout(context).apply {
+        setBackgroundColor(MENU_SCRIM_COLOR)
+        visibility = View.GONE
+        isClickable = true
+        setOnClickListener { dismissContextMenu() }
+        val cardParams = FrameLayout.LayoutParams(
+            (MENU_MAX_WIDTH_DP * density).toInt(),
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER,
+        ).apply {
+            val margin = (16 * density).toInt()
+            setMargins(margin, margin, margin, margin)
+        }
+        addView(contextMenuCard, cardParams)
+    }
+
     init {
         orientation = VERTICAL
-        addView(titleView, LayoutParams(LayoutParams.MATCH_PARENT, (HEADER_DP * density).toInt()))
+        addView(tabScroll, LayoutParams(LayoutParams.MATCH_PARENT, (HEADER_DP * density).toInt()))
+        addView(attributionView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         val middle = FrameLayout(context).apply {
             addView(grid, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(emptyBox, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            addView(contextMenuOverlay, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
         addView(middle, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         val bar = LinearLayout(context).apply {
             orientation = HORIZONTAL
             addView(alphabetButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-            addView(View(context), LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
+            addView(searchButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
+        rebuildTabs()
         applyThemeVisuals(theme)
         showMessage(null)
+    }
+
+    fun setPreviewCache(cache: OnlinePreviewCache?) {
+        previewCache = cache
     }
 
     @SuppressLint("NotifyDataSetChanged")
@@ -117,26 +234,97 @@ class StickerPanelView(
     // Tách khỏi setTheme để init tô màu ban đầu còn setTheme có thể bỏ qua khi chủ đề không đổi, tránh nạp lại GIF đang chạy.
     private fun applyThemeVisuals(t: ResolvedKeyboardTheme) {
         setBackgroundColor(t.panelScrim)
-        titleView.setTextColor(t.text)
+        tabScroll.setBackgroundColor(t.topBarBg)
+        attributionView.setTextColor(t.hint)
         message.setTextColor(t.text)
-        for (btn in listOf(openAppButton, alphabetButton, backspaceButton)) {
+        for (btn in listOf(openAppButton, alphabetButton, searchButton, backspaceButton)) {
             btn.setTextColor(t.functionText)
             btn.setBackgroundColor(t.effectiveFunctionKeyFill)
         }
+        contextMenuCard.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 12 * density
+            setColor(t.popupBg)
+            setStroke((1 * density).toInt().coerceAtLeast(1), t.divider)
+        }
+        styleTabs()
+        styleContextMenuRows()
+    }
+
+    /** Cập nhật danh sách bộ trên thanh tab mà vẫn giữ tab đang chọn nếu còn tồn tại. */
+    fun setPacks(packs: List<PackEntity>) {
+        this.packs = packs
+        val active = currentTab
+        if (active is StickerTab.Pack && packs.none { it.id == active.id }) {
+            currentTab = StickerTab.Recent
+        }
+        rebuildTabs()
+    }
+
+    /** Chuyển tab hiển thị trên thanh tab (không tự bắn lại listener). */
+    fun selectTab(tab: StickerTab) {
+        currentTab = tab
+        dismissContextMenu()
+        styleTabs()
+        updateAttributionVisibility()
     }
 
     /** Kho trống thì hiện lời mời mở app để nhập. */
-    fun showItems(items: List<MediaItem>) {
-        adapter.items = items
+    fun showItems(
+        items: List<MediaItem>,
+        emptyText: String? = null,
+        offerImport: Boolean? = null,
+    ) {
+        dismissContextMenu()
+        currentAttribution = null
+        updateAttributionVisibility()
+        adapter.entries = items.map { GridEntry.Vault(it) }
         if (items.isEmpty()) {
-            show(text = "Chưa có sticker nào", offerImport = true)
+            val defaultEmpty = when (currentTab) {
+                StickerTab.Recent -> "Chưa có sticker nào"
+                StickerTab.Favorites -> "Chưa có mục yêu thích nào"
+                is StickerTab.Pack -> "Bộ này chưa có sticker nào"
+                StickerTab.SearchGif -> "Không tìm thấy GIF nào"
+            }
+            val defaultOffer = when (currentTab) {
+                StickerTab.Recent, is StickerTab.Pack -> true
+                StickerTab.Favorites, StickerTab.SearchGif -> false
+            }
+            show(text = emptyText ?: defaultEmpty, offerImport = offerImport ?: defaultOffer)
+        } else {
+            show(text = null, offerImport = false)
+        }
+    }
+
+    /** Hiển thị danh sách kết quả GIF trực tuyến ở tab Tìm GIF kèm dòng ghi nguồn GIPHY/KLIPY. */
+    fun showRemoteGifs(
+        items: List<RemoteGifItem>,
+        provider: String,
+        attributionText: String?,
+        emptyText: String? = null,
+    ) {
+        dismissContextMenu()
+        currentGifProvider = provider
+        currentAttribution = attributionText?.trim()?.takeIf { it.isNotEmpty() }
+        updateAttributionVisibility()
+        adapter.entries = items.map { GridEntry.RemoteGif(it, provider) }
+        if (items.isEmpty()) {
+            show(text = emptyText ?: "Không tìm thấy GIF nào", offerImport = false)
         } else {
             show(text = null, offerImport = false)
         }
     }
 
     /** Hiện [text] thay cho lưới (máy chưa mở khoá, đang mở kho); null để hiện lại lưới. */
-    fun showMessage(text: String?) = show(text, offerImport = false)
+    fun showMessage(text: String?) {
+        dismissContextMenu()
+        show(text, offerImport = false)
+    }
+
+    fun dismissContextMenu() {
+        contextMenuOverlay.visibility = View.GONE
+        contextMenuList.removeAllViews()
+    }
 
     private fun show(text: String?, offerImport: Boolean) {
         message.text = text.orEmpty()
@@ -147,6 +335,123 @@ class StickerPanelView(
         animateGrid(text == null && isShown)
     }
 
+    private fun rebuildTabs() {
+        tabStrip.removeAllViews()
+        val tabs = buildList<Pair<StickerTab, String>> {
+            add(StickerTab.Recent to "Gần đây")
+            add(StickerTab.Favorites to "Yêu thích")
+            for (pack in packs) {
+                add(StickerTab.Pack(pack.id, pack.name) to pack.name)
+            }
+            add(StickerTab.SearchGif to "Tìm GIF")
+        }
+        val hPad = (12 * density).toInt()
+        for ((tab, label) in tabs) {
+            val view = TextView(context).apply {
+                tag = tab
+                text = label
+                contentDescription = label
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(hPad, 0, hPad, 0)
+                setOnClickListener {
+                    selectTab(tab)
+                    listener?.onSelectTab(tab)
+                }
+            }
+            tabStrip.addView(view, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        }
+        styleTabs()
+    }
+
+    private fun styleTabs() {
+        val indicatorPx = (2 * density).toInt().coerceAtLeast(1)
+        for (i in 0 until tabStrip.childCount) {
+            val tabView = tabStrip.getChildAt(i) as? TextView ?: continue
+            val selected = tabMatches(tabView.tag as? StickerTab, currentTab)
+            tabView.setTextColor(if (selected) theme.accent else theme.topBarText)
+            tabView.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            tabView.background = if (selected) {
+                val underline = ColorDrawable(theme.accent)
+                LayerDrawable(arrayOf(ColorDrawable(Color.TRANSPARENT), underline)).apply {
+                    setLayerGravity(1, Gravity.BOTTOM)
+                    setLayerHeight(1, indicatorPx)
+                }
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun tabMatches(candidate: StickerTab?, active: StickerTab): Boolean = when {
+        candidate == null -> false
+        candidate is StickerTab.Pack && active is StickerTab.Pack -> candidate.id == active.id
+        else -> candidate == active
+    }
+
+    private fun updateAttributionVisibility() {
+        val text = currentAttribution
+        val shown = currentTab == StickerTab.SearchGif && !text.isNullOrBlank()
+        attributionView.text = text.orEmpty()
+        attributionView.visibility = if (shown) View.VISIBLE else View.GONE
+    }
+
+    private fun openVaultContextMenu(item: MediaItem) {
+        val actions = buildList<Pair<String, () -> Unit>> {
+            val favLabel = if (item.isFavorite) "Bỏ yêu thích" else "Yêu thích"
+            add(favLabel to { listener?.onToggleFavorite(item) })
+            packs.filter { it.source == PackSource.USER }.take(MAX_INLINE_PACKS).forEach { pack ->
+                add("Thêm vào bộ: ${pack.name}" to { listener?.onAddItemToPack(item, pack.id) })
+            }
+            add("Quản lý tag trong app" to { listener?.onEditTagsInApp(item) })
+            if (!item.isDownloaded && item.canDownloadOffline) {
+                add("Tải về máy" to { listener?.onDownloadMedia(item) })
+            }
+            if (item.isDownloaded && item.source == MediaSource.SERVER) {
+                add("Xoá file (giữ đánh dấu)" to { listener?.onRemoveLocalFile(item) })
+            }
+            add("Xoá khỏi kho" to { listener?.onDeleteMedia(item) })
+        }
+        showContextMenu(actions)
+    }
+
+    private fun openRemoteGifContextMenu(gif: RemoteGifItem, provider: String) {
+        // Nguồn GIPHY/KLIPY không cho tải offline theo điều khoản API: chỉ cung cấp lưu đánh dấu online.
+        val actions = listOf<Pair<String, () -> Unit>>(
+            "Lưu đánh dấu vào kho" to { listener?.onBookmarkRemoteGif(gif, provider) },
+        )
+        showContextMenu(actions)
+    }
+
+    private fun showContextMenu(actions: List<Pair<String, () -> Unit>>) {
+        contextMenuList.removeAllViews()
+        val rowHeight = (MENU_ROW_DP * density).toInt()
+        val hPad = (16 * density).toInt()
+        for ((label, action) in actions) {
+            val row = TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding(hPad, 0, hPad, 0)
+                setTextColor(theme.popupText)
+                setOnClickListener {
+                    dismissContextMenu()
+                    action()
+                }
+            }
+            contextMenuList.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, rowHeight))
+        }
+        contextMenuOverlay.visibility = View.VISIBLE
+    }
+
+    private fun styleContextMenuRows() {
+        for (i in 0 until contextMenuList.childCount) {
+            (contextMenuList.getChildAt(i) as? TextView)?.setTextColor(theme.popupText)
+        }
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         layoutManager.spanCount = columnsFor(w.toFloat(), density)
@@ -155,6 +460,7 @@ class StickerPanelView(
     // Bảng bị ẩn (về bàn phím chữ) mà ảnh động vẫn chạy thì tốn pin vô ích.
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
+        if (!isVisible) dismissContextMenu()
         animateGrid(isVisible && grid.visibility == View.VISIBLE)
     }
 
@@ -172,13 +478,31 @@ class StickerPanelView(
         setOnClickListener { onClick() }
     }
 
+    private sealed interface GridEntry {
+        val stableKey: String
+
+        data class Vault(val item: MediaItem) : GridEntry {
+            override val stableKey: String get() = "v:${item.id}"
+        }
+
+        data class RemoteGif(val gif: RemoteGifItem, val provider: String) : GridEntry {
+            override val stableKey: String get() = "g:$provider:${gif.remoteId}"
+        }
+    }
+
     private inner class CellAdapter : RecyclerView.Adapter<CellAdapter.Holder>() {
-        inner class Holder(val cell: FrameLayout, val image: ImageView, val error: TextView) : RecyclerView.ViewHolder(cell) {
+        inner class Holder(
+            val cell: FrameLayout,
+            val image: ImageView,
+            val error: TextView,
+            val cloudBadge: TextView,
+            val favoriteBadge: TextView,
+        ) : RecyclerView.ViewHolder(cell) {
             var job: Job? = null
             var missing = false
 
-            // So theo id chứ không theo vị trí: ô được tái dùng cho ảnh khác trước khi ảnh cũ giải mã xong.
-            var boundId = -1L
+            // So theo khoá ổn định chứ không theo vị trí: ô được tái dùng cho ảnh khác trước khi ảnh cũ giải mã xong.
+            var boundKey: String = ""
 
             fun animate(running: Boolean) {
                 val drawable = image.drawable as? Animatable ?: return
@@ -186,7 +510,7 @@ class StickerPanelView(
             }
         }
 
-        var items: List<MediaItem> = emptyList()
+        var entries: List<GridEntry> = emptyList()
             set(value) {
                 val old = field
                 field = value
@@ -198,18 +522,31 @@ class StickerPanelView(
                     override fun getNewListSize(): Int = value.size
 
                     override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean =
-                        old[oldItemPosition].id == value[newItemPosition].id
+                        old[oldItemPosition].stableKey == value[newItemPosition].stableKey
 
                     override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
-                        val oldItem = old[oldItemPosition]
-                        val newItem = value[newItemPosition]
-                        return oldItem.localPath == newItem.localPath && oldItem.kind == newItem.kind
+                        val oldEntry = old[oldItemPosition]
+                        val newEntry = value[newItemPosition]
+                        return when {
+                            oldEntry is GridEntry.Vault && newEntry is GridEntry.Vault -> {
+                                val a = oldEntry.item
+                                val b = newEntry.item
+                                a.localPath == b.localPath &&
+                                    a.kind == b.kind &&
+                                    a.previewUrl == b.previewUrl &&
+                                    a.isFavorite == b.isFavorite &&
+                                    a.name == b.name
+                            }
+                            oldEntry is GridEntry.RemoteGif && newEntry is GridEntry.RemoteGif ->
+                                oldEntry.gif == newEntry.gif && oldEntry.provider == newEntry.provider
+                            else -> false
+                        }
                     }
                 })
                 diff.dispatchUpdatesTo(this)
             }
 
-        override fun getItemCount(): Int = items.size
+        override fun getItemCount(): Int = entries.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val pad = (CELL_PADDING_DP * density).toInt()
@@ -229,32 +566,129 @@ class StickerPanelView(
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 visibility = View.GONE
             }
+            val badgePad = (3 * density).toInt()
+            val cloudBadge = TextView(parent.context).apply {
+                text = "☁"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                setPadding(badgePad, 0, badgePad, 0)
+                visibility = View.GONE
+            }
+            val favoriteBadge = TextView(parent.context).apply {
+                text = "★"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(badgePad, 0, badgePad, 0)
+                visibility = View.GONE
+            }
+            // Giữ thứ tự con: [0] = image, [1] = error để tương thích các test truy cập trực tiếp theo chỉ số.
             cell.addView(image, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             cell.addView(error, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-            val holder = Holder(cell, image, error)
+            cell.addView(
+                cloudBadge,
+                FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END),
+            )
+            cell.addView(
+                favoriteBadge,
+                FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START),
+            )
+            val holder = Holder(cell, image, error, cloudBadge, favoriteBadge)
             cell.setOnClickListener {
-                val item = items.getOrNull(holder.bindingAdapterPosition) ?: return@setOnClickListener
-                if (holder.missing) listener?.onMissingMedia(item) else listener?.onSendMedia(item)
+                when (val entry = entries.getOrNull(holder.bindingAdapterPosition) ?: return@setOnClickListener) {
+                    is GridEntry.Vault -> {
+                        if (holder.missing) listener?.onMissingMedia(entry.item) else listener?.onSendMedia(entry.item)
+                    }
+                    is GridEntry.RemoteGif -> listener?.onSendRemoteGif(entry.gif)
+                }
+            }
+            cell.setOnLongClickListener {
+                when (val entry = entries.getOrNull(holder.bindingAdapterPosition) ?: return@setOnLongClickListener false) {
+                    is GridEntry.Vault -> {
+                        openVaultContextMenu(entry.item)
+                        true
+                    }
+                    is GridEntry.RemoteGif -> {
+                        openRemoteGifContextMenu(entry.gif, entry.provider)
+                        true
+                    }
+                }
             }
             return holder
         }
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
-            val item = items[position]
+            val entry = entries[position]
             holder.job?.cancel()
             // Dừng ảnh động trước khi gỡ drawable phòng trường hợp gán lại tại chỗ (không qua recycle).
             holder.animate(false)
             holder.image.setImageDrawable(null)
             holder.error.setTextColor(theme.hint)
             holder.error.visibility = View.GONE
+            holder.cloudBadge.setTextColor(theme.hint)
+            holder.favoriteBadge.setTextColor(theme.accent)
             holder.missing = false
-            holder.boundId = item.id
-            holder.cell.contentDescription = if (item.kind == MediaKind.GIF) "Ảnh GIF" else "Sticker"
+            holder.boundKey = entry.stableKey
             val size = (holder.cell.width.takeIf { it > 0 } ?: (CELL_DP * density).toInt())
-            holder.job = thumbnails.load(item.id, fileOf(item), size) { drawable ->
-                if (holder.boundId != item.id) return@load
-                if (drawable == null) {
+
+            when (entry) {
+                is GridEntry.Vault -> bindVaultItem(holder, entry.item, entry.stableKey, size)
+                is GridEntry.RemoteGif -> bindRemoteGif(holder, entry.gif, entry.provider, entry.stableKey, size)
+            }
+        }
+
+        private fun bindVaultItem(holder: Holder, item: MediaItem, key: String, size: Int) {
+            holder.cloudBadge.visibility = if (!item.isDownloaded) View.VISIBLE else View.GONE
+            holder.favoriteBadge.visibility = if (item.isFavorite) View.VISIBLE else View.GONE
+            holder.cell.contentDescription = item.name.ifBlank { if (item.kind == MediaKind.GIF) "Ảnh GIF" else "Sticker" }
+
+            if (item.isDownloaded) {
+                val file = fileOf(item)
+                if (file == null) {
                     holder.missing = true
+                    holder.error.visibility = View.VISIBLE
+                    return
+                }
+                holder.job = thumbnails.load(item.id, file, size) { drawable ->
+                    if (holder.boundKey != key) return@load
+                    if (drawable == null) {
+                        holder.missing = true
+                        holder.error.visibility = View.VISIBLE
+                    } else {
+                        holder.image.setImageDrawable(drawable)
+                        holder.animate(holder.cell.isAttachedToWindow && grid.isShown)
+                    }
+                }
+            } else {
+                val url = item.previewUrl?.takeIf { it.isNotBlank() } ?: item.fullUrl?.takeIf { it.isNotBlank() }
+                val cache = previewCache
+                if (url == null || cache == null) {
+                    // Mục online không tải được ảnh xem trước lúc mất mạng KHÔNG được đánh dấu missing để tránh xoá nhầm đánh dấu.
+                    holder.error.visibility = View.VISIBLE
+                    return
+                }
+                holder.job = thumbnails.loadRemote("vault:${item.id}:$url", baseUrlProvider(), url, cache, size) { drawable ->
+                    if (holder.boundKey != key) return@loadRemote
+                    if (drawable == null) {
+                        holder.error.visibility = View.VISIBLE
+                    } else {
+                        holder.image.setImageDrawable(drawable)
+                        holder.animate(holder.cell.isAttachedToWindow && grid.isShown)
+                    }
+                }
+            }
+        }
+
+        private fun bindRemoteGif(holder: Holder, gif: RemoteGifItem, provider: String, key: String, size: Int) {
+            holder.cloudBadge.visibility = View.GONE
+            holder.favoriteBadge.visibility = View.GONE
+            holder.cell.contentDescription = gif.title.ifBlank { "Ảnh GIF" }
+            val url = gif.previewUrl.ifBlank { gif.fullUrl }
+            val cache = previewCache
+            if (url.isBlank() || cache == null) {
+                holder.error.visibility = View.VISIBLE
+                return
+            }
+            holder.job = thumbnails.loadRemote("gif:$provider:${gif.remoteId}:$url", baseUrlProvider(), url, cache, size) { drawable ->
+                if (holder.boundKey != key) return@loadRemote
+                if (drawable == null) {
                     holder.error.visibility = View.VISIBLE
                 } else {
                     holder.image.setImageDrawable(drawable)
@@ -267,7 +701,7 @@ class StickerPanelView(
             // Huỷ tác vụ giải mã còn dang dở và ngắt drawable để ô tái dùng không bị dính ảnh cũ.
             holder.job?.cancel()
             holder.job = null
-            holder.boundId = -1L
+            holder.boundKey = ""
             holder.animate(false)
             holder.image.setImageDrawable(null)
         }
@@ -283,6 +717,10 @@ class StickerPanelView(
         private const val CELL_PADDING_DP = 6f
         private const val HEADER_DP = 36f
         private const val BAR_DP = 44f
+        private const val MENU_ROW_DP = 42f
+        private const val MENU_MAX_WIDTH_DP = 280f
+        private const val MAX_INLINE_PACKS = 4
+        private const val MENU_SCRIM_COLOR = 0x99000000.toInt()
 
         /** 4 cột khi dọc; ngang thì thêm cột để ô vẫn xấp xỉ [CELL_DP]. */
         fun columnsFor(widthPx: Float, density: Float): Int = maxOf(MIN_COLUMNS, (widthPx / density / CELL_DP).toInt())

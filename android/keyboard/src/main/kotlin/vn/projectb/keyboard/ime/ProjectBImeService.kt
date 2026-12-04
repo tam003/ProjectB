@@ -36,16 +36,21 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.ClipboardPolicy
 import vn.projectb.data.CustomThemeEntity
+import vn.projectb.data.DownloadScheduler
 import vn.projectb.data.KeyEffectType
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaItem
+import vn.projectb.data.MediaKind
+import vn.projectb.data.MediaSource
 import vn.projectb.data.MediaStorage
 import vn.projectb.data.OneHanded
+import vn.projectb.data.PackEntity
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeRepository
@@ -74,6 +79,7 @@ import vn.projectb.keyboard.layout.NumberPad
 import vn.projectb.keyboard.layout.Page
 import vn.projectb.keyboard.media.MediaLinks
 import vn.projectb.keyboard.media.MediaSender
+import vn.projectb.keyboard.media.OnlinePreviewCache
 import vn.projectb.keyboard.media.ThumbnailCache
 import vn.projectb.keyboard.sound.KeySoundKind
 import vn.projectb.keyboard.sound.KeySoundPlayer
@@ -86,8 +92,11 @@ import vn.projectb.keyboard.view.EffectOverlayView
 import vn.projectb.keyboard.view.EmojiPanelView
 import vn.projectb.keyboard.view.EmojiSearchBar
 import vn.projectb.keyboard.view.KeyboardView
+import vn.projectb.keyboard.view.MediaSearchBar
+import vn.projectb.keyboard.view.MediaSearchMode
 import vn.projectb.keyboard.view.PopupOverlayView
 import vn.projectb.keyboard.view.StickerPanelView
+import vn.projectb.keyboard.view.StickerTab
 import vn.projectb.keyboard.view.SuggestionStripView
 import vn.projectb.keyboard.view.ThemePanelEntry
 import vn.projectb.keyboard.view.ThemePanelView
@@ -95,6 +104,9 @@ import vn.projectb.keyboard.view.ToolbarButton
 import vn.projectb.keyboard.view.ToolbarToggleView
 import vn.projectb.keyboard.view.ToolbarView
 import vn.projectb.keyboard.view.TopBarMode
+import vn.projectb.network.CatalogResult
+import vn.projectb.network.KeyboardApiClient
+import vn.projectb.network.RemoteGifItem
 import vn.projectb.suggest.ShortcutExpander
 import vn.projectb.suggest.Suggester
 import vn.projectb.suggest.Suggestion
@@ -108,6 +120,7 @@ class ProjectBImeService :
     ToolbarView.Listener,
     EmojiPanelView.Listener,
     EmojiSearchBar.Listener,
+    MediaSearchBar.Listener,
     ClipboardPanelView.Listener,
     StickerPanelView.Listener,
     ThemePanelView.Listener {
@@ -145,6 +158,7 @@ class ProjectBImeService :
     private var fieldImeOptions = 0
     private var panel = Panel.KEYBOARD
     private var searching = false
+    private var mediaSearching = false
     private var selecting = false
 
     // Người dùng bấm ▦ để xem thanh công cụ dù vẫn còn gợi ý; gõ từ mới thì thôi.
@@ -156,6 +170,7 @@ class ProjectBImeService :
     private var toolbarView: ToolbarView? = null
     private var toggleView: ToolbarToggleView? = null
     private var searchBar: EmojiSearchBar? = null
+    private var mediaSearchBar: MediaSearchBar? = null
     private var body: FrameLayout? = null
     private var emojiPanel: EmojiPanelView? = null
     private var clipboardPanel: ClipboardPanelView? = null
@@ -191,8 +206,27 @@ class ProjectBImeService :
     private var catalogJob: Job? = null
     private var clipboardJob: Job? = null
     private var stickerJob: Job? = null
+    private var packListJob: Job? = null
+    private var remoteGifJob: Job? = null
+    private var mediaSearchStatusJob: Job? = null
+    private var activeStickerTab: StickerTab = StickerTab.Recent
+    private var activeVaultSearchQuery: String = ""
+    private var activeGifSearchQuery: String = ""
+    private var cachedPacks: List<PackEntity> = emptyList()
     private var thumbnails: ThumbnailCache? = null
     private val mediaSender by lazy { MediaSender(this) }
+    private var apiClient: KeyboardApiClient? = null
+    private var onlinePreviewCache: OnlinePreviewCache? = null
+    private var downloadScheduler: DownloadScheduler? = null
+
+    private fun requireApiClient(): KeyboardApiClient =
+        apiClient ?: KeyboardApiClient().also { apiClient = it }
+
+    private fun requirePreviewCache(): OnlinePreviewCache =
+        onlinePreviewCache ?: OnlinePreviewCache(applicationContext, requireApiClient()).also { onlinePreviewCache = it }
+
+    private fun requireDownloadScheduler(): DownloadScheduler =
+        downloadScheduler ?: DownloadScheduler(applicationContext).also { downloadScheduler = it }
 
     // Tăng mỗi khi đổi ô nhập: lần gửi ảnh đang chuẩn bị dở (đổi PNG) không được rơi vào ô mới.
     private var fieldSession = 0
@@ -238,6 +272,18 @@ class ProjectBImeService :
         clipboardWatcher.stop()
         headphones.stop()
         stopAwaitingUnlock()
+        remoteGifJob?.cancel()
+        remoteGifJob = null
+        packListJob?.cancel()
+        packListJob = null
+        mediaSearchStatusJob?.cancel()
+        mediaSearchStatusJob = null
+        stickerJob?.cancel()
+        stickerJob = null
+        apiClient?.close()
+        apiClient = null
+        onlinePreviewCache = null
+        downloadScheduler = null
         thumbnails?.clear()
         backgroundCache?.clear()
         themeResolveJob = null
@@ -261,6 +307,12 @@ class ProjectBImeService :
         clipboardJob = null
         stickerJob?.cancel()
         stickerJob = null
+        packListJob?.cancel()
+        packListJob = null
+        remoteGifJob?.cancel()
+        remoteGifJob = null
+        mediaSearchStatusJob?.cancel()
+        mediaSearchStatusJob = null
         themePanelJob?.cancel()
         themePanelJob = null
         themePanelGen++
@@ -279,6 +331,10 @@ class ProjectBImeService :
         val search = EmojiSearchBar(this).also {
             it.listener = this
             searchBar = it
+        }
+        val mediaSearch = MediaSearchBar(this).also {
+            it.listener = this
+            mediaSearchBar = it
         }
         val toggle = ToolbarToggleView(this).also {
             it.setOnClickListener { onToggleToolbar() }
@@ -300,6 +356,7 @@ class ProjectBImeService :
             addView(strip, FrameLayout.LayoutParams(match, wrap))
             addView(toolbar, FrameLayout.LayoutParams(match, wrap))
             addView(search, FrameLayout.LayoutParams(match, wrap))
+            addView(mediaSearch, FrameLayout.LayoutParams(match, wrap))
         }
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -332,6 +389,7 @@ class ProjectBImeService :
         val bgDrawable = KeyboardBackgroundDrawable(bgCache).also { themeBackground = it }
         panel = Panel.KEYBOARD
         searching = false
+        clearMediaSearchState()
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = bgDrawable
@@ -379,6 +437,7 @@ class ProjectBImeService :
             page = LayoutChooser.initialPage(info.inputType)
             // Ô mới luôn mở ở bàn phím: bảng emoji/bộ nhớ tạm của ô trước không còn đúng chỗ.
             searching = false
+            clearMediaSearchState()
             selecting = false
             toolbarRequested = false
             showPanel(Panel.KEYBOARD)
@@ -429,6 +488,12 @@ class ProjectBImeService :
         clipboardJob = null
         stickerJob?.cancel()
         stickerJob = null
+        packListJob?.cancel()
+        packListJob = null
+        remoteGifJob?.cancel()
+        remoteGifJob = null
+        mediaSearchStatusJob?.cancel()
+        mediaSearchStatusJob = null
         themePanelJob?.cancel()
         themePanelJob = null
         themePanelGen++
@@ -495,21 +560,29 @@ class ProjectBImeService :
     // KeyboardView đã viết hoa [text] nếu bàn phím đang viết hoa.
     override fun onPopupCharacter(key: KeySpec, text: String) {
         playKeySound(KeySoundKind.STANDARD)
-        if (searching) {
-            searchBar?.type(text)
-            updateSearchResults()
-            shift.onCharacterTyped()
-        } else {
-            toolbarRequested = false
-            runSafely("gõ ký tự từ bảng nhấn giữ") { controller.onLiteral(text) }
-            shift.onCharacterTyped()
-            if (!controller.isComposing || capsAllCharacters()) updateAutoCaps()
+        when {
+            searching -> {
+                searchBar?.type(text)
+                updateSearchResults()
+                shift.onCharacterTyped()
+            }
+            isTypingMediaSearch() -> {
+                mediaSearchBar?.type(text)
+                updateMediaSearchStatus()
+                shift.onCharacterTyped()
+            }
+            else -> {
+                toolbarRequested = false
+                runSafely("gõ ký tự từ bảng nhấn giữ") { controller.onLiteral(text) }
+                shift.onCharacterTyped()
+                if (!controller.isComposing || capsAllCharacters()) updateAutoCaps()
+            }
         }
         render()
     }
 
     override fun onCursorSwipe(steps: Int) {
-        if (steps == 0 || searching) return
+        if (steps == 0 || searching || isTypingMediaSearch()) return
         val key = if (steps < 0) CursorKey.LEFT else CursorKey.RIGHT
         runSafely("dời con trỏ") { controller.moveCursor(key, select = false, times = abs(steps)) }
         updateAutoCaps()
@@ -517,12 +590,19 @@ class ProjectBImeService :
     }
 
     override fun onDeleteWordSwipe() {
-        if (searching) {
-            searchBar?.clear()
-            updateSearchResults()
-        } else {
-            runSafely("xoá từ") { controller.deleteWordBefore() }
-            updateAutoCaps()
+        when {
+            searching -> {
+                searchBar?.clear()
+                updateSearchResults()
+            }
+            isTypingMediaSearch() -> {
+                mediaSearchBar?.clear()
+                updateMediaSearchStatus()
+            }
+            else -> {
+                runSafely("xoá từ") { controller.deleteWordBefore() }
+                updateAutoCaps()
+            }
         }
         render()
     }
@@ -575,6 +655,7 @@ class ProjectBImeService :
     }
 
     override fun onSearch() {
+        clearMediaSearchState()
         showPanel(Panel.KEYBOARD)
         page = Page.ALPHABET
         searching = true
@@ -607,6 +688,34 @@ class ProjectBImeService :
         render()
     }
 
+    override fun onMediaSearchModeChanged(mode: MediaSearchMode) {
+        updateMediaSearchStatus()
+        if (panel == Panel.STICKER) {
+            val query = mediaSearchBar?.query.orEmpty()
+            applyMediaSearch(query, mode)
+        }
+    }
+
+    override fun onMediaSearchSubmitted(query: String, mode: MediaSearchMode) {
+        mediaSearchStatusJob?.cancel()
+        mediaSearchStatusJob = null
+        applyMediaSearch(query, mode)
+    }
+
+    override fun onMediaSearchFocusRequested() {
+        if (mediaSearching && panel != Panel.KEYBOARD) {
+            showPanel(Panel.KEYBOARD, keepMediaSearch = true)
+            page = Page.ALPHABET
+            render()
+        }
+    }
+
+    override fun onMediaSearchClosed() {
+        clearMediaSearchState()
+        showPanel(Panel.STICKER)
+        render()
+    }
+
     override fun onPaste(text: String) {
         runSafely("dán") { controller.insertText(text) }
         render()
@@ -629,6 +738,7 @@ class ProjectBImeService :
 
     private fun handleKey(key: KeySpec) {
         if (searching && handleSearchKey(key)) return
+        if (isTypingMediaSearch() && handleMediaSearchKey(key)) return
         toolbarRequested = false
         when (key.code) {
             KeyCode.CHAR -> {
@@ -703,6 +813,90 @@ class ProjectBImeService :
         return true
     }
 
+    private fun isTypingMediaSearch(): Boolean = mediaSearching && panel == Panel.KEYBOARD
+
+    /**
+     * Phím gõ vào ô tìm sticker/GIF thay vì ô nhập của ứng dụng.
+     * Chế độ `VAULT` chỉ lọc cục bộ; chế độ `GIF` chỉ gọi mạng khi người dùng bấm Xong/Enter.
+     */
+    private fun handleMediaSearchKey(key: KeySpec): Boolean {
+        val bar = mediaSearchBar ?: return false
+        when (key.code) {
+            KeyCode.CHAR -> {
+                val label = key.label ?: return true
+                bar.type(withShift(label))
+                shift.onCharacterTyped()
+                updateMediaSearchStatus()
+            }
+            KeyCode.SPACE -> {
+                bar.type(" ")
+                updateMediaSearchStatus()
+            }
+            KeyCode.BACKSPACE -> {
+                bar.backspace()
+                updateMediaSearchStatus()
+            }
+            KeyCode.ENTER -> onMediaSearchSubmitted(bar.query, bar.mode)
+            else -> return false
+        }
+        return true
+    }
+
+    private fun updateMediaSearchStatus() {
+        mediaSearchStatusJob?.cancel()
+        mediaSearchStatusJob = null
+        val bar = mediaSearchBar ?: return
+        val q = bar.query.trim()
+        if (q.isEmpty()) {
+            bar.setStatus(null)
+            return
+        }
+        if (bar.mode == MediaSearchMode.GIF) {
+            // Không gửi từng ký tự lên mạng khi đang gõ; chỉ báo người dùng nhấn Xong/Enter để tìm GIF.
+            bar.setStatus("Nhấn Xong")
+            return
+        }
+        val data = userData ?: return
+        mediaSearchStatusJob = scope.launch {
+            val matches = try {
+                data.media.search(q).first()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Không tìm được trong kho sticker", e)
+                return@launch
+            }
+            if (mediaSearching && bar.mode == MediaSearchMode.VAULT && bar.query.trim() == q) {
+                bar.setStatus("${matches.size} kết quả")
+            }
+        }
+    }
+
+    private fun applyMediaSearch(query: String, mode: MediaSearchMode) {
+        val clean = query.trim()
+        if (mode == MediaSearchMode.GIF) {
+            activeGifSearchQuery = clean
+            activeVaultSearchQuery = ""
+            activeStickerTab = StickerTab.SearchGif
+        } else {
+            activeVaultSearchQuery = clean
+            activeGifSearchQuery = ""
+            if (activeStickerTab == StickerTab.SearchGif) {
+                activeStickerTab = StickerTab.Recent
+            }
+        }
+        showPanel(Panel.STICKER, keepMediaSearch = true)
+        render()
+    }
+
+    private fun clearMediaSearchState() {
+        mediaSearching = false
+        activeVaultSearchQuery = ""
+        activeGifSearchQuery = ""
+        mediaSearchStatusJob?.cancel()
+        mediaSearchStatusJob = null
+        mediaSearchBar?.clear()
+        mediaSearchBar?.setStatus(null)
+    }
+
     private fun runSafely(what: String, block: () -> Unit) {
         try {
             block()
@@ -722,13 +916,14 @@ class ProjectBImeService :
     private fun visibleIf(shown: Boolean): Int = if (shown) View.VISIBLE else View.GONE
 
     private fun currentTopBarMode(): TopBarMode =
-        TopBarMode.of(searching, lastSuggestions.isNotEmpty(), toolbarRequested)
+        TopBarMode.of(searching || mediaSearching, lastSuggestions.isNotEmpty(), toolbarRequested)
 
     private fun updateTopBar() {
         val mode = currentTopBarMode()
         stripView?.visibility = visibleIf(mode == TopBarMode.SUGGESTIONS)
         toolbarView?.visibility = visibleIf(mode == TopBarMode.TOOLBAR)
-        searchBar?.visibility = visibleIf(mode == TopBarMode.SEARCH)
+        searchBar?.visibility = visibleIf(mode == TopBarMode.SEARCH && searching)
+        mediaSearchBar?.visibility = visibleIf(mode == TopBarMode.SEARCH && mediaSearching)
         toggleView?.showFor(mode, lastSuggestions.isNotEmpty())
     }
 
@@ -737,7 +932,7 @@ class ProjectBImeService :
         updateTopBar()
     }
 
-    private fun showPanel(target: Panel) {
+    private fun showPanel(target: Panel, keepMediaSearch: Boolean = false) {
         val frame = body ?: return
         val keyboard = keyboardView ?: return
         val popupOverlay = overlay ?: return
@@ -746,6 +941,13 @@ class ProjectBImeService :
             effectOverlay?.hideKeyPreview()
             controller.commitAsShown()
             searching = false
+        }
+        if (!keepMediaSearch) {
+            clearMediaSearchState()
+        }
+        if (target != Panel.STICKER) {
+            remoteGifJob?.cancel()
+            remoteGifJob = null
         }
         panel = target
         val match = ViewGroup.LayoutParams.MATCH_PARENT
@@ -774,11 +976,19 @@ class ProjectBImeService :
         }
         if (target == Panel.STICKER) {
             val cache = thumbnails ?: ThumbnailCache(resources, scope).also { thumbnails = it }
-            val view = stickerPanel ?: StickerPanelView(this, cache) { item ->
-                userData?.media?.fileOf(item) ?: File(MediaStorage.dir(this), item.localPath)
-            }.also {
+            val view = stickerPanel ?: StickerPanelView(
+                context = this,
+                thumbnails = cache,
+                fileOf = { item ->
+                    userData?.media?.fileOrNull(item) ?: item.localPath?.let { File(MediaStorage.dir(this), it) }
+                },
+                previewCache = null,
+                baseUrlProvider = { settings.serverBaseUrl },
+            ).also {
                 it.listener = this
                 currentTheme?.let(it::setTheme)
+                it.setPacks(cachedPacks)
+                it.selectTab(activeStickerTab)
                 frame.addView(it, FrameLayout.LayoutParams(match, match))
                 stickerPanel = it
             }
@@ -907,6 +1117,10 @@ class ProjectBImeService :
     private fun watchStickers() {
         stickerJob?.cancel()
         stickerJob = null
+        packListJob?.cancel()
+        packListJob = null
+        remoteGifJob?.cancel()
+        remoteGifJob = null
         val view = stickerPanel ?: return
         if (panel != Panel.STICKER) return
         val data = userData
@@ -914,44 +1128,247 @@ class ProjectBImeService :
             view.showMessage(if (UserManagerCompat.isUserUnlocked(this)) "Đang mở kho sticker…" else "Mở khoá máy để dùng sticker")
             return
         }
+        // Chỉ cấp previewCache sau khi máy đã mở khoá để không tạo OkHttp/chạm cacheDir CE lúc Direct Boot.
+        view.setPreviewCache(requirePreviewCache())
         // Chỉ dọn cache gửi ảnh cũ sau khi máy đã mở khoá để tránh chạm vào bộ nhớ CE lúc Direct Boot.
         scope.launch(Dispatchers.IO) { mediaSender.cleanSendCache() }
+
+        packListJob = scope.launch {
+            data.packs.packs
+                .catch { e -> Log.w(TAG, "Không đọc được danh sách bộ sticker", e) }
+                .collect { packs ->
+                    cachedPacks = packs
+                    view.setPacks(packs)
+                    val tab = activeStickerTab
+                    if (tab is StickerTab.Pack && packs.none { it.id == tab.id }) {
+                        activeStickerTab = StickerTab.Recent
+                        view.selectTab(StickerTab.Recent)
+                        observeActiveStickerTab(data, view)
+                    }
+                }
+        }
+        observeActiveStickerTab(data, view)
+    }
+
+    private fun observeActiveStickerTab(data: UserData, view: StickerPanelView) {
+        stickerJob?.cancel()
+        stickerJob = null
+        remoteGifJob?.cancel()
+        remoteGifJob = null
+        view.selectTab(activeStickerTab)
+
+        if (activeStickerTab == StickerTab.SearchGif) {
+            loadRemoteGifs(view, activeGifSearchQuery)
+            return
+        }
+        if (mediaSearching && activeVaultSearchQuery.isNotBlank()) {
+            val q = activeVaultSearchQuery
+            stickerJob = scope.launch {
+                data.media.search(q)
+                    .catch { e -> Log.w(TAG, "Không tìm được trong kho sticker", e) }
+                    .collect { items ->
+                        mediaSearchBar?.setStatus("${items.size} kết quả")
+                        view.showItems(items, emptyText = "Không tìm thấy sticker phù hợp", offerImport = false)
+                    }
+            }
+            return
+        }
+        val flow = when (val tab = activeStickerTab) {
+            StickerTab.Recent -> data.media.items
+            StickerTab.Favorites -> data.media.favorites
+            is StickerTab.Pack -> data.packs.observePackItems(tab.id)
+            StickerTab.SearchGif -> return
+        }
         stickerJob = scope.launch {
-            data.media.items
+            flow
                 .catch { e -> Log.w(TAG, "Không đọc được kho sticker", e) }
                 .collect { view.showItems(it) }
         }
     }
+
+    private fun loadRemoteGifs(view: StickerPanelView, query: String) {
+        remoteGifJob?.cancel()
+        view.showMessage("Đang tải GIF…")
+        val baseUrl = settings.serverBaseUrl
+        val client = requireApiClient()
+        remoteGifJob = scope.launch {
+            val result = if (query.isBlank()) {
+                client.trendingGifs(baseUrl)
+            } else {
+                client.searchGifs(baseUrl, query)
+            }
+            if (panel != Panel.STICKER || activeStickerTab != StickerTab.SearchGif) return@launch
+            when (result) {
+                is CatalogResult.Fresh -> {
+                    val data = result.data
+                    val attribution = data.attribution.text.ifBlank { "Powered by ${data.provider.uppercase(Locale.ROOT)}" }
+                    val empty = if (query.isBlank()) "Chưa có GIF nổi bật" else "Không tìm thấy GIF nào"
+                    view.showRemoteGifs(data.items, data.provider, attribution, emptyText = empty)
+                }
+                is CatalogResult.CachedOffline -> {
+                    val data = result.data
+                    val attribution = data.attribution.text.ifBlank { "Powered by ${data.provider.uppercase(Locale.ROOT)}" }
+                    view.showRemoteGifs(data.items, data.provider, attribution)
+                }
+                is CatalogResult.Error -> {
+                    view.showRemoteGifs(emptyList(), provider = "", attributionText = null, emptyText = result.message)
+                }
+            }
+        }
+    }
+
+    override fun onSelectTab(tab: StickerTab) {
+        activeStickerTab = tab
+        if (tab == StickerTab.SearchGif) {
+            activeVaultSearchQuery = ""
+            if (mediaSearching) mediaSearchBar?.setMode(MediaSearchMode.GIF)
+        } else {
+            activeGifSearchQuery = ""
+            activeVaultSearchQuery = ""
+            if (mediaSearching) {
+                clearMediaSearchState()
+                updateTopBar()
+            }
+        }
+        val data = userData ?: return
+        val view = stickerPanel ?: return
+        observeActiveStickerTab(data, view)
+    }
+
+    override fun onOpenSearch(gifMode: Boolean) {
+        searching = false
+        mediaSearching = true
+        val mode = if (gifMode) MediaSearchMode.GIF else MediaSearchMode.VAULT
+        mediaSearchBar?.let { bar ->
+            bar.setMode(mode)
+            bar.clear()
+            bar.setStatus(null)
+        }
+        showPanel(Panel.KEYBOARD, keepMediaSearch = true)
+        page = Page.ALPHABET
+        render()
+    }
+
+    override fun onToggleFavorite(item: MediaItem) {
+        val data = userData ?: return
+        scope.launch { data.media.setFavorite(item.id, !item.isFavorite) }
+    }
+
+    override fun onDownloadMedia(item: MediaItem) {
+        // Chỉ mục nguồn SERVER được phép tải về máy; nguồn GIPHY/KLIPY chỉ giữ đánh dấu online theo điều khoản API.
+        if (!item.canDownloadOffline) return
+        requireDownloadScheduler().enqueueMediaItem(item.id, settings.serverBaseUrl, settings.wifiOnlyDownload)
+        Toast.makeText(this, "Đã xếp hàng tải về máy", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onRemoveLocalFile(item: MediaItem) {
+        val data = userData ?: return
+        scope.launch {
+            if (data.media.removeLocalFileKeepBookmark(item)) {
+                Toast.makeText(this@ProjectBImeService, "Đã xoá file, giữ đánh dấu", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    override fun onDeleteMedia(item: MediaItem) {
+        val data = userData ?: return
+        scope.launch {
+            data.media.delete(item)
+            Toast.makeText(this@ProjectBImeService, "Đã xoá khỏi kho", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onAddItemToPack(item: MediaItem, packId: Long) {
+        val data = userData ?: return
+        scope.launch {
+            data.packs.addItemsToPack(packId, listOf(item.id))
+            Toast.makeText(this@ProjectBImeService, "Đã thêm vào bộ", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onEditTagsInApp(item: MediaItem) = onOpenStickerSettings()
 
     override fun onSendMedia(item: MediaItem) {
         val data = userData ?: return
         val info = currentInputEditorInfo ?: return
         val session = fieldSession
         val accepted = EditorInfoCompat.getContentMimeTypes(info).toList()
-        val file = data.media.fileOf(item)
-        scope.launch {
-            val prepared = mediaSender.prepare(item, file, accepted)
-            if (session != fieldSession) return@launch
-            // Ô nhập đã tách kết nối trong lúc chuẩn bị: bỏ qua để không bật nhầm bảng chia sẻ.
-            val connection = currentInputConnection ?: return@launch
-            when (prepared) {
-                MediaSender.Prepared.Missing ->
-                    Toast.makeText(this@ProjectBImeService, "Không gửi được ảnh này", Toast.LENGTH_SHORT).show()
-                is MediaSender.Prepared.Share -> shareMedia(prepared, info)
-                is MediaSender.Prepared.Commit ->
-                    if (mediaSender.commit(prepared, connection, info)) {
-                        data.media.markUsed(item.id)
-                    } else {
-                        val share = try {
-                            mediaSender.shareOf(item, file)
-                        } catch (e: IllegalArgumentException) {
-                            Log.w(TAG, "Không tạo được URI chia sẻ cho ảnh ${file.name}", e)
-                            Toast.makeText(this@ProjectBImeService, "Không gửi được ảnh này", Toast.LENGTH_SHORT).show()
-                            return@launch
-                        }
-                        shareMedia(share, info)
-                    }
+        if (item.isDownloaded) {
+            val file = data.media.fileOf(item)
+            scope.launch {
+                val prepared = mediaSender.prepare(item, file, accepted)
+                finishSendPrepared(prepared, session, info) { data.media.markUsed(item.id) }
             }
+        } else {
+            Toast.makeText(this, "Đang tải…", Toast.LENGTH_SHORT).show()
+            val baseUrl = settings.serverBaseUrl
+            val client = requireApiClient()
+            scope.launch {
+                val prepared = mediaSender.prepareOnline(item, baseUrl, client, accepted)
+                finishSendPrepared(prepared, session, info) { data.media.markUsed(item.id) }
+            }
+        }
+    }
+
+    override fun onSendRemoteGif(gif: RemoteGifItem) {
+        val info = currentInputEditorInfo ?: return
+        val session = fieldSession
+        val accepted = EditorInfoCompat.getContentMimeTypes(info).toList()
+        val baseUrl = settings.serverBaseUrl
+        val client = requireApiClient()
+        Toast.makeText(this, "Đang tải…", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            val prepared = mediaSender.prepareRemoteGif(gif, baseUrl, client, accepted)
+            finishSendPrepared(prepared, session, info) {}
+        }
+    }
+
+    override fun onBookmarkRemoteGif(gif: RemoteGifItem, provider: String) {
+        val data = userData ?: return
+        val source = if (provider.equals("klipy", ignoreCase = true)) MediaSource.KLIPY else MediaSource.GIPHY
+        scope.launch {
+            val id = data.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.GIF,
+                    source = source,
+                    localPath = null,
+                    mime = gif.mime.ifBlank { "image/gif" },
+                    width = gif.width,
+                    height = gif.height,
+                    sizeBytes = gif.sizeBytes,
+                    sha256 = null,
+                    addedAt = System.currentTimeMillis(),
+                    name = gif.title,
+                    remoteId = gif.remoteId,
+                    previewUrl = gif.previewUrl,
+                    fullUrl = gif.fullUrl,
+                ),
+            )
+            if (id > 0L) {
+                Toast.makeText(this@ProjectBImeService, "Đã lưu đánh dấu vào kho", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private suspend fun finishSendPrepared(
+        prepared: MediaSender.Prepared,
+        session: Int,
+        info: EditorInfo,
+        onCommitted: suspend () -> Unit,
+    ) {
+        if (session != fieldSession) return
+        // Ô nhập đã tách kết nối trong lúc chuẩn bị: bỏ qua để không bật nhầm bảng chia sẻ.
+        val connection = currentInputConnection ?: return
+        when (prepared) {
+            MediaSender.Prepared.Missing ->
+                Toast.makeText(this@ProjectBImeService, "Không gửi được ảnh này", Toast.LENGTH_SHORT).show()
+            is MediaSender.Prepared.Share -> shareMedia(prepared, info)
+            is MediaSender.Prepared.Commit ->
+                if (mediaSender.commit(prepared, connection, info)) {
+                    onCommitted()
+                } else {
+                    shareMedia(prepared.fallbackShare, info)
+                }
         }
     }
 
@@ -1085,6 +1502,7 @@ class ProjectBImeService :
         toolbarView?.setTheme(resolved)
         toggleView?.setTheme(resolved)
         searchBar?.setTheme(resolved)
+        mediaSearchBar?.setTheme(resolved)
         overlay?.setTheme(resolved)
         effectOverlay?.setTheme(resolved)
         emojiPanel?.setTheme(resolved)

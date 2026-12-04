@@ -92,6 +92,7 @@ class ThumbnailCache(
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val cache = LruCache<Long, Drawable>(MAX_ENTRIES)
+    private val remoteCache = LruCache<String, Drawable>(MAX_ENTRIES)
     private var generation = 0
 
     /** [onResult] chạy trên luồng của [scope] (luồng chính của bàn phím). */
@@ -108,10 +109,37 @@ class ThumbnailCache(
         }
     }
 
+    /** Tải ảnh xem trước từ URL qua [previewCache] rồi giải mã ngoài luồng chính; [onResult] chạy trên luồng của [scope]. */
+    fun loadRemote(
+        cacheKey: String,
+        baseUrl: String,
+        rawUrl: String,
+        previewCache: OnlinePreviewCache,
+        sizePx: Int,
+        onResult: (Drawable?) -> Unit,
+    ): Job? {
+        remoteCache.get(cacheKey)?.let {
+            onResult(it)
+            return null
+        }
+        val gen = generation
+        return scope.launch {
+            val file = previewCache.getOrFetch(baseUrl, rawUrl)
+            val drawable = if (file != null) {
+                withContext(io) { MediaThumbnails.decode(resources, file, sizePx) }
+            } else {
+                null
+            }
+            if (drawable != null && gen == generation) remoteCache.put(cacheKey, drawable)
+            onResult(drawable)
+        }
+    }
+
     fun clear() {
         // Tăng thế hệ để tác vụ giải mã đang chạy dở không ghi ngược lại vào bộ đệm đã xoá.
         generation++
         cache.evictAll()
+        remoteCache.evictAll()
     }
 
     private companion object {
