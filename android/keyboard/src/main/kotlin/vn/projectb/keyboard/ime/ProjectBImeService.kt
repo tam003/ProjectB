@@ -54,7 +54,11 @@ import vn.projectb.keyboard.input.SuggestionFlags
 import vn.projectb.keyboard.input.SuggestionListener
 import vn.projectb.keyboard.layout.KeyCode
 import vn.projectb.keyboard.layout.KeySpec
+import vn.projectb.keyboard.layout.LayoutChooser
 import vn.projectb.keyboard.layout.LayoutRepository
+import vn.projectb.keyboard.layout.LayoutSpec
+import vn.projectb.keyboard.layout.NumberPad
+import vn.projectb.keyboard.layout.Page
 import vn.projectb.keyboard.view.ClipboardPanelView
 import vn.projectb.keyboard.view.EmojiPanelView
 import vn.projectb.keyboard.view.EmojiSearchBar
@@ -79,8 +83,6 @@ class ProjectBImeService :
     EmojiPanelView.Listener,
     EmojiSearchBar.Listener,
     ClipboardPanelView.Listener {
-    private enum class Page { ALPHABET, SYMBOLS, SYMBOLS_SHIFT, EDIT }
-
     /** Thứ đang chiếm chỗ vùng phím. */
     private enum class Panel { KEYBOARD, EMOJI, CLIPBOARD }
 
@@ -108,6 +110,11 @@ class ProjectBImeService :
     private var userDataJob: Job? = null
     private var unlockReceiver: BroadcastReceiver? = null
     private lateinit var clipboardWatcher: ClipboardWatcher
+    private lateinit var headphones: Headphones
+
+    // Lưu ở onStartInputView: currentInputEditorInfo có thể chưa có (Robolectric) hoặc vẫn là của ô trước.
+    private var fieldInputType = InputType.TYPE_NULL
+    private var fieldImeOptions = 0
     private var panel = Panel.KEYBOARD
     private var searching = false
     private var selecting = false
@@ -140,6 +147,7 @@ class ProjectBImeService :
         }
         controller.onSuggestionError = { Log.w(TAG, "Lỗi khi tính gợi ý", it) }
         clipboardWatcher = ClipboardWatcher(this, ::onClipboardText).also { it.start() }
+        headphones = Headphones(this) { render() }.also { it.start() }
         scope.launch {
             repository.settings
                 .catch { e ->
@@ -159,6 +167,7 @@ class ProjectBImeService :
 
     override fun onDestroy() {
         clipboardWatcher.stop()
+        headphones.stop()
         stopAwaitingUnlock()
         scope.cancel()
         super.onDestroy()
@@ -189,7 +198,6 @@ class ProjectBImeService :
         val keyboard = KeyboardView(this).also {
             it.listener = this
             it.popupOverlay = popupOverlay
-            it.longPressMs = settings.longPressMs.toLong()
             it.onNavigationInsetChanged = { syncPanelInsets() }
             keyboardView = it
         }
@@ -230,6 +238,7 @@ class ProjectBImeService :
             addView(topBar, LinearLayout.LayoutParams(match, wrap))
             addView(bodyFrame, LinearLayout.LayoutParams(match, wrap))
         }
+        applyViewSettings()
         render()
         controller.refreshSuggestions()
         return FrameLayout(this).apply {
@@ -247,6 +256,8 @@ class ProjectBImeService :
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        fieldInputType = info.inputType
+        fieldImeOptions = info.imeOptions
         // Khởi động lại giữa chừng (xoay màn hình ở Chrome...) thì từ đang soạn vẫn là vùng soạn trong ô nhập:
         // không chốt lại thì lần setComposingText kế tiếp sẽ ghi đè mất từ đó.
         if (controller.isComposing) editor.finishComposing()
@@ -257,7 +268,7 @@ class ProjectBImeService :
         applyFlags(info)
         if (!restarting) {
             shift.reset()
-            page = if (FieldPolicy.prefersSymbols(info.inputType)) Page.SYMBOLS else Page.ALPHABET
+            page = LayoutChooser.initialPage(info.inputType)
             // Ô mới luôn mở ở bàn phím: bảng emoji/bộ nhớ tạm của ô trước không còn đúng chỗ.
             searching = false
             selecting = false
@@ -401,7 +412,8 @@ class ProjectBImeService :
                 selecting = false
             }
             ToolbarButton.SETTINGS -> openSettings()
-            ToolbarButton.STICKER, ToolbarButton.THEME, ToolbarButton.ONE_HANDED ->
+            ToolbarButton.ONE_HANDED -> saveSettings("chế độ một tay") { it.toggledOneHanded() }
+            ToolbarButton.STICKER, ToolbarButton.THEME ->
                 Toast.makeText(this, "${button.description}: sắp có", Toast.LENGTH_SHORT).show()
         }
         render()
@@ -758,10 +770,20 @@ class ProjectBImeService :
         controller.updateConfig(newSettings.toEngineConfig())
         applyFlags(currentInputEditorInfo)
         if (toneStyleChanged) controller.refreshSuggestions()
-        keyboardView?.longPressMs = newSettings.longPressMs.toLong()
+        applyViewSettings()
         // Đổi số mục, hạn dùng hay tắt bộ nhớ tạm trong lúc bảng đang mở.
         watchClipboard()
         render()
+    }
+
+    private fun applyViewSettings() {
+        keyboardView?.let {
+            it.longPressMs = settings.longPressMs.toLong()
+            it.haptics.enabled = settings.hapticsEnabled
+            it.setAppearance(KeyboardView.Appearance.from(settings))
+        }
+        stripView?.haptics?.enabled = settings.hapticsEnabled
+        toolbarView?.haptics?.enabled = settings.hapticsEnabled
     }
 
     private fun applyFlags(info: EditorInfo?) {
@@ -878,22 +900,18 @@ class ProjectBImeService :
         updateTopBar()
         val view = keyboardView ?: return
         try {
-            val layout = when (page) {
-                Page.ALPHABET -> if (settings.inputMethod == InputMethod.VNI) layouts.qwertyNumberRow else layouts.qwerty
-                Page.SYMBOLS -> layouts.symbols
-                Page.SYMBOLS_SHIFT -> layouts.symbolsShift
-                Page.EDIT -> layouts.edit
-            }
+            val layout = currentLayout()
             val info = currentInputEditorInfo
             view.setState(
                 KeyboardView.State(
                     layout = layout,
                     uppercase = page == Page.ALPHABET && shift.isUpper,
                     shiftMode = shift.mode,
-                    spaceLabel = if (controller.isVietnameseActive) "Tiếng Việt · ${methodName()}" else "English",
-                    enterLabel = FieldPolicy.enterLabel(info?.imeOptions ?: 0, info?.inputType ?: 0),
+                    spaceLabel = spaceLabel(),
+                    enterLabel = FieldPolicy.enterLabel(info?.imeOptions ?: fieldImeOptions, info?.inputType ?: fieldInputType),
                     showHints = settings.showKeyHints,
                     selecting = selecting,
+                    maskCharacters = maskCharacters(),
                 ),
             )
         } catch (e: IOException) {
@@ -902,6 +920,21 @@ class ProjectBImeService :
             Log.e(TAG, "Không dựng được bàn phím", e)
         }
     }
+
+    private fun currentLayout(): LayoutSpec {
+        val layout = layouts.get(LayoutChooser.layoutName(page, settings.numberRowShown))
+        return if (page == Page.NUMBER) NumberPad.adapt(layout, fieldInputType) else layout
+    }
+
+    // Phím cách của bàn phím điện thoại chỉ rộng một ô: tên kiểu gõ không vừa và cũng chẳng có tác dụng ở đó.
+    private fun spaceLabel(): String = when {
+        page == Page.PHONE -> "␣"
+        controller.isVietnameseActive -> "Tiếng Việt · ${methodName()}"
+        else -> "English"
+    }
+
+    // Ô mật khẩu: TalkBack chỉ đọc "dấu chấm" cho phím ký tự, trừ khi đang đeo tai nghe.
+    private fun maskCharacters(): Boolean = FieldPolicy.isPassword(fieldInputType) && !headphones.connected
 
     private fun methodName(): String = when (settings.inputMethod) {
         InputMethod.TELEX -> "Telex"

@@ -19,7 +19,7 @@ enum class ToolbarButton(val icon: String, val description: String, val ready: B
     STICKER("GIF", "Sticker và GIF", false),
     THEME("🎨", "Giao diện", false),
     EDIT("⌶", "Sửa văn bản", true),
-    ONE_HANDED("🤏", "Bàn phím một tay", false),
+    ONE_HANDED("🤏", "Bàn phím một tay", true),
     SETTINGS("⚙", "Cài đặt", true),
 }
 

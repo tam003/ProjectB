@@ -23,11 +23,12 @@ class FieldPolicyTest {
     }
 
     @Test
-    fun numericFieldsOpenOnSymbols() {
-        assertTrue(FieldPolicy.prefersSymbols(InputType.TYPE_CLASS_NUMBER))
-        assertTrue(FieldPolicy.prefersSymbols(InputType.TYPE_CLASS_PHONE))
-        assertTrue(FieldPolicy.prefersSymbols(InputType.TYPE_CLASS_DATETIME))
-        assertFalse(FieldPolicy.prefersSymbols(text))
+    fun passwordFieldsOnly() {
+        assertTrue(FieldPolicy.isPassword(text or InputType.TYPE_TEXT_VARIATION_PASSWORD))
+        assertTrue(FieldPolicy.isPassword(text or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
+        assertTrue(FieldPolicy.isPassword(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD))
+        assertFalse(FieldPolicy.isPassword(text))
+        assertFalse(FieldPolicy.isPassword(text or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS))
     }
 
     @Test

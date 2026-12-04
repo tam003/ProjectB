@@ -48,19 +48,17 @@ object FieldPolicy {
      * Ô có chữ không được giữ lại ở đâu: ô mật khẩu (kể cả mật khẩu số) hoặc app xin chế độ ẩn danh. Khác
      * [allowsLearning]: ô email, địa chỉ web không gợi ý nhưng chữ chép ở đó vẫn lưu vào bộ nhớ tạm được.
      */
-    fun isPrivate(inputType: Int, imeOptions: Int): Boolean {
-        if ((imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true
+    fun isPrivate(inputType: Int, imeOptions: Int): Boolean =
+        (imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0 || isPassword(inputType)
+
+    /** Ô mật khẩu chữ hoặc số; khác [isPrivate] ở chỗ không tính ô ẩn danh (TalkBack vẫn đọc phím ở đó). */
+    fun isPassword(inputType: Int): Boolean {
         val variation = inputType and InputType.TYPE_MASK_VARIATION
         return when (inputType and InputType.TYPE_MASK_CLASS) {
             InputType.TYPE_CLASS_TEXT -> variation in PASSWORD_VARIATIONS
             InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
             else -> false
         }
-    }
-
-    fun prefersSymbols(inputType: Int): Boolean = when (inputType and InputType.TYPE_MASK_CLASS) {
-        InputType.TYPE_CLASS_NUMBER, InputType.TYPE_CLASS_PHONE, InputType.TYPE_CLASS_DATETIME -> true
-        else -> false
     }
 
     fun enterPerformsAction(imeOptions: Int, inputType: Int): Boolean {
