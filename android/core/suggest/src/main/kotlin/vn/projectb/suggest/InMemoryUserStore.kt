@@ -11,8 +11,11 @@ class InMemoryUserStore : UserStore {
 
     fun load(snapshot: UserSnapshot) {
         clearLearned()
-        snapshot.unigrams.forEach { (word, count) -> unigrams[norm(word)] = count }
-        snapshot.bigrams.forEach { (pair, count) -> bigrams.getOrPut(norm(pair.first)) { HashMap() }[norm(pair.second)] = count }
+        // Dữ liệu ghi trước khi chuẩn hoá kiểu dấu có thể có cả hoà lẫn hòa: cộng lại thành một từ.
+        snapshot.unigrams.forEach { (word, count) -> unigrams.merge(norm(word), count, Int::plus) }
+        snapshot.bigrams.forEach { (pair, count) ->
+            bigrams.getOrPut(norm(pair.first)) { HashMap() }.merge(norm(pair.second), count, Int::plus)
+        }
         snapshot.personal.mapTo(personal, ::norm)
         snapshot.blocked.mapTo(blocked, ::norm)
     }
@@ -30,7 +33,7 @@ class InMemoryUserStore : UserStore {
             .map { it.key }
 
     override fun completions(prefix: String, limit: Int): List<String> {
-        val start = norm(prefix)
+        val start = UserStore.normalizePrefix(prefix)
         if (start.isEmpty()) return emptyList()
         val end = start + Char.MAX_VALUE
         val learned = unigrams.subMap(start, end).filterValues { it >= UserStore.LEARNED_MIN }.keys

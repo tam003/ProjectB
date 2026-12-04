@@ -89,4 +89,25 @@ class InMemoryUserStoreTest {
         assertFalse(store.isKnown("grab"))
         assertFalse(store.isBlocked("xyz"))
     }
+
+    @Test
+    fun learnedWordsUseTheDictionaryToneStyle() {
+        val store = InMemoryUserStore()
+        store.record(null, "hoà")
+        store.record(null, "hòa")
+        assertEquals(2, store.unigramCount("hòa"))
+        assertEquals(2, store.unigramCount("hoà"))
+        assertEquals(listOf("hòa"), store.completions("hò", 5))
+        repeat(2) { store.record(null, "hoàn") }
+        // Tiền tố kiểu mới "hoà" vẫn là phần đầu của "hoàn".
+        assertTrue("hoàn" in store.completions("hoà", 5))
+    }
+
+    @Test
+    fun snapshotMergesBothToneStyles() {
+        val store = InMemoryUserStore()
+        store.load(UserSnapshot(unigrams = mapOf("hoà" to 2, "hòa" to 3), bigrams = mapOf(("hoà" to "bình") to 1, ("hòa" to "bình") to 2)))
+        assertEquals(5, store.unigramCount("hòa"))
+        assertEquals(3, store.bigramCount("hoà", "bình"))
+    }
 }

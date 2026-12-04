@@ -20,8 +20,9 @@ class EditsTest {
     @Test
     fun marksAdjacentKeySubstitutions() {
         val edits = Edits.distanceOne("helo", alphabet)
-        assertTrue(Edit("help", true) in edits)
-        assertTrue(Edit("held", false) in edits)
+        assertTrue(edits.any { it.text == "help" && it.adjacentSubstitution && it.removed == 'o' && it.added == 'p' })
+        assertTrue(edits.any { it.text == "held" && !it.adjacentSubstitution })
+        assertTrue(edits.any { it.text == "hel" && it.removed == 'o' && it.added == null })
     }
 
     @Test

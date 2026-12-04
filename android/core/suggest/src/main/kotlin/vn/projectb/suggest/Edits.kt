@@ -9,13 +9,17 @@ internal data class Edit(
     val apostropheInsertion: Boolean = false,
     /** Thay bằng chữ cùng âm, chỉ khác chính tả tiếng Việt: k ↔ c, i ↔ y (kái → cái, kí → ký). */
     val sameSound: Boolean = false,
+    /** Chữ của từ gốc bị xoá hoặc bị thay; null với chèn và đổi chỗ. */
+    val removed: Char? = null,
+    /** Chữ được chèn hoặc thay vào; null với xoá và đổi chỗ. */
+    val added: Char? = null,
 )
 
 internal object Edits {
     /** Mọi chuỗi cách [word] đúng một thao tác Damerau: xoá, đổi chỗ hai chữ liền nhau, thay, chèn. */
     fun distanceOne(word: String, alphabet: CharArray): List<Edit> {
         val out = ArrayList<Edit>(word.length * alphabet.size * 2 + word.length * 2)
-        for (i in word.indices) out += Edit(word.removeRange(i, i + 1), false)
+        for (i in word.indices) out += Edit(word.removeRange(i, i + 1), false, removed = word[i])
         for (i in 0 until word.length - 1) {
             if (word[i] != word[i + 1]) out += Edit(swap(word, i), false, transposition = true)
         }
@@ -26,12 +30,14 @@ internal object Edits {
                         word.replaceRange(i, i + 1, c.toString()),
                         KeyboardAdjacency.isAdjacent(word[i], c),
                         sameSound = SameSound.isPair(word[i], c),
+                        removed = word[i],
+                        added = c,
                     )
                 }
             }
         }
         for (i in 0..word.length) {
-            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == '\'')
+            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == '\'', added = c)
         }
         return out
     }

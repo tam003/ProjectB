@@ -68,5 +68,14 @@ class VietnameseTextTest {
         assertEquals("d9c", VietnameseText.encodeKeys("đc", InputMethod.VNI))
         assertEquals("khoong", VietnameseText.encodeKeys("không", InputMethod.TELEX))
         assertEquals("sddt", VietnameseText.encodeKeys("sđt", InputMethod.TELEX))
+        // oo gõ thẳng thành ô nên chữ o thứ hai phải gõ lặp để huỷ dấu mũ.
+        assertEquals("booong", VietnameseText.encodeKeys("boong", InputMethod.TELEX))
+        assertEquals("ngoeoof", VietnameseText.encodeKeys("ngoèo", InputMethod.TELEX))
+        assertEquals("boong", VietnameseText.encodeKeys("boong", InputMethod.VNI))
+        for (word in listOf("boong", "ngoèo", "moóc", "xoong")) {
+            val engine = VietnameseEngine()
+            VietnameseText.encodeKeys(word, InputMethod.TELEX).forEach { engine.type(it) }
+            assertEquals(word, engine.finishWord())
+        }
     }
 }

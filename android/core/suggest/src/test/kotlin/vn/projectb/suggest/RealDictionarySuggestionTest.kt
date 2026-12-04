@@ -98,4 +98,97 @@ class RealDictionarySuggestionTest {
         assertEquals("hoà", top(null, "hoà").first())
         assertNull(suggester.autocorrect(null, "hoà", Language.VI))
     }
+
+    private fun topWords(dict: Dictionary, n: Int) =
+        (0 until dict.size).sortedByDescending(dict::frequency).take(n).map(dict::word)
+
+    @Test
+    fun autocorrectOnlyCommitsWhatTheStripShowsFirst() {
+        val en = suggester.english!!
+        val failures = ArrayList<String>()
+        for (word in topWords(en, 3000)) {
+            for (end in 3 until word.length) {
+                val prefix = word.substring(0, end)
+                val fixed = suggester.autocorrect(null, prefix, Language.EN) ?: continue
+                val first = top(null, prefix, Language.EN).first()
+                if (first != fixed) failures += "$prefix→$fixed (thanh gợi ý: $first)"
+            }
+        }
+        assertEquals(emptyList(), failures.distinct().take(20), "${failures.distinct().size} tiền tố")
+        for (prefix in listOf("wor", "whe", "onl", "wel", "beca", "sto")) {
+            assertNull(suggester.autocorrect(null, prefix, Language.EN), prefix)
+        }
+    }
+
+    @Test
+    fun goodCorrectionsStillFire() {
+        val en = mapOf("teh" to "the", "recieve" to "receive", "adn" to "and", "wiht" to "with", "thier" to "their")
+        for ((typed, fixed) in en) assertEquals(fixed, suggester.autocorrect(null, typed, Language.EN), typed)
+        val vi = mapOf(
+            "khôg" to "không", "tôii" to "tôi", "cảmm" to "cảm", "việtt" to "việt", "zậy" to "vậy", "kái" to "cái",
+            "đag" to "đang", "cũg" to "cũng",
+        )
+        for ((typed, fixed) in vi) assertEquals(fixed, suggester.autocorrect(null, typed, Language.VI), typed)
+    }
+
+    @Test
+    fun halfTypedWordsAreNotAutocorrected() {
+        val half = listOf("đươ", "ngươ", "trươ", "lươ", "điê", "cuô", "quyê", "khiê", "chươ", "nhươ", "biê", "nhiê")
+        for (prefix in half) assertNull(suggester.autocorrect(null, prefix, Language.VI), prefix)
+    }
+
+    @Test
+    fun autocorrectNeverDropsATypedVowelMark() {
+        val vi = suggester.vietnamese!!
+        val marked = "âăêôơưđ"
+        val siblings = mapOf('ô' to "ôơ", 'ơ' to "ôơ", 'â' to "âă", 'ă' to "âă")
+        val failures = ArrayList<String>()
+        for (word in topWords(vi, 3000)) {
+            val bare = Toneless.stripTones(word)
+            for (end in 1..bare.length) {
+                val prefix = bare.substring(0, end)
+                if (prefix.none { it in marked }) continue
+                val fixed = suggester.autocorrect(null, prefix, Language.VI) ?: continue
+                val fixedBare = Toneless.stripTones(fixed.lowercase())
+                val lost = prefix.filter { it in marked }.filter { m -> (siblings[m] ?: m.toString()).none { it in fixedBare } }
+                if (lost.isNotEmpty()) failures += "$prefix→$fixed"
+            }
+        }
+        assertEquals(emptyList(), failures.distinct().take(20), "${failures.distinct().size} tiền tố")
+    }
+
+    @Test
+    fun newToneStyleCorrectsLikeTheOldStyle() {
+        assertEquals("hòa", suggester.autocorrect(null, "hòaa", Language.VI))
+        suggester.newToneStyle = true
+        val cases = mapOf("hoàa" to "hoà", "toàa" to "toà", "khoẻe" to "khoẻ", "thuỷy" to "thuỷ", "tuỳy" to "tuỳ")
+        for ((typed, fixed) in cases) assertEquals(fixed, suggester.autocorrect(null, typed, Language.VI), typed)
+    }
+
+    @Test
+    fun wrongToneOrMarkGetsAlternatives() {
+        val cases = mapOf("ngưới" to "người", "nguời" to "người", "đuợc" to "được", "cuả" to "của", "tòan" to "toàn")
+        for ((typed, word) in cases) assertTrue(word in top(null, typed), "$typed: ${top(null, typed)}")
+        assertEquals("được", suggester.autocorrect(null, "đuợc", Language.VI))
+        assertEquals("của", suggester.autocorrect(null, "cuả", Language.VI))
+        assertEquals("toàn", suggester.autocorrect(null, "tòan", Language.VI))
+    }
+
+    @Test
+    fun missingApostropheIsRestored() {
+        for (word in listOf("dont", "doesnt", "cant", "thats", "lets", "wont")) {
+            assertTrue(suggester.english!!.idOf(word) < 0, word)
+            assertTrue(top(null, word, Language.EN).first().contains('\''), "$word: ${top(null, word, Language.EN)}")
+        }
+        assertEquals("don't", suggester.autocorrect(null, "dont", Language.EN))
+        assertEquals("can't", suggester.autocorrect(null, "cant", Language.EN))
+        assertEquals("its", top(null, "its", Language.EN).first())
+    }
+
+    @Test
+    fun englishSlangAndVietnameseNamesStayAsTyped() {
+        for (slang in listOf("pls", "hehe", "hows")) assertNull(suggester.autocorrect(null, slang, Language.EN), slang)
+        assertEquals("Anh", top(null, "Anh", Language.EN).first())
+        assertEquals("Minh", top(null, "Minh", Language.EN).first())
+    }
 }

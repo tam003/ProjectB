@@ -64,10 +64,17 @@ abstract class LearningDao {
     )
     abstract fun pruneBigrams(keep: Int)
 
+    @Query("SELECT COUNT(*) FROM learned_unigram")
+    abstract fun unigramCount(): Int
+
+    @Query("SELECT COUNT(*) FROM learned_bigram")
+    abstract fun bigramCount(): Int
+
+    // Lệnh xoá phải sắp xếp cả bảng (ORDER BY ... LIMIT) mỗi lần mở bàn phím: đếm trước, chưa vượt trần thì bỏ qua.
     @Transaction
     open fun prune(maxUnigrams: Int, maxBigrams: Int) {
-        pruneUnigrams(maxUnigrams)
-        pruneBigrams(maxBigrams)
+        if (unigramCount() > maxUnigrams) pruneUnigrams(maxUnigrams)
+        if (bigramCount() > maxBigrams) pruneBigrams(maxBigrams)
     }
 
     // minSdk 26 có SQLite 3.18, chưa có UPSERT (3.24): chèn bỏ qua nếu đã có rồi tăng đếm, gói trong một transaction.

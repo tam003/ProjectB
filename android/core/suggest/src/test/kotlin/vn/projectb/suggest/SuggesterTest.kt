@@ -134,6 +134,17 @@ class SuggesterTest {
     }
 
     @Test
+    fun learnedWordsFollowTheToneStyleSetting() {
+        val dict = dictOf(mapOf("hóa" to 900L, "học" to 800L, "hòa" to 10L))
+        val user = InMemoryUserStore()
+        repeat(30) { user.record(null, "hoà") }
+        val s = Suggester(user).apply { vietnamese = dict }
+        assertEquals("hòa", s.suggest(null, "ho", Language.VI).first().text)
+        s.newToneStyle = true
+        assertEquals("hoà", s.suggest(null, "ho", Language.VI).first().text)
+    }
+
+    @Test
     fun noDictionaryStillOffersTypedWord() {
         assertEquals(listOf(Suggestion("abc", SuggestionKind.TYPED, 0.0)), Suggester().suggest(null, "abc", Language.VI))
     }

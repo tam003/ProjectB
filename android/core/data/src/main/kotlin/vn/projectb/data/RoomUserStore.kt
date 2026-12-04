@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import vn.projectb.suggest.InMemoryUserStore
 import vn.projectb.suggest.UserSnapshot
 import vn.projectb.suggest.UserStore
+import vn.projectb.vietnamese.VietnameseText
 
 /**
  * [UserStore] đọc từ bộ nhớ (mỗi phím, trên luồng chính) và ghi xuống Room ở [dispatcher]. [dispatcher] phải chạy tuần
@@ -23,6 +24,8 @@ class RoomUserStore(
     private val cache: InMemoryUserStore = InMemoryUserStore(),
     private val maxUnigrams: Int = MAX_UNIGRAMS,
     private val maxBigrams: Int = MAX_BIGRAMS,
+    /** Gọi ngay khi [load] quay lại sau lúc đọc Room, trước khi chạm bộ nhớ đệm; vd. kiểm tra đang ở luồng chính. */
+    private val checkThread: () -> Unit = {},
 ) : UserStore by cache {
     var isLoaded: Boolean = false
         private set
@@ -40,6 +43,9 @@ class RoomUserStore(
      * Không ném lỗi Room (CSDL chưa mở được lúc Direct Boot chưa mở khoá, lỗi I/O...): trả `false`, [isLoaded] vẫn
      * `false` và gọi lại [load] sau (vd. khi người dùng mở khoá) được. Trong lúc chưa nạp, bộ nhớ chỉ có các từ gõ từ
      * lúc đó nên gợi ý từ dữ liệu học còn trống. Trả `true` khi đã nạp xong.
+     *
+     * Coroutine gọi [load] phải chạy trên luồng chính (vd. `Dispatchers.Main`): phần sau lúc đọc Room ghi vào bộ nhớ
+     * đệm, vốn không khoá vì mọi lần đọc/ghi khác cũng ở luồng chính. Truyền [checkThread] để bắt lỗi gọi sai luồng.
      */
     suspend fun load(): Boolean = loadLock.withLock {
         if (isLoaded) return true
@@ -56,6 +62,7 @@ class RoomUserStore(
                     blocked = personal.filter { it.blocked }.mapTo(HashSet()) { it.word },
                 )
             }
+            checkThread()
             cache.load(snapshot)
             pending.forEach { it(cache) }
             isLoaded = true
@@ -84,7 +91,16 @@ class RoomUserStore(
     override fun removeWord(word: String) {
         cache.removeWord(word)
         replay?.add { it.removeWord(word) }
-        write { dao.removeWord(norm(word)) }
+        write {
+            val w = norm(word)
+            dao.removeWord(w)
+            // Dữ liệu ghi trước khi chuẩn hoá kiểu dấu có thể còn dòng kiểu mới (hoà): xoá luôn để không sống lại khi nạp.
+            val legacy = VietnameseText.withToneStyle(w, newStyle = true)
+            if (legacy != w) {
+                dao.deleteUnigram(legacy)
+                dao.deleteBigramsWith(legacy)
+            }
+        }
     }
 
     override fun clearLearned() {

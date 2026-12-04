@@ -185,33 +185,100 @@ class RoomUserStoreTest {
         assertTrue(store.isBlocked("cấm"))
     }
 
+    /** Chuyển hết sang DAO thật, đếm số lần cắt bớt và giả lỗi đọc Room khi [broken]. */
+    private class SpyDao(private val real: LearningDao) : LearningDao() {
+        var broken = false
+        var pruneCalls = 0
+
+        override fun unigrams() = if (broken) throw android.database.sqlite.SQLiteException("khoá") else real.unigrams()
+        override fun bigrams() = real.bigrams()
+        override fun personalWords() = real.personalWords()
+        override fun insertUnigram(row: LearnedUnigram) = real.insertUnigram(row)
+        override fun bumpUnigram(word: String) = real.bumpUnigram(word)
+        override fun insertBigram(row: LearnedBigram) = real.insertBigram(row)
+        override fun bumpBigram(prev: String, word: String) = real.bumpBigram(prev, word)
+        override fun putPersonal(row: PersonalWord) = real.putPersonal(row)
+        override fun deleteUnigram(word: String) = real.deleteUnigram(word)
+        override fun deleteBigramsWith(word: String) = real.deleteBigramsWith(word)
+        override fun deleteAllUnigrams() = real.deleteAllUnigrams()
+        override fun deleteAllBigrams() = real.deleteAllBigrams()
+        override fun deleteAllPersonal() = real.deleteAllPersonal()
+        override fun unigramCount() = real.unigramCount()
+        override fun bigramCount() = real.bigramCount()
+
+        override fun pruneUnigrams(keep: Int) {
+            pruneCalls++
+            real.pruneUnigrams(keep)
+        }
+
+        override fun pruneBigrams(keep: Int) {
+            pruneCalls++
+            real.pruneBigrams(keep)
+        }
+    }
+
     @Test
     fun loadReturnsFalseWhenRoomFailsAndCanRetry() = runTest {
         val real = db.learning()
-        var broken = true
-        val dao = object : LearningDao() {
-            override fun unigrams() = if (broken) throw android.database.sqlite.SQLiteException("khoá") else real.unigrams()
-            override fun bigrams() = real.bigrams()
-            override fun personalWords() = real.personalWords()
-            override fun insertUnigram(row: LearnedUnigram) = real.insertUnigram(row)
-            override fun bumpUnigram(word: String) = real.bumpUnigram(word)
-            override fun insertBigram(row: LearnedBigram) = real.insertBigram(row)
-            override fun bumpBigram(prev: String, word: String) = real.bumpBigram(prev, word)
-            override fun putPersonal(row: PersonalWord) = real.putPersonal(row)
-            override fun deleteUnigram(word: String) = real.deleteUnigram(word)
-            override fun deleteBigramsWith(word: String) = real.deleteBigramsWith(word)
-            override fun deleteAllUnigrams() = real.deleteAllUnigrams()
-            override fun deleteAllBigrams() = real.deleteAllBigrams()
-            override fun deleteAllPersonal() = real.deleteAllPersonal()
-            override fun pruneUnigrams(keep: Int) = real.pruneUnigrams(keep)
-            override fun pruneBigrams(keep: Int) = real.pruneBigrams(keep)
-        }
+        val dao = SpyDao(real).apply { broken = true }
         real.record(null, "cũ")
         val store = RoomUserStore(dao, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         assertFalse(store.load())
         assertFalse(store.isLoaded)
-        broken = false
+        dao.broken = false
         assertTrue(store.load())
         assertEquals(1, store.unigramCount("cũ"))
+    }
+
+    @Test
+    fun pruneSkipsTablesUnderTheCap() = runTest {
+        val dao = SpyDao(db.learning())
+        repeat(2) { dao.record("a", "hay") }
+        dao.record("a", "vừa")
+        val store = RoomUserStore(dao, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, maxUnigrams = 2, maxBigrams = 2)
+        assertTrue(store.load())
+        assertEquals(0, dao.pruneCalls)
+        dao.record(null, "thêm")
+        assertTrue(RoomUserStore(dao, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, maxUnigrams = 2, maxBigrams = 2).load())
+        assertEquals(1, dao.pruneCalls) // 3 từ vượt trần 2, còn 2 cặp thì chưa
+    }
+
+    @Test
+    fun loadChecksTheThreadAfterReadingRoom() = runTest {
+        val manual = ManualDispatcher()
+        var checks = 0
+        val store = RoomUserStore(db.learning(), CoroutineScope(Dispatchers.Unconfined), manual, checkThread = { checks++ })
+        launch { store.load() }
+        runCurrent()
+        assertEquals(0, checks)
+        manual.runNext()
+        runCurrent()
+        assertEquals(1, checks)
+        assertTrue(store.isLoaded)
+    }
+
+    @Test
+    fun learnedWordsAreStoredInTheDictionaryToneStyle() = runTest {
+        val dao = db.learning()
+        // Dòng ghi trước khi chuẩn hoá kiểu dấu.
+        dao.record(null, "hoà")
+        dao.record("hoà", "bình")
+        val first = store()
+        first.load()
+        first.record(null, "hoà")
+        first.record("hòa", "bình")
+        assertEquals(setOf("hoà", "hòa", "bình"), dao.unigrams().map { it.word }.toSet())
+        val second = store()
+        second.load()
+        assertEquals(2, second.unigramCount("hòa"))
+        assertEquals(2, second.unigramCount("hoà"))
+        assertEquals(2, second.bigramCount("hoà", "bình"))
+        second.removeWord("hoà")
+        assertEquals(listOf("bình"), dao.unigrams().map { it.word })
+        assertEquals(emptyList(), dao.bigrams())
+        val third = store()
+        third.load()
+        assertEquals(0, third.unigramCount("hòa"))
+        assertTrue(third.isBlocked("hoà"))
     }
 }

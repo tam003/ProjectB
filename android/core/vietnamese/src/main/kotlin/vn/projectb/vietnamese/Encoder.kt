@@ -5,11 +5,17 @@ internal object Encoder {
     fun encode(text: String, method: InputMethod): List<Char> {
         val keys = mutableListOf<Char>()
         var tone = Tone.NONE
+        val vowelRun = StringBuilder()
         for (c in text) {
             val (letter, letterTone) = VietChars.decompose(c)
             if (letterTone != Tone.NONE) tone = letterTone
-            keys += if (letter.upper) letter.base.uppercaseChar() else letter.base
+            val key = if (letter.upper) letter.base.uppercaseChar() else letter.base
+            keys += key
+            // Telex: o gõ khi trong cụm nguyên âm đã có o sẽ thành dấu mũ cho chữ o trước (boong → bông, ngoeo → ngôe).
+            // Gõ o lần nữa huỷ dấu mũ và để lại chữ o. Tiếng Việt không có aa, ee nên không cần cho a, e.
+            if (method == InputMethod.TELEX && letter.mark == Mark.NONE && letter.base == 'o' && 'o' in vowelRun) keys += key
             keys += markKeys(letter, method).toList()
+            if (letter.isVowel) vowelRun.append(letter.base) else vowelRun.setLength(0)
         }
         if (tone != Tone.NONE) keys += toneKeys(method)[tone.ordinal - 1]
         return keys

@@ -47,8 +47,14 @@ class AutocorrectTest {
 
     @Test
     fun accentOnlyDifferenceIsNeverAutocorrected() {
-        assertNull(suggester().autocorrect(null, "đuợc", Language.VI))
         assertNull(suggester().autocorrect(null, "khong", Language.VI))
+        assertNull(suggester().autocorrect(null, "đuoc", Language.VI))
+    }
+
+    @Test
+    fun misplacedMarkWithTheSameToneIsFixed() {
+        // Cùng dấu thanh, giữ dấu phụ đã gõ, chỉ thêm dấu còn thiếu: đuợc → được.
+        assertEquals("được", suggester().autocorrect(null, "đuợc", Language.VI))
     }
 
     @Test

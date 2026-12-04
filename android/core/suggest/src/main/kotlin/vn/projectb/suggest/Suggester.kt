@@ -1,5 +1,6 @@
 package vn.projectb.suggest
 
+import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.ln
 import vn.projectb.vietnamese.VietnameseText
@@ -51,6 +52,14 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
             }
             // Từ hay đi sau từ trước có thể hiếm hơn mọi từ lọt vào CANDIDATES (chúng t → tôi): xét cả hàng bigram.
             dict.forEachNext(prevId) { id, _ -> if (matches(dict, id, prefixes, typed, typedKey, match)) offer(id) }
+            // Gõ sai dấu (cuả, tòan, đuợc) thì chữ gõ không phải từ nào: đưa các từ cùng khoá không dấu lên để chọn.
+            if (match != Match.TONELESS && dict.idOf(typed) < 0) dict.idsWithKey(typedKey).forEach(offer)
+        }
+        // Tên tiếng Việt gõ không dấu khi đang ở tiếng Anh (Anh, Minh): chữ gõ đứng đầu, không nhường cho Anheuser, Minhaj.
+        if (language == Language.EN && typed.length >= MIN_CORRECT_LENGTH && typed.all { it < '\u0080' } &&
+            vietnamese?.hasTonelessKey(typed) == true
+        ) {
+            pool.offer(typed, SuggestionKind.TYPED, NAME_SCORE)
         }
         // Chữ đang gõ đã là một từ (có hoặc không dấu) thì không cần sửa: hoc → học chứ không → hoa.
         if (typed.length >= MIN_CORRECT_LENGTH && dictionaries.none { it.idOf(typed) >= 0 } && !isKnownWord(typed, typedKey, language, dictionaries)) {
@@ -62,9 +71,12 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
                 }
             }
         }
-        for (word in user.completions(raw, CANDIDATES)) {
-            val key = canonical(word)
-            pool.offer(key, typed, USER_BASE + userBoost(prev, key))
+        // Từ học lưu kiểu dấu cũ: "hoà" (kiểu mới) khớp hòa qua dạng chuẩn, khớp hoàn qua chữ gõ nguyên văn.
+        for (prefix in prefixes) {
+            for (word in user.completions(prefix, CANDIDATES)) {
+                val key = canonical(word)
+                pool.offer(key, typed, USER_BASE + userBoost(prev, key))
+            }
         }
         val ranked = pool.ranked().take(MAX_SUGGESTIONS).map {
             it.copy(text = if (it.kind == SuggestionKind.TYPED) composing else CasePattern.apply(composing, styled(it.text)))
@@ -75,8 +87,9 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
     }
 
     /**
-     * Chữ thay cho [typed] khi chốt bằng dấu cách/dấu câu, hoặc null nếu không đủ chắc. Chế độ tiếng Việt chỉ sửa theo
-     * từ điển tiếng Việt: sửa theo tiếng Anh ở đây sẽ phá chữ viết tắt kiểu "hok", "mik" thành "how", "mix".
+     * Chữ thay cho [typed] khi chốt bằng dấu cách/dấu câu, hoặc null nếu không đủ chắc. Chỉ trả đúng từ đang đứng đầu
+     * thanh gợi ý, để chữ được chèn không bao giờ là chữ người dùng chưa thấy. Chế độ tiếng Việt chỉ sửa theo từ điển
+     * tiếng Việt: sửa theo tiếng Anh ở đây sẽ phá chữ viết tắt kiểu "hok", "mik" thành "how", "mix".
      */
     fun autocorrect(previousWord: String?, typed: String, language: Language): String? {
         if (typed.length !in MIN_CORRECT_LENGTH..MAX_CORRECT_LENGTH) return null
@@ -85,26 +98,61 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         val word = canonical(lower)
         val dict = (if (language == Language.VI) vietnamese else english) ?: return null
         if (dict.idOf(word) >= 0 || user.isKnown(lower) || user.isKnown(word)) return null
+        val key = Toneless.key(word)
         when (language) {
             Language.VI -> {
                 // Bộ gõ để nguyên phím thô (link, team, hok, ntn): gõ toàn chữ không dấu khi bật Telex/VNI là cố ý.
                 if (word.all { it < '\u0080' }) return null
-                if ((english?.idOf(word) ?: -1) >= 0) return null
                 // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
                 if (VietnameseText.isSyllable(word)) return null
+                // Chưa có dấu thanh mà các dấu phụ đã gõ là phần đầu của một từ (đươ → được): người dùng đang gõ dở,
+                // Telex/VNI gõ dấu thanh sau cùng. Sửa lúc này sẽ bỏ mất dấu đã gõ (đươ → đưa).
+                if (Toneless.toneOf(word) == null && dict.strippedMatches(word, 1).isNotEmpty()) return null
             }
-            // Tên tiếng Việt gõ không dấu (Anh, Linh, Duc) không được thành And, Line, Due.
-            Language.EN -> if (vietnamese?.hasTonelessKey(word) == true) return null
+            Language.EN -> {
+                if (lower in EN_SLANG) return null
+                // Tên tiếng Việt gõ không dấu (Anh, Linh, Duc) không được thành And, Line, Due.
+                if (vietnamese?.hasTonelessKey(word) == true) return null
+            }
         }
-        // Chỉ thiếu dấu so với một từ có trong từ điển (hoc → học): thêm dấu chỉ là gợi ý. Cũng không sửa sang từ
-        // khác cách một lỗi gõ (hoc → hoa) vì người gõ gần như chắc muốn chính từ có dấu kia.
-        if (dict.hasTonelessKey(Toneless.key(word))) return null
-        val ranked = corrections(word, previousWord?.let { canonical(it.lowercase(Locale.ROOT)) }, dict)
-        val best = ranked.firstOrNull() ?: return null
-        val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
-        if (best.weight < MIN_CORRECTION_COUNT || best.weight < DOMINANCE * runnerUp) return null
+        val prev = previousWord?.let { canonical(it.lowercase(Locale.ROOT)) }
+        val best = if (dict.hasTonelessKey(key)) {
+            // Chỉ thiếu dấu so với một từ (hoc → học) thì thêm dấu chỉ là gợi ý; sai chỗ dấu (cuả, tòan) thì sửa sang
+            // từ cùng khoá, cùng dấu thanh, giữ dấu phụ đã gõ. Không sửa sang từ khác cách một lỗi gõ (hoc → hoa).
+            if (language != Language.VI) return null
+            sameKeyFix(word, key, dict) ?: return null
+        } else {
+            val ranked = corrections(word, prev, dict)
+            val first = ranked.firstOrNull() ?: return null
+            val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
+            if (first.weight < MIN_CORRECTION_COUNT || first.weight < DOMINANCE * runnerUp) return null
+            first
+        }
+        // Có từ bắt đầu bằng chữ đang gõ mà thông dụng ít nhất bằng từ sửa (sto → stock, story): có thể chỉ là gõ dở.
+        val bestFrequency = dict.frequency(dict.idOf(best.word))
+        if (dict.completions(word, 1).any { dict.frequency(it) >= bestFrequency }) return null
+        val shown = suggest(previousWord, typed, language).firstOrNull() ?: return null
+        if (shown.kind == SuggestionKind.TYPED || canonical(shown.text.lowercase(Locale.ROOT)) != best.word) return null
         return CasePattern.apply(typed, styled(best.word))
     }
+
+    /** Từ cùng khoá không dấu với [word], cùng dấu thanh và giữ mọi dấu phụ đã gõ (cuả → của, đuợc → được). */
+    private fun sameKeyFix(word: String, key: String, dict: Dictionary): Candidate? {
+        val tone = Toneless.toneOf(word)
+        val bare = Toneless.stripTones(word)
+        val ranked = dict.idsWithKey(key)
+            .map(dict::word)
+            .filter { Toneless.toneOf(it) == tone && keepsMarks(bare, Toneless.stripTones(it)) && !isBlocked(it) }
+            .map { Candidate(it, dict.approxCount(dict.idOf(it))) }
+            .sortedByDescending { it.weight }
+        val best = ranked.firstOrNull() ?: return null
+        val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
+        return best.takeIf { it.weight >= MIN_CORRECTION_COUNT && it.weight >= DOMINANCE * runnerUp }
+    }
+
+    /** Mỗi chữ có dấu phụ trong [typed] vẫn còn ở cùng chỗ trong [candidate] (cho đổi ô ↔ ơ, â ↔ ă: cùng phím). */
+    private fun keepsMarks(typed: String, candidate: String): Boolean =
+        typed.length == candidate.length && typed.indices.all { i -> typed[i] !in MARKED || isSameKeyMark(typed[i], candidate[i]) }
 
     private enum class Match { TONELESS, STRIPPED, EXACT }
 
@@ -113,16 +161,20 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
     /** Ứng viên cách [typed] một lỗi gõ trong [dict], trọng số giảm dần. */
     private fun corrections(typed: String, prev: String?, dict: Dictionary): List<Candidate> {
         val prevId = prev?.let(dict::idOf) ?: -1
-        val typedKey = Toneless.key(typed)
-        val typedTone = Toneless.toneOf(typed)
+        // Sinh lỗi gõ từ dạng kiểu cũ như từ điển: hoàa (kiểu mới) → hòaa → hòa; xoá chữ a cuối của hoàa thì ra hoàn.
+        val source = oldStyleVariant(typed)
+        val typedKey = Toneless.key(source)
+        val typedTone = Toneless.toneOf(source)
         val best = HashMap<String, Double>()
-        for (edit in Edits.distanceOne(typed, dict.alphabet)) {
-            val id = dict.idOf(edit.text)
-            if (id < 0 || isBlocked(edit.text)) continue
+        for (edit in Edits.distanceOne(source, dict.alphabet)) {
+            if (dropsMark(edit)) continue
+            val text = if (mayBeNewStyle(edit.text)) canonical(edit.text) else edit.text
+            val id = dict.idOf(text)
+            if (id < 0 || isBlocked(text)) continue
             // Chỉ khác dấu (khong → không) thì chỉ gợi ý, không bao giờ tự sửa.
-            if (Toneless.key(edit.text) == typedKey) continue
+            if (Toneless.key(text) == typedKey) continue
             // Dấu thanh người dùng đã gõ là chủ ý: kái → cái được, kái → khi thì không.
-            if (typedTone != null && Toneless.toneOf(edit.text) != typedTone) continue
+            if (typedTone != null && Toneless.toneOf(text) != typedTone) continue
             var weight = dict.approxCount(id)
             if (edit.adjacentSubstitution) weight *= ADJACENT_BONUS
             // Đảo hai chữ (wnat → want), thiếu dấu nháy (youre → you're) và viết k thay c (kái → cái) hay gặp hơn
@@ -131,9 +183,51 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
             if (edit.apostropheInsertion) weight *= APOSTROPHE_BONUS
             if (edit.sameSound && dict === vietnamese) weight *= SAME_SOUND_BONUS
             if (prevId >= 0) weight *= 1.0 + dict.bigramScore(prevId, id) / BIGRAM_DIVISOR
-            if (weight > (best[edit.text] ?: 0.0)) best[edit.text] = weight
+            if (weight > (best[text] ?: 0.0)) best[text] = weight
         }
         return best.map { Candidate(it.key, it.value) }.sortedWith(compareByDescending<Candidate> { it.weight }.thenBy { it.word })
+    }
+
+    /**
+     * Dấu phụ đã gõ (â ă ê ô ơ ư đ) là chủ ý như dấu thanh: không xoá, không thay bằng chữ khác. Chỉ cho đổi sang chữ
+     * cùng phím cùng dấu phụ khác (ô ↔ ơ, â ↔ ă) hoặc cùng chữ khác dấu thanh.
+     */
+    private fun dropsMark(edit: Edit): Boolean {
+        val removed = edit.removed?.let { Toneless.stripTones(it.toString())[0] } ?: return false
+        if (removed !in MARKED) return false
+        val added = edit.added?.let { Toneless.stripTones(it.toString())[0] } ?: return true
+        return !isSameKeyMark(removed, added)
+    }
+
+    private fun isSameKeyMark(typed: Char, other: Char): Boolean =
+        typed == other || SIBLING_MARKS.any { typed in it && other in it }
+
+    /** Có thể là dấu đặt kiểu mới: oà, oé, uỳ... Chỉ những chữ này mới cần đổi về kiểu cũ trước khi tra từ điển. */
+    private fun mayBeNewStyle(text: String): Boolean {
+        for (i in 1 until text.length) {
+            val base = NEW_STYLE_TONED[text[i]] ?: continue
+            if ((base == 'y' && text[i - 1] == 'u') || (base != 'y' && text[i - 1] == 'o')) return true
+        }
+        return false
+    }
+
+    /**
+     * [typed] gõ kiểu mới mà thừa một chữ (hoàa, khoẻe, thuỷy, tuỳy) không phải âm tiết nên không đổi kiểu được: dời
+     * dấu từ a, e (sau o) hay y (sau u) lên o, u khi sau đó là hết chữ hoặc chính chữ ấy gõ lặp. Có phụ âm cuối (hoàn)
+     * thì kiểu cũ cũng đặt dấu như thế, giữ nguyên; qu + y (quý) là âm đệm nên cũng giữ nguyên.
+     */
+    private fun oldStyleVariant(typed: String): String {
+        for (i in 1 until typed.length) {
+            val base = NEW_STYLE_TONED[typed[i]] ?: continue
+            val glide = typed[i - 1]
+            if (!(base == 'y' && glide == 'u') && !(base != 'y' && glide == 'o')) continue
+            if (i >= 2 && (typed[i - 2] in VOWELS || typed[i - 2] == 'q')) continue
+            if (i + 1 < typed.length && typed[i + 1] != base) continue
+            val tone = Toneless.toneOf(typed[i].toString()) ?: continue
+            val toned = Normalizer.normalize("$glide$tone", Normalizer.Form.NFC)
+            return typed.substring(0, i - 1) + toned + base + typed.substring(i + 1)
+        }
+        return typed
     }
 
     private fun predictNext(prev: String?, dictionaries: List<Dictionary>): List<Suggestion> {
@@ -147,7 +241,7 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
                 pool.offer(word, SuggestionKind.NEXT, W_BIGRAM * bigram / 255.0 + W_NEXT_FREQ * dict.frequency(id) / 255.0 + userBoost(prev, word))
             }
         }
-        for (word in user.nextWords(styled(prev), CANDIDATES)) {
+        for (word in user.nextWords(prev, CANDIDATES)) {
             val key = canonical(word)
             pool.offer(key, SuggestionKind.NEXT, USER_BASE + userBoost(prev, key))
         }
@@ -211,13 +305,13 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         return dict.frequency(id) / 255.0 + W_BIGRAM * bigram / 255.0 + userBoost(prev, canonical(dict.word(id)))
     }
 
-    /** Dữ liệu học lưu chữ đúng như người dùng gõ, tức theo kiểu dấu của họ. */
+    /** Dữ liệu học lưu theo dạng chuẩn ([UserStore.normalize]) như từ điển, nên tra thẳng bằng dạng chuẩn. */
     private fun userBoost(prev: String?, word: String): Double {
-        val styledWord = styled(word)
-        val pair = prev?.let { user.bigramCount(styled(it), styledWord) } ?: 0
-        return W_USER * ln(1.0 + user.unigramCount(styledWord)) + W_USER_BIGRAM * ln(1.0 + pair)
+        val pair = prev?.let { user.bigramCount(it, word) } ?: 0
+        return W_USER * ln(1.0 + user.unigramCount(word)) + W_USER_BIGRAM * ln(1.0 + pair)
     }
 
+    // Kho lưu theo kiểu nào cũng chặn được: dữ liệu cũ có thể đã lưu chữ kiểu mới.
     private fun isBlocked(word: String): Boolean = user.isBlocked(word) || (newToneStyle && user.isBlocked(styled(word)))
 
     /** Dạng lưu trong từ điển: dấu đặt kiểu cũ. */
@@ -264,11 +358,27 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         const val DOMINANCE = 4.0
         const val ADJACENT_BONUS = 2.0
         const val TRANSPOSE_BONUS = 6.0
-        const val APOSTROPHE_BONUS = 20.0
+        const val APOSTROPHE_BONUS = 50.0
         const val SAME_SOUND_BONUS = 4.0
         const val BIGRAM_DIVISOR = 128.0
         const val CORRECTIONS_SHOWN = 2
         const val CORRECTION_FACTOR = 0.9
         const val CORRECTION_FACTOR_WITH_COMPLETIONS = 0.5
+
+        // Cao hơn mọi điểm từ điển (tần suất + bigram + dữ liệu học đều dưới 10).
+        const val NAME_SCORE = 10.0
+
+        const val MARKED = "âăêôơưđ"
+        val SIBLING_MARKS = listOf("ôơ", "âă")
+        const val VOWELS = "aăâeêioôơuưy"
+
+        /** Chữ a, e, y có dấu thanh → chữ gốc: chỗ kiểu mới đặt dấu trong oa, oe, uy. */
+        val NEW_STYLE_TONED: Map<Char, Char> = "áàảãạéèẻẽẹýỳỷỹỵ".associateWith { Toneless.key(it.toString())[0] }
+
+        // Chữ tiếng Anh thân mật hay gõ tắt: đúng ý người gõ, không phải lỗi (pls → plus, hehe → here).
+        val EN_SLANG = setOf(
+            "pls", "plz", "hehe", "haha", "hows", "lol", "lmao", "omg", "btw", "idk", "imo", "tbh", "thx", "brb",
+            "gonna", "wanna", "gotta", "kinda", "yep", "yup", "nope", "nah", "hmm", "ugh", "cuz", "tho",
+        )
     }
 }

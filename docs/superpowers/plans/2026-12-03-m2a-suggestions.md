@@ -112,6 +112,7 @@ Từ ghép tiếng Việt (`Việt Nam`, `học sinh`) không lưu thành mục 
 **Files:**
 - Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/SyllableValidator.kt` (thêm `isComplete`, `initialFits`; tách dấu thanh cho âm tắc lúc gõ và khi đã viết xong)
 - Create: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/VietnameseText.kt`
+- Modify: `android/core/vietnamese/src/main/kotlin/vn/projectb/vietnamese/Encoder.kt` (Telex gõ lặp o để huỷ dấu mũ: boong → booong)
 - Test: `android/core/vietnamese/src/test/kotlin/vn/projectb/vietnamese/VietnameseTextTest.kt`
 
 **Phụ thuộc:** không. Song song được với Task 2 (khác file trong cùng module), 3, 13, 14, 15.
@@ -167,6 +168,15 @@ class VietnameseTextTest {
         assertEquals("d9c", VietnameseText.encodeKeys("đc", InputMethod.VNI))
         assertEquals("khoong", VietnameseText.encodeKeys("không", InputMethod.TELEX))
         assertEquals("sddt", VietnameseText.encodeKeys("sđt", InputMethod.TELEX))
+        // oo gõ thẳng thành ô nên chữ o thứ hai phải gõ lặp để huỷ dấu mũ.
+        assertEquals("booong", VietnameseText.encodeKeys("boong", InputMethod.TELEX))
+        assertEquals("ngoeoof", VietnameseText.encodeKeys("ngoèo", InputMethod.TELEX))
+        assertEquals("boong", VietnameseText.encodeKeys("boong", InputMethod.VNI))
+        for (word in listOf("boong", "ngoèo", "moóc", "xoong")) {
+            val engine = VietnameseEngine()
+            VietnameseText.encodeKeys(word, InputMethod.TELEX).forEach { engine.type(it) }
+            assertEquals(word, engine.finishWord())
+        }
     }
 }
 ```
@@ -254,6 +264,31 @@ object VietnameseText {
     // nghiêng, nghiệp: âm tiết dài nhất có 7 chữ cái.
     private const val MAX_SYLLABLE_LENGTH = 7
 }
+```
+
+- [ ] **Step 4b: `Encoder.kt` gõ lặp o khi cần**
+
+Telex biến `oo` thành ô, nên `encodeKeys("boong")` kiểu M1 (`boong`) gõ lại ra `bông`. Gõ thêm một o huỷ dấu mũ và để lại chữ o. Thay hàm `encode` bằng:
+
+```kotlin
+    fun encode(text: String, method: InputMethod): List<Char> {
+        val keys = mutableListOf<Char>()
+        var tone = Tone.NONE
+        val vowelRun = StringBuilder()
+        for (c in text) {
+            val (letter, letterTone) = VietChars.decompose(c)
+            if (letterTone != Tone.NONE) tone = letterTone
+            val key = if (letter.upper) letter.base.uppercaseChar() else letter.base
+            keys += key
+            // Telex: o gõ khi trong cụm nguyên âm đã có o sẽ thành dấu mũ cho chữ o trước (boong → bông, ngoeo → ngôe).
+            // Gõ o lần nữa huỷ dấu mũ và để lại chữ o. Tiếng Việt không có aa, ee nên không cần cho a, e.
+            if (method == InputMethod.TELEX && letter.mark == Mark.NONE && letter.base == 'o' && 'o' in vowelRun) keys += key
+            keys += markKeys(letter, method).toList()
+            if (letter.isVowel) vowelRun.append(letter.base) else vowelRun.setLength(0)
+        }
+        if (tone != Tone.NONE) keys += toneKeys(method)[tone.ordinal - 1]
+        return keys
+    }
 ```
 
 - [ ] **Step 5: Chạy test, xác nhận pass**
@@ -1325,6 +1360,27 @@ class InMemoryUserStoreTest {
         assertFalse(store.isKnown("grab"))
         assertFalse(store.isBlocked("xyz"))
     }
+
+    @Test
+    fun learnedWordsUseTheDictionaryToneStyle() {
+        val store = InMemoryUserStore()
+        store.record(null, "hoà")
+        store.record(null, "hòa")
+        assertEquals(2, store.unigramCount("hòa"))
+        assertEquals(2, store.unigramCount("hoà"))
+        assertEquals(listOf("hòa"), store.completions("hò", 5))
+        repeat(2) { store.record(null, "hoàn") }
+        // Tiền tố kiểu mới "hoà" vẫn là phần đầu của "hoàn".
+        assertTrue("hoàn" in store.completions("hoà", 5))
+    }
+
+    @Test
+    fun snapshotMergesBothToneStyles() {
+        val store = InMemoryUserStore()
+        store.load(UserSnapshot(unigrams = mapOf("hoà" to 2, "hòa" to 3), bigrams = mapOf(("hoà" to "bình") to 1, ("hòa" to "bình") to 2)))
+        assertEquals(5, store.unigramCount("hòa"))
+        assertEquals(3, store.bigramCount("hoà", "bình"))
+    }
 }
 ```
 
@@ -1340,6 +1396,7 @@ package vn.projectb.suggest
 
 import java.text.Normalizer
 import java.util.Locale
+import vn.projectb.vietnamese.VietnameseText
 
 /** Dữ liệu học từ người dùng. Từ được đưa về dạng [normalize] trước khi lưu và tra. Chỉ gọi từ luồng chính của IME. */
 interface UserStore {
@@ -1372,8 +1429,14 @@ interface UserStore {
         // Gõ một lần có thể là lỗi gõ; từ lần thứ hai mới coi là từ của người dùng.
         const val LEARNED_MIN = 2
 
-        /** NFC rồi chữ thường: chữ dán vào ở dạng tách dấu (NFD) vẫn là cùng một từ với chữ gõ ra. */
-        fun normalize(word: String): String = Normalizer.normalize(word, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+        /**
+         * NFC, chữ thường, dấu đặt kiểu cũ như từ điển (hoà → hòa): chữ dán vào ở dạng tách dấu (NFD) hay gõ theo kiểu
+         * đặt dấu khác vẫn là cùng một từ, nên đổi cài đặt kiểu dấu không làm mất từ đã học.
+         */
+        fun normalize(word: String): String = VietnameseText.withToneStyle(normalizePrefix(word), newStyle = false)
+
+        /** Như [normalize] nhưng giữ chỗ đặt dấu: phần đầu "hoà" (kiểu mới) của "hoàn" không được thành "hòa". */
+        fun normalizePrefix(prefix: String): String = Normalizer.normalize(prefix, Normalizer.Form.NFC).lowercase(Locale.ROOT)
     }
 }
 
@@ -1401,8 +1464,11 @@ class InMemoryUserStore : UserStore {
 
     fun load(snapshot: UserSnapshot) {
         clearLearned()
-        snapshot.unigrams.forEach { (word, count) -> unigrams[norm(word)] = count }
-        snapshot.bigrams.forEach { (pair, count) -> bigrams.getOrPut(norm(pair.first)) { HashMap() }[norm(pair.second)] = count }
+        // Dữ liệu ghi trước khi chuẩn hoá kiểu dấu có thể có cả hoà lẫn hòa: cộng lại thành một từ.
+        snapshot.unigrams.forEach { (word, count) -> unigrams.merge(norm(word), count, Int::plus) }
+        snapshot.bigrams.forEach { (pair, count) ->
+            bigrams.getOrPut(norm(pair.first)) { HashMap() }.merge(norm(pair.second), count, Int::plus)
+        }
         snapshot.personal.mapTo(personal, ::norm)
         snapshot.blocked.mapTo(blocked, ::norm)
     }
@@ -1420,7 +1486,7 @@ class InMemoryUserStore : UserStore {
             .map { it.key }
 
     override fun completions(prefix: String, limit: Int): List<String> {
-        val start = norm(prefix)
+        val start = UserStore.normalizePrefix(prefix)
         if (start.isEmpty()) return emptyList()
         val end = start + Char.MAX_VALUE
         val learned = unigrams.subMap(start, end).filterValues { it >= UserStore.LEARNED_MIN }.keys
@@ -1655,6 +1721,17 @@ class SuggesterTest {
         val dict = dictOf(mapOf("for" to 60_000L, "work" to 4_700L, "world" to 4_000L, "or" to 30_000L))
         val s = Suggester().apply { english = dict }
         assertEquals(listOf("work", "world", "wor"), s.suggest(null, "wor", Language.EN).map { it.text })
+    }
+
+    @Test
+    fun learnedWordsFollowTheToneStyleSetting() {
+        val dict = dictOf(mapOf("hóa" to 900L, "học" to 800L, "hòa" to 10L))
+        val user = InMemoryUserStore()
+        repeat(30) { user.record(null, "hoà") }
+        val s = Suggester(user).apply { vietnamese = dict }
+        assertEquals("hòa", s.suggest(null, "ho", Language.VI).first().text)
+        s.newToneStyle = true
+        assertEquals("hoà", s.suggest(null, "ho", Language.VI).first().text)
     }
 
     @Test
@@ -2139,10 +2216,15 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
             }
             // Từ hay đi sau từ trước có thể hiếm hơn mọi từ lọt vào CANDIDATES (chúng t → tôi): xét cả hàng bigram.
             dict.forEachNext(prevId) { id, _ -> if (matches(dict, id, prefixes, typed, typedKey, match)) offer(id) }
+            // Gõ sai dấu (cuả, tòan, đuợc) thì chữ gõ không phải từ nào: đưa các từ cùng khoá không dấu lên để chọn.
+            if (match != Match.TONELESS && dict.idOf(typed) < 0) dict.idsWithKey(typedKey).forEach(offer)
         }
-        for (word in user.completions(raw, CANDIDATES)) {
-            val key = canonical(word)
-            pool.offer(key, typed, USER_BASE + userBoost(prev, key))
+        // Từ học lưu kiểu dấu cũ: "hoà" (kiểu mới) khớp hòa qua dạng chuẩn, khớp hoàn qua chữ gõ nguyên văn.
+        for (prefix in prefixes) {
+            for (word in user.completions(prefix, CANDIDATES)) {
+                val key = canonical(word)
+                pool.offer(key, typed, USER_BASE + userBoost(prev, key))
+            }
         }
         val ranked = pool.ranked().take(MAX_SUGGESTIONS).map {
             it.copy(text = if (it.kind == SuggestionKind.TYPED) composing else CasePattern.apply(composing, styled(it.text)))
@@ -2165,7 +2247,7 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
                 pool.offer(word, SuggestionKind.NEXT, W_BIGRAM * bigram / 255.0 + W_NEXT_FREQ * dict.frequency(id) / 255.0 + userBoost(prev, word))
             }
         }
-        for (word in user.nextWords(styled(prev), CANDIDATES)) {
+        for (word in user.nextWords(prev, CANDIDATES)) {
             val key = canonical(word)
             pool.offer(key, SuggestionKind.NEXT, USER_BASE + userBoost(prev, key))
         }
@@ -2216,13 +2298,13 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         return dict.frequency(id) / 255.0 + W_BIGRAM * bigram / 255.0 + userBoost(prev, canonical(dict.word(id)))
     }
 
-    /** Dữ liệu học lưu chữ đúng như người dùng gõ, tức theo kiểu dấu của họ. */
+    /** Dữ liệu học lưu theo dạng chuẩn ([UserStore.normalize]) như từ điển, nên tra thẳng bằng dạng chuẩn. */
     private fun userBoost(prev: String?, word: String): Double {
-        val styledWord = styled(word)
-        val pair = prev?.let { user.bigramCount(styled(it), styledWord) } ?: 0
-        return W_USER * ln(1.0 + user.unigramCount(styledWord)) + W_USER_BIGRAM * ln(1.0 + pair)
+        val pair = prev?.let { user.bigramCount(it, word) } ?: 0
+        return W_USER * ln(1.0 + user.unigramCount(word)) + W_USER_BIGRAM * ln(1.0 + pair)
     }
 
+    // Kho lưu theo kiểu nào cũng chặn được: dữ liệu cũ có thể đã lưu chữ kiểu mới.
     private fun isBlocked(word: String): Boolean = user.isBlocked(word) || (newToneStyle && user.isBlocked(styled(word)))
 
     /** Dạng lưu trong từ điển: dấu đặt kiểu cũ. */
@@ -2327,8 +2409,9 @@ class EditsTest {
     @Test
     fun marksAdjacentKeySubstitutions() {
         val edits = Edits.distanceOne("helo", alphabet)
-        assertTrue(Edit("help", true) in edits)
-        assertTrue(Edit("held", false) in edits)
+        assertTrue(edits.any { it.text == "help" && it.adjacentSubstitution && it.removed == 'o' && it.added == 'p' })
+        assertTrue(edits.any { it.text == "held" && !it.adjacentSubstitution })
+        assertTrue(edits.any { it.text == "hel" && it.removed == 'o' && it.added == null })
     }
 
     @Test
@@ -2409,8 +2492,14 @@ class AutocorrectTest {
 
     @Test
     fun accentOnlyDifferenceIsNeverAutocorrected() {
-        assertNull(suggester().autocorrect(null, "đuợc", Language.VI))
         assertNull(suggester().autocorrect(null, "khong", Language.VI))
+        assertNull(suggester().autocorrect(null, "đuoc", Language.VI))
+    }
+
+    @Test
+    fun misplacedMarkWithTheSameToneIsFixed() {
+        // Cùng dấu thanh, giữ dấu phụ đã gõ, chỉ thêm dấu còn thiếu: đuợc → được.
+        assertEquals("được", suggester().autocorrect(null, "đuợc", Language.VI))
     }
 
     @Test
@@ -2494,13 +2583,17 @@ internal data class Edit(
     val apostropheInsertion: Boolean = false,
     /** Thay bằng chữ cùng âm, chỉ khác chính tả tiếng Việt: k ↔ c, i ↔ y (kái → cái, kí → ký). */
     val sameSound: Boolean = false,
+    /** Chữ của từ gốc bị xoá hoặc bị thay; null với chèn và đổi chỗ. */
+    val removed: Char? = null,
+    /** Chữ được chèn hoặc thay vào; null với xoá và đổi chỗ. */
+    val added: Char? = null,
 )
 
 internal object Edits {
     /** Mọi chuỗi cách [word] đúng một thao tác Damerau: xoá, đổi chỗ hai chữ liền nhau, thay, chèn. */
     fun distanceOne(word: String, alphabet: CharArray): List<Edit> {
         val out = ArrayList<Edit>(word.length * alphabet.size * 2 + word.length * 2)
-        for (i in word.indices) out += Edit(word.removeRange(i, i + 1), false)
+        for (i in word.indices) out += Edit(word.removeRange(i, i + 1), false, removed = word[i])
         for (i in 0 until word.length - 1) {
             if (word[i] != word[i + 1]) out += Edit(swap(word, i), false, transposition = true)
         }
@@ -2511,12 +2604,14 @@ internal object Edits {
                         word.replaceRange(i, i + 1, c.toString()),
                         KeyboardAdjacency.isAdjacent(word[i], c),
                         sameSound = SameSound.isPair(word[i], c),
+                        removed = word[i],
+                        added = c,
                     )
                 }
             }
         }
         for (i in 0..word.length) {
-            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == '\'')
+            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == '\'', added = c)
         }
         return out
     }
@@ -2571,11 +2666,17 @@ internal object SameSound {
 
 - [ ] **Step 4: Sửa `Suggester.kt`**
 
-4a. (`import vn.projectb.vietnamese.VietnameseText` đã có từ Task 6.)
+4a. (`import vn.projectb.vietnamese.VietnameseText` đã có từ Task 6.) Thêm `import java.text.Normalizer` (dùng trong `oldStyleVariant`).
 
-4b. Trong `suggest`, ngay trước vòng `for (word in user.completions(raw, CANDIDATES)) {`, thêm:
+4b. Trong `suggest`, ngay trước dòng chú thích `// Từ học lưu kiểu dấu cũ` (vòng tra dữ liệu người dùng), thêm:
 
 ```kotlin
+        // Tên tiếng Việt gõ không dấu khi đang ở tiếng Anh (Anh, Minh): chữ gõ đứng đầu, không nhường cho Anheuser, Minhaj.
+        if (language == Language.EN && typed.length >= MIN_CORRECT_LENGTH && typed.all { it < '\u0080' } &&
+            vietnamese?.hasTonelessKey(typed) == true
+        ) {
+            pool.offer(typed, SuggestionKind.TYPED, NAME_SCORE)
+        }
         // Chữ đang gõ đã là một từ (có hoặc không dấu) thì không cần sửa: hoc → học chứ không → hoa.
         if (typed.length >= MIN_CORRECT_LENGTH && dictionaries.none { it.idOf(typed) >= 0 } && !isKnownWord(typed, typedKey, language, dictionaries)) {
             // Đang có từ bắt đầu bằng chữ gõ (wor → work, world) thì sửa một lỗi gõ (wor → for) ít khả năng hơn nhiều.
@@ -2588,12 +2689,13 @@ internal object SameSound {
         }
 ```
 
-4c. Thêm vào trong lớp `Suggester`: hàm `autocorrect` ngay sau hàm `suggest`, lớp `Candidate` và hàm `corrections` ngay sau `private enum class Match`, hàm `isKnownWord` ngay trước `exactBonus`:
+4c. Thêm vào trong lớp `Suggester`: hàm `autocorrect`, `sameKeyFix`, `keepsMarks` ngay sau hàm `suggest`; lớp `Candidate`, hàm `corrections`, `dropsMark`, `isSameKeyMark`, `mayBeNewStyle`, `oldStyleVariant` ngay sau `private enum class Match`; hàm `isKnownWord` ngay trước `exactBonus`:
 
 ```kotlin
     /**
-     * Chữ thay cho [typed] khi chốt bằng dấu cách/dấu câu, hoặc null nếu không đủ chắc. Chế độ tiếng Việt chỉ sửa theo
-     * từ điển tiếng Việt: sửa theo tiếng Anh ở đây sẽ phá chữ viết tắt kiểu "hok", "mik" thành "how", "mix".
+     * Chữ thay cho [typed] khi chốt bằng dấu cách/dấu câu, hoặc null nếu không đủ chắc. Chỉ trả đúng từ đang đứng đầu
+     * thanh gợi ý, để chữ được chèn không bao giờ là chữ người dùng chưa thấy. Chế độ tiếng Việt chỉ sửa theo từ điển
+     * tiếng Việt: sửa theo tiếng Anh ở đây sẽ phá chữ viết tắt kiểu "hok", "mik" thành "how", "mix".
      */
     fun autocorrect(previousWord: String?, typed: String, language: Language): String? {
         if (typed.length !in MIN_CORRECT_LENGTH..MAX_CORRECT_LENGTH) return null
@@ -2602,42 +2704,81 @@ internal object SameSound {
         val word = canonical(lower)
         val dict = (if (language == Language.VI) vietnamese else english) ?: return null
         if (dict.idOf(word) >= 0 || user.isKnown(lower) || user.isKnown(word)) return null
+        val key = Toneless.key(word)
         when (language) {
             Language.VI -> {
                 // Bộ gõ để nguyên phím thô (link, team, hok, ntn): gõ toàn chữ không dấu khi bật Telex/VNI là cố ý.
                 if (word.all { it < '\u0080' }) return null
-                if ((english?.idOf(word) ?: -1) >= 0) return null
                 // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
                 if (VietnameseText.isSyllable(word)) return null
+                // Chưa có dấu thanh mà các dấu phụ đã gõ là phần đầu của một từ (đươ → được): người dùng đang gõ dở,
+                // Telex/VNI gõ dấu thanh sau cùng. Sửa lúc này sẽ bỏ mất dấu đã gõ (đươ → đưa).
+                if (Toneless.toneOf(word) == null && dict.strippedMatches(word, 1).isNotEmpty()) return null
             }
-            // Tên tiếng Việt gõ không dấu (Anh, Linh, Duc) không được thành And, Line, Due.
-            Language.EN -> if (vietnamese?.hasTonelessKey(word) == true) return null
+            Language.EN -> {
+                if (lower in EN_SLANG) return null
+                // Tên tiếng Việt gõ không dấu (Anh, Linh, Duc) không được thành And, Line, Due.
+                if (vietnamese?.hasTonelessKey(word) == true) return null
+            }
         }
-        // Chỉ thiếu dấu so với một từ có trong từ điển (hoc → học): thêm dấu chỉ là gợi ý. Cũng không sửa sang từ
-        // khác cách một lỗi gõ (hoc → hoa) vì người gõ gần như chắc muốn chính từ có dấu kia.
-        if (dict.hasTonelessKey(Toneless.key(word))) return null
-        val ranked = corrections(word, previousWord?.let { canonical(it.lowercase(Locale.ROOT)) }, dict)
-        val best = ranked.firstOrNull() ?: return null
-        val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
-        if (best.weight < MIN_CORRECTION_COUNT || best.weight < DOMINANCE * runnerUp) return null
+        val prev = previousWord?.let { canonical(it.lowercase(Locale.ROOT)) }
+        val best = if (dict.hasTonelessKey(key)) {
+            // Chỉ thiếu dấu so với một từ (hoc → học) thì thêm dấu chỉ là gợi ý; sai chỗ dấu (cuả, tòan) thì sửa sang
+            // từ cùng khoá, cùng dấu thanh, giữ dấu phụ đã gõ. Không sửa sang từ khác cách một lỗi gõ (hoc → hoa).
+            if (language != Language.VI) return null
+            sameKeyFix(word, key, dict) ?: return null
+        } else {
+            val ranked = corrections(word, prev, dict)
+            val first = ranked.firstOrNull() ?: return null
+            val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
+            if (first.weight < MIN_CORRECTION_COUNT || first.weight < DOMINANCE * runnerUp) return null
+            first
+        }
+        // Có từ bắt đầu bằng chữ đang gõ mà thông dụng ít nhất bằng từ sửa (sto → stock, story): có thể chỉ là gõ dở.
+        val bestFrequency = dict.frequency(dict.idOf(best.word))
+        if (dict.completions(word, 1).any { dict.frequency(it) >= bestFrequency }) return null
+        val shown = suggest(previousWord, typed, language).firstOrNull() ?: return null
+        if (shown.kind == SuggestionKind.TYPED || canonical(shown.text.lowercase(Locale.ROOT)) != best.word) return null
         return CasePattern.apply(typed, styled(best.word))
     }
+
+    /** Từ cùng khoá không dấu với [word], cùng dấu thanh và giữ mọi dấu phụ đã gõ (cuả → của, đuợc → được). */
+    private fun sameKeyFix(word: String, key: String, dict: Dictionary): Candidate? {
+        val tone = Toneless.toneOf(word)
+        val bare = Toneless.stripTones(word)
+        val ranked = dict.idsWithKey(key)
+            .map(dict::word)
+            .filter { Toneless.toneOf(it) == tone && keepsMarks(bare, Toneless.stripTones(it)) && !isBlocked(it) }
+            .map { Candidate(it, dict.approxCount(dict.idOf(it))) }
+            .sortedByDescending { it.weight }
+        val best = ranked.firstOrNull() ?: return null
+        val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
+        return best.takeIf { it.weight >= MIN_CORRECTION_COUNT && it.weight >= DOMINANCE * runnerUp }
+    }
+
+    /** Mỗi chữ có dấu phụ trong [typed] vẫn còn ở cùng chỗ trong [candidate] (cho đổi ô ↔ ơ, â ↔ ă: cùng phím). */
+    private fun keepsMarks(typed: String, candidate: String): Boolean =
+        typed.length == candidate.length && typed.indices.all { i -> typed[i] !in MARKED || isSameKeyMark(typed[i], candidate[i]) }
 
     private class Candidate(val word: String, val weight: Double)
 
     /** Ứng viên cách [typed] một lỗi gõ trong [dict], trọng số giảm dần. */
     private fun corrections(typed: String, prev: String?, dict: Dictionary): List<Candidate> {
         val prevId = prev?.let(dict::idOf) ?: -1
-        val typedKey = Toneless.key(typed)
-        val typedTone = Toneless.toneOf(typed)
+        // Sinh lỗi gõ từ dạng kiểu cũ như từ điển: hoàa (kiểu mới) → hòaa → hòa; xoá chữ a cuối của hoàa thì ra hoàn.
+        val source = oldStyleVariant(typed)
+        val typedKey = Toneless.key(source)
+        val typedTone = Toneless.toneOf(source)
         val best = HashMap<String, Double>()
-        for (edit in Edits.distanceOne(typed, dict.alphabet)) {
-            val id = dict.idOf(edit.text)
-            if (id < 0 || isBlocked(edit.text)) continue
+        for (edit in Edits.distanceOne(source, dict.alphabet)) {
+            if (dropsMark(edit)) continue
+            val text = if (mayBeNewStyle(edit.text)) canonical(edit.text) else edit.text
+            val id = dict.idOf(text)
+            if (id < 0 || isBlocked(text)) continue
             // Chỉ khác dấu (khong → không) thì chỉ gợi ý, không bao giờ tự sửa.
-            if (Toneless.key(edit.text) == typedKey) continue
+            if (Toneless.key(text) == typedKey) continue
             // Dấu thanh người dùng đã gõ là chủ ý: kái → cái được, kái → khi thì không.
-            if (typedTone != null && Toneless.toneOf(edit.text) != typedTone) continue
+            if (typedTone != null && Toneless.toneOf(text) != typedTone) continue
             var weight = dict.approxCount(id)
             if (edit.adjacentSubstitution) weight *= ADJACENT_BONUS
             // Đảo hai chữ (wnat → want), thiếu dấu nháy (youre → you're) và viết k thay c (kái → cái) hay gặp hơn
@@ -2646,9 +2787,51 @@ internal object SameSound {
             if (edit.apostropheInsertion) weight *= APOSTROPHE_BONUS
             if (edit.sameSound && dict === vietnamese) weight *= SAME_SOUND_BONUS
             if (prevId >= 0) weight *= 1.0 + dict.bigramScore(prevId, id) / BIGRAM_DIVISOR
-            if (weight > (best[edit.text] ?: 0.0)) best[edit.text] = weight
+            if (weight > (best[text] ?: 0.0)) best[text] = weight
         }
         return best.map { Candidate(it.key, it.value) }.sortedWith(compareByDescending<Candidate> { it.weight }.thenBy { it.word })
+    }
+
+    /**
+     * Dấu phụ đã gõ (â ă ê ô ơ ư đ) là chủ ý như dấu thanh: không xoá, không thay bằng chữ khác. Chỉ cho đổi sang chữ
+     * cùng phím cùng dấu phụ khác (ô ↔ ơ, â ↔ ă) hoặc cùng chữ khác dấu thanh.
+     */
+    private fun dropsMark(edit: Edit): Boolean {
+        val removed = edit.removed?.let { Toneless.stripTones(it.toString())[0] } ?: return false
+        if (removed !in MARKED) return false
+        val added = edit.added?.let { Toneless.stripTones(it.toString())[0] } ?: return true
+        return !isSameKeyMark(removed, added)
+    }
+
+    private fun isSameKeyMark(typed: Char, other: Char): Boolean =
+        typed == other || SIBLING_MARKS.any { typed in it && other in it }
+
+    /** Có thể là dấu đặt kiểu mới: oà, oé, uỳ... Chỉ những chữ này mới cần đổi về kiểu cũ trước khi tra từ điển. */
+    private fun mayBeNewStyle(text: String): Boolean {
+        for (i in 1 until text.length) {
+            val base = NEW_STYLE_TONED[text[i]] ?: continue
+            if ((base == 'y' && text[i - 1] == 'u') || (base != 'y' && text[i - 1] == 'o')) return true
+        }
+        return false
+    }
+
+    /**
+     * [typed] gõ kiểu mới mà thừa một chữ (hoàa, khoẻe, thuỷy, tuỳy) không phải âm tiết nên không đổi kiểu được: dời
+     * dấu từ a, e (sau o) hay y (sau u) lên o, u khi sau đó là hết chữ hoặc chính chữ ấy gõ lặp. Có phụ âm cuối (hoàn)
+     * thì kiểu cũ cũng đặt dấu như thế, giữ nguyên; qu + y (quý) là âm đệm nên cũng giữ nguyên.
+     */
+    private fun oldStyleVariant(typed: String): String {
+        for (i in 1 until typed.length) {
+            val base = NEW_STYLE_TONED[typed[i]] ?: continue
+            val glide = typed[i - 1]
+            if (!(base == 'y' && glide == 'u') && !(base != 'y' && glide == 'o')) continue
+            if (i >= 2 && (typed[i - 2] in VOWELS || typed[i - 2] == 'q')) continue
+            if (i + 1 < typed.length && typed[i + 1] != base) continue
+            val tone = Toneless.toneOf(typed[i].toString()) ?: continue
+            val toned = Normalizer.normalize("$glide$tone", Normalizer.Form.NFC)
+            return typed.substring(0, i - 1) + toned + base + typed.substring(i + 1)
+        }
+        return typed
     }
 
     /**
@@ -2674,12 +2857,28 @@ internal object SameSound {
         const val DOMINANCE = 4.0
         const val ADJACENT_BONUS = 2.0
         const val TRANSPOSE_BONUS = 6.0
-        const val APOSTROPHE_BONUS = 20.0
+        const val APOSTROPHE_BONUS = 50.0
         const val SAME_SOUND_BONUS = 4.0
         const val BIGRAM_DIVISOR = 128.0
         const val CORRECTIONS_SHOWN = 2
         const val CORRECTION_FACTOR = 0.9
         const val CORRECTION_FACTOR_WITH_COMPLETIONS = 0.5
+
+        // Cao hơn mọi điểm từ điển (tần suất + bigram + dữ liệu học đều dưới 10).
+        const val NAME_SCORE = 10.0
+
+        const val MARKED = "âăêôơưđ"
+        val SIBLING_MARKS = listOf("ôơ", "âă")
+        const val VOWELS = "aăâeêioôơuưy"
+
+        /** Chữ a, e, y có dấu thanh → chữ gốc: chỗ kiểu mới đặt dấu trong oa, oe, uy. */
+        val NEW_STYLE_TONED: Map<Char, Char> = "áàảãạéèẻẽẹýỳỷỹỵ".associateWith { Toneless.key(it.toString())[0] }
+
+        // Chữ tiếng Anh thân mật hay gõ tắt: đúng ý người gõ, không phải lỗi (pls → plus, hehe → here).
+        val EN_SLANG = setOf(
+            "pls", "plz", "hehe", "haha", "hows", "lol", "lmao", "omg", "btw", "idk", "imo", "tbh", "thx", "brb",
+            "gonna", "wanna", "gotta", "kinda", "yep", "yup", "nope", "nah", "hmm", "ugh", "cuz", "tho",
+        )
 ```
 
 - [ ] **Step 5: Chạy test, xác nhận pass**
@@ -2867,6 +3066,7 @@ cd "/e/Personal Project/ProjectB" && git add android/core/suggest && git commit 
 - Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/CorpusCounter.kt`
 - Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/Main.kt`
 - Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/SeedBigrams.kt`
+- Create: `android/tools/dictbuilder/src/main/kotlin/vn/projectb/dictbuilder/ApostropheForms.kt` (bỏ dont, cant... khi dạng có dấu nháy gặp nhiều hơn hẳn)
 - Create: `android/tools/dictbuilder/seed/vi-bigrams.tsv` (cặp từ hội thoại tự soạn)
 - Test: `android/tools/dictbuilder/src/test/kotlin/vn/projectb/dictbuilder/TokenizerTest.kt`
 - Test: `android/tools/dictbuilder/src/test/kotlin/vn/projectb/dictbuilder/CorpusCounterTest.kt`
@@ -3091,13 +3291,13 @@ class BuildDictionaryTest {
         val lines = (1..5).map { "Xin lỗi bạn." } + (1..2).map { "Cảm giác lạ." } + listOf("Cảm ơn.", "Chào bạn.")
         input.writeText(lines.mapIndexed { i, line -> "${i + 1}\t$line" }.joinToString("\n"), Charsets.UTF_8)
         val seed = tmp.newFile("seed.tsv")
-        seed.writeText("# cặp từ hội thoại\nxin\tchào\ncảm\tơn\ndạ\tvâng\n", Charsets.UTF_8)
+        seed.writeText("# cặp từ hội thoại\nxin\tchào\nxin\tphép\ncảm\tơn\ndạ\tvâng\n", Charsets.UTF_8)
         val output = File(tmp.root, "out/vi.dict")
         main(arrayOf("vi", input.path, output.path, seed.path))
         val dict = output.inputStream().use { Dictionary.load(it) }
         fun next(word: String) = dict.nextWords(dict.idOf(word), 5).map { dict.word(it.first) }
-        // Cặp tự soạn đứng ngang hoặc trên cặp mạnh nhất của từ trước trong kho văn bản.
-        assertEquals("chào", next("xin").first())
+        // Cặp tự soạn đầu tiên đứng trên cặp mạnh nhất của từ trước trong kho văn bản, cặp thứ hai đứng dưới nó.
+        assertEquals(listOf("chào", "lỗi", "phép"), next("xin"))
         assertEquals("ơn", next("cảm").first())
         // Từ chỉ có trong cặp tự soạn vẫn vào từ điển.
         assertEquals(listOf("vâng"), next("dạ"))
@@ -3110,6 +3310,46 @@ class BuildDictionaryTest {
         val error = runCatching { SeedBigrams.read(seed) }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException, error.toString())
         assertTrue("dòng 1" in error.message.orEmpty(), error.message)
+    }
+
+    @Test
+    fun seedFileRejectsMoreThanTwoPairsPerWord() {
+        val seed = tmp.newFile("many.tsv")
+        seed.writeText("có\tthể\ncó\tgì\ncó\tkhỏe\n", Charsets.UTF_8)
+        val error = runCatching { SeedBigrams.read(seed) }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException, error.toString())
+        assertTrue("dòng 3" in error.message.orEmpty(), error.message)
+    }
+
+    @Test
+    fun seedBoostDoesNotStackOnCorpusCounts() {
+        val counts = Counts(
+            unigrams = mapOf("có" to 100L, "thể" to 90L, "gì" to 50L, "khi" to 40L),
+            bigrams = mapOf(("có" to "thể") to 400L, ("có" to "gì") to 300L, ("có" to "khi") to 200L),
+        )
+        val merged = SeedBigrams.merge(counts, listOf("có" to "gì", "có" to "khi"), Limits.VI)
+        // Cặp đầu lên gấp bốn cặp mạnh nhất nhưng không vượt cặp mạnh nhất của cả kho; cặp thứ hai đã đủ cao thì giữ.
+        assertEquals(400L, merged.bigrams["có" to "gì"])
+        assertEquals(200L, merged.bigrams["có" to "khi"])
+        assertEquals(400L, merged.bigrams["có" to "thể"])
+    }
+
+    @Test
+    fun englishDropsBareFormsOfApostropheWords() {
+        val counts = Counts(
+            unigrams = mapOf(
+                "dont" to 10L, "don't" to 30L, "its" to 100L, "it's" to 250L, "cant" to 5L, "can't" to 14L, "go" to 50L,
+                "thats" to 2L, "that's" to 40L, "fridays" to 5L, "friday's" to 40L, "id" to 5L, "i'd" to 40L,
+            ),
+            bigrams = mapOf(("dont" to "go") to 3L, ("don't" to "go") to 9L, ("its" to "go") to 4L),
+        )
+        val kept = ApostropheForms.dropBareForms(counts)
+        // Đúng 3 lần thì bỏ; dưới 3 lần (its 2,5 lần, cant 2,8 lần) thì giữ. Sở hữu (friday's) và 'd không tính.
+        assertEquals(
+            setOf("don't", "its", "it's", "cant", "can't", "go", "that's", "fridays", "friday's", "id", "i'd"),
+            kept.unigrams.keys,
+        )
+        assertEquals(setOf("don't" to "go", "its" to "go"), kept.bigrams.keys)
     }
 
     @Test
@@ -3288,7 +3528,7 @@ class CorpusCounter {
 }
 ```
 
-- [ ] **Step 6: `Main.kt`, `SeedBigrams.kt`, `seed/vi-bigrams.tsv`**
+- [ ] **Step 6: `Main.kt`, `SeedBigrams.kt`, `ApostropheForms.kt`, `seed/vi-bigrams.tsv`**
 
 `Main.kt`:
 
@@ -3327,7 +3567,10 @@ fun main(args: Array<String>) {
         }
     }
     val limits = Limits.forLanguage(language)
-    val counts = SeedBigrams.merge(counter.prune(limits), seed, limits)
+    val merged = SeedBigrams.merge(counter.prune(limits), seed, limits)
+    val counts = if (language == Language.EN) ApostropheForms.dropBareForms(merged) else merged
+    val dropped = merged.unigrams.keys - counts.unigrams.keys
+    if (dropped.isNotEmpty()) println("Bỏ ${dropped.size} chữ thiếu dấu nháy: ${dropped.sorted().joinToString(" ")}")
     output.absoluteFile.parentFile?.mkdirs()
     output.outputStream().use { DictionaryWriter.write(counts.unigrams, counts.bigrams, it) }
     println("Đã đọc $lines câu, ${seed.size} cặp tự soạn: ${counts.unigrams.size} từ, ${counts.bigrams.size} bigram, ${output.length()} byte -> ${output.path}")
@@ -3347,10 +3590,14 @@ import vn.projectb.suggest.Language
  * tin tức nên thiếu những cặp hay gõ khi nhắn tin (xin chào, cảm ơn, dạ vâng); các cặp này được cộng thêm lúc dựng.
  */
 object SeedBigrams {
-    /** Ném [IllegalArgumentException] kèm số dòng nếu dòng sai dạng hoặc có chữ không phải âm tiết tiếng Việt. */
+    /**
+     * Ném [IllegalArgumentException] kèm số dòng nếu dòng sai dạng, có chữ không phải âm tiết tiếng Việt, hoặc một từ
+     * trước có quá [MAX_PER_PREV] cặp: thanh gợi ý chỉ có ba ô, cặp tự soạn không được chiếm hết chỗ của kho văn bản.
+     */
     fun read(file: File): List<Pair<String, String>> {
         val tokenizer = Tokenizer(Language.VI)
         val pairs = ArrayList<Pair<String, String>>()
+        val perPrev = HashMap<String, Int>()
         file.readLines(Charsets.UTF_8).forEachIndexed { index, line ->
             val text = line.trim()
             if (text.isEmpty() || text.startsWith("#")) return@forEachIndexed
@@ -3361,16 +3608,20 @@ object SeedBigrams {
                 tokenizer.runs(part).singleOrNull()?.singleOrNull()
                     ?: throw IllegalArgumentException("${file.name} dòng ${index + 1}: \"$part\" không phải âm tiết tiếng Việt")
             }
+            val count = perPrev.merge(words[0], 1, Int::plus)!!
+            require(count <= MAX_PER_PREV) { "${file.name} dòng ${index + 1}: \"${words[0]}\" đã có $MAX_PER_PREV cặp" }
             pairs += words[0] to words[1]
         }
         return pairs
     }
 
     /**
-     * Cộng [pairs] vào [counts]: mỗi cặp được thêm [BOOST] lần số lần của cặp mạnh nhất cùng từ trước (ít nhất
-     * [FLOOR]). Bigram lưu theo log nên gấp vài lần mới đủ thắng từ sau phổ biến hơn hẳn (cảm thấy so với cảm ơn) khi
-     * đoán từ tiếp theo. Không cặp nào vượt cặp mạnh nhất của cả kho văn bản: thang điểm bigram tính theo cặp lớn nhất,
-     * đẩy nó lên sẽ kéo điểm mọi cặp khác xuống. Từ chưa có trong từ điển được thêm với [Limits.minCount] lần.
+     * Nâng [pairs] trong [counts] theo thứ tự trong file: cặp đầu tiên của một từ trước lên [FIRST_FACTOR] lần cặp mạnh
+     * nhất cùng từ trước trong kho văn bản, ít nhất [FLOOR] (đứng đầu, thắng cảm thấy so với cảm ơn); cặp thứ hai lên
+     * [SECOND_FACTOR] lần (dưới cặp mạnh nhất của kho, để thanh gợi ý vẫn còn từ của kho văn bản). Không cộng dồn: cặp
+     * kho văn bản đã đếm cao hơn thì giữ nguyên. Không cặp nào vượt cặp mạnh nhất của cả kho văn bản: thang điểm bigram
+     * tính theo cặp lớn nhất, đẩy nó lên sẽ kéo điểm mọi cặp khác xuống. Từ chưa có trong từ điển được thêm với
+     * [Limits.minCount] lần.
      */
     fun merge(counts: Counts, pairs: List<Pair<String, String>>, limits: Limits): Counts {
         val unigrams = counts.unigrams.toMutableMap()
@@ -3382,16 +3633,67 @@ object SeedBigrams {
         for ((pair, count) in counts.bigrams) strongest.merge(pair.first, count, ::maxOf)
         val cap = maxOf(counts.bigrams.values.maxOrNull() ?: 0L, FLOOR)
         val bigrams = counts.bigrams.toMutableMap()
+        val rank = HashMap<String, Int>()
         for (pair in pairs) {
+            val reference = strongest[pair.first] ?: 0L
+            val target = if (rank.merge(pair.first, 1, Int::plus) == 1) {
+                maxOf((FIRST_FACTOR * reference).toLong(), FLOOR)
+            } else {
+                // Không có sàn [FLOOR] ở đây: từ trước ít gặp thì sàn sẽ đẩy cặp thứ hai lên trên cặp của kho văn bản.
+                maxOf((SECOND_FACTOR * (if (reference > 0) reference else FLOOR)).toLong(), 1L)
+            }
             val existing = counts.bigrams[pair] ?: 0L
-            val boost = maxOf(BOOST * (strongest[pair.first] ?: 0L), FLOOR)
-            bigrams[pair] = maxOf(existing, minOf(existing + boost, cap))
+            bigrams[pair] = maxOf(existing, minOf(target, cap))
         }
         return Counts(unigrams, bigrams)
     }
 
-    private const val BOOST = 3L
+    const val MAX_PER_PREV = 2
+    private const val FIRST_FACTOR = 4.0
+    private const val SECOND_FACTOR = 0.5
     private const val FLOOR = 100L
+}
+```
+
+`ApostropheForms.kt`:
+
+```kotlin
+package vn.projectb.dictbuilder
+
+/**
+ * Tin tức tiếng Anh vẫn có "dont", "cant", "thats" (lỗi gõ, chữ trong tên riêng): để trong từ điển thì gõ thiếu dấu
+ * nháy không được tự sửa thành "don't". Bỏ chữ không dấu nháy khi dạng rút gọn có dấu nháy gặp nhiều hơn hẳn; chữ thật
+ * sự là một từ (its, were, well) gặp nhiều ngang hoặc hơn dạng có dấu nháy nên được giữ.
+ */
+object ApostropheForms {
+    const val DEFAULT_RATIO = 3
+
+    // Chỉ các dạng rút gọn. 's sau danh từ là sở hữu (friday's, america's): dạng bỏ dấu nháy là số nhiều có thật
+    // (fridays, americas), nên 's chỉ xét sau đại từ. 'd bỏ qua vì id, wed, shed là từ có thật.
+    private val SUFFIXES = listOf("n't", "'re", "'ve", "'ll", "'m")
+    private val S_BASES = setOf(
+        "that", "it", "he", "she", "let", "what", "there", "here", "who", "where", "how", "when", "why", "this",
+        "everyone", "someone", "somebody", "nobody",
+    )
+
+    /** [counts] bỏ mọi chữ không có dấu nháy mà dạng rút gọn gặp ít nhất [ratio] lần nhiều hơn, cùng các cặp chứa nó. */
+    fun dropBareForms(counts: Counts, ratio: Int = DEFAULT_RATIO): Counts {
+        val contracted = HashMap<String, Long>()
+        for ((word, count) in counts.unigrams) {
+            if (isContraction(word)) contracted.merge(word.replace("'", ""), count, ::maxOf)
+        }
+        val dropped = counts.unigrams.filter { (word, count) ->
+            '\'' !in word && (contracted[word] ?: 0L) >= ratio * count
+        }.keys
+        if (dropped.isEmpty()) return counts
+        return Counts(
+            counts.unigrams - dropped,
+            counts.bigrams.filterKeys { it.first !in dropped && it.second !in dropped },
+        )
+    }
+
+    private fun isContraction(word: String): Boolean =
+        SUFFIXES.any { word.endsWith(it) } || (word.endsWith("'s") && word.dropLast(2) in S_BASES)
 }
 ```
 
@@ -3399,32 +3701,23 @@ object SeedBigrams {
 
 ```text
 # Cặp từ hội thoại tự soạn cho vi.dict (dữ liệu của ProjectB, không chép từ nguồn nào).
-# Kho Leipzig là tin tức nên thiếu các cặp hay gõ khi nhắn tin. Lúc dựng, mỗi cặp được cộng thêm số lần của
-# cặp mạnh nhất cùng từ trước (xem SeedBigrams.merge), nên đứng đầu hoặc gần đầu khi đoán từ tiếp theo.
+# Kho Leipzig là tin tức nên thiếu các cặp hay gõ khi nhắn tin. Lúc dựng, cặp đầu tiên của một từ trước được nâng
+# lên trên cặp mạnh nhất của kho, cặp thứ hai xuống dưới nó (xem SeedBigrams.merge). Tối đa hai cặp mỗi từ trước,
+# theo thứ tự ưu tiên trong file, để thanh gợi ý vẫn còn chỗ cho từ của kho văn bản.
 # Mỗi dòng: từ trước<TAB>từ sau. Dấu đặt kiểu cũ (hòa, khỏe), như từ điển.
 
 # Chào hỏi, cảm ơn, xin lỗi
 xin	chào
 xin	lỗi
-xin	phép
 chào	bạn
 chào	anh
-chào	chị
-chào	em
-chào	cả
 cả	nhà
-chào	buổi
 buổi	sáng
 cảm	ơn
 ơn	bạn
-ơn	anh
-ơn	chị
-ơn	em
 ơn	nhiều
-ơn	ạ
-không	sao
 không	có
-có	gì
+không	sao
 tạm	biệt
 hẹn	gặp
 gặp	lại
@@ -3437,11 +3730,8 @@ ngon	miệng
 dạ	vâng
 vâng	ạ
 ừ	nhé
-đi	nhé
 nhé	bạn
-được	nhé
 mai	nhé
-nhớ	nhé
 rồi	nhé
 thôi	nhé
 nha	bạn
@@ -3459,7 +3749,6 @@ trời	ơi
 
 # Hỏi han
 khỏe	không
-có	khỏe
 ăn	cơm
 ăn	chưa
 đi	đâu
@@ -3467,18 +3756,19 @@ có	khỏe
 làm	gì
 gì	thế
 gì	vậy
-gì	đấy
 sao	vậy
 thế	nào
 bao	giờ
 mấy	giờ
 lúc	nào
 được	không
+được	nhé
 đúng	không
 phải	không
 biết	không
 thật	không
 có	thể
+có	gì
 thể	nào
 
 # Hẹn, chờ, báo tin
@@ -3492,8 +3782,6 @@ xong	rồi
 đến	rồi
 về	rồi
 đi	làm
-đi	học
-đi	chơi
 về	nhà
 nhắn	tin
 gọi	điện
@@ -3533,6 +3821,7 @@ cd "/e/Personal Project/ProjectB" && git add android/settings.gradle.kts android
 - Create: `android/keyboard/src/main/assets/dict/NOTICE.txt`
 - Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/DictionaryBenchmarkTest.kt`
 - Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/RealDictionarySuggestionTest.kt`
+- Test: `android/core/suggest/src/test/kotlin/vn/projectb/suggest/EncodeKeysRoundTripTest.kt` (mọi từ trong vi.dict gõ lại bằng `encodeKeys` ra đúng từ)
 
 **Phụ thuộc:** Task 6, 7, 9. Song song được với Task 16, 21. **Cần người dùng cho phép tải dữ liệu** (Step 2).
 
@@ -3585,6 +3874,8 @@ Expected: mỗi lệnh in `Đã đọc 300000 câu, K cặp tự soạn: N từ,
 > Kết quả thực tế (đã chạy): VI 5320 từ, 298339 bigram, 1605275 byte; EN 49622 từ, 200000 bigram, 2359476 byte. VI ít từ hơn dự đoán (~5,3 nghìn thay vì ~10 nghìn) vì chỉ giữ âm tiết hợp lệ. Giấy phép: không đọc được trang usage (chặn bot), `NOTICE.txt` ghi "CC BY (theo trang điều khoản ...)" theo tóm tắt tìm kiếm; cần người dùng xác nhận. Chữ tiếng Việt có thể hiện lỗi font trong terminal, không sao.
 >
 > Dựng lại sau khi lọc rác, gộp hai kiểu đặt dấu và thêm cặp tự soạn (Task 9): VI 98 cặp tự soạn, 5262 từ, 297664 bigram, 1600774 byte; EN 49503 từ, 200000 bigram, 2357241 byte. Dựng hai lần cho ra file giống hệt từng byte (`cmp`). Trang download của Leipzig trả HTTP 503 khi kiểm lại giấy phép, nên dòng giấy phép trong `NOTICE.txt` giữ nguyên "CC BY", chỉ bỏ URL lặp.
+>
+> Dựng lại sau khi giới hạn hai cặp tự soạn mỗi từ trước (nâng giảm dần, không cộng dồn) và bỏ dạng thiếu dấu nháy tiếng Anh: VI 83 cặp tự soạn, 5262 từ, 297659 bigram, 1600749 byte; EN bỏ 8 chữ (cant doesnt dont hes im lets thats wont), 49495 từ, 199991 bigram, 2357028 byte. Hai lần dựng giống hệt từng byte. Dòng giấy phép trong `NOTICE.txt` ghi "Creative Commons licence CC BY" kèm trang điều khoản https://wortschatz.uni-leipzig.de/en/usage.
 
 - [ ] **Step 6: Kiểm tra dung lượng**
 
@@ -3604,13 +3895,14 @@ Từ điển gợi ý vi.dict và en.dict được dựng từ dữ liệu của
 - eng_news_2023_300K (tiếng Anh, tin tức 2023)
 
 Nguồn: https://wortschatz.uni-leipzig.de/en/download
-Giấy phép: CC BY, điều khoản tại https://wortschatz.uni-leipzig.de/en/usage
+Giấy phép: Creative Commons licence CC BY, theo điều khoản sử dụng tại https://wortschatz.uni-leipzig.de/en/usage
 Trích dẫn: D. Goldhahn, T. Eckart, U. Quasthoff. Building Large Monolingual Dictionaries at the
 Leipzig Corpora Collection: From 100 to 200 Languages. Proceedings of LREC 2012.
 
 Dữ liệu đã được biến đổi: chỉ giữ số lần xuất hiện của từ và của cặp từ liền nhau (đã cắt bớt),
 không giữ câu gốc. Từ điển tiếng Việt chỉ gồm âm tiết viết đúng chính tả, dấu đặt theo một kiểu
-(kiểu cũ: hòa, khỏe); từ tiếng Anh bỏ mảnh địa chỉ web, chữ dính vào số và chữ cái đơn lẻ trừ "a", "i".
+(kiểu cũ: hòa, khỏe); từ tiếng Anh bỏ mảnh địa chỉ web, chữ dính vào số, chữ cái đơn lẻ trừ "a", "i",
+và dạng rút gọn thiếu dấu nháy khi dạng có dấu nháy gặp nhiều hơn hẳn (dont, cant, thats).
 
 Cặp từ hội thoại (xin chào, cảm ơn, dạ vâng...) trong vi.dict được cộng thêm từ danh sách do
 ProjectB tự soạn (android/tools/dictbuilder/seed/vi-bigrams.tsv), không chép từ nguồn nào; đó là
@@ -3861,6 +4153,139 @@ class RealDictionarySuggestionTest {
         assertTrue("khỏe" !in styled, styled.toString())
         assertEquals("hoà", top(null, "hoà").first())
         assertNull(suggester.autocorrect(null, "hoà", Language.VI))
+    }
+
+    private fun topWords(dict: Dictionary, n: Int) =
+        (0 until dict.size).sortedByDescending(dict::frequency).take(n).map(dict::word)
+
+    @Test
+    fun autocorrectOnlyCommitsWhatTheStripShowsFirst() {
+        val en = suggester.english!!
+        val failures = ArrayList<String>()
+        for (word in topWords(en, 3000)) {
+            for (end in 3 until word.length) {
+                val prefix = word.substring(0, end)
+                val fixed = suggester.autocorrect(null, prefix, Language.EN) ?: continue
+                val first = top(null, prefix, Language.EN).first()
+                if (first != fixed) failures += "$prefix→$fixed (thanh gợi ý: $first)"
+            }
+        }
+        assertEquals(emptyList(), failures.distinct().take(20), "${failures.distinct().size} tiền tố")
+        for (prefix in listOf("wor", "whe", "onl", "wel", "beca", "sto")) {
+            assertNull(suggester.autocorrect(null, prefix, Language.EN), prefix)
+        }
+    }
+
+    @Test
+    fun goodCorrectionsStillFire() {
+        val en = mapOf("teh" to "the", "recieve" to "receive", "adn" to "and", "wiht" to "with", "thier" to "their")
+        for ((typed, fixed) in en) assertEquals(fixed, suggester.autocorrect(null, typed, Language.EN), typed)
+        val vi = mapOf(
+            "khôg" to "không", "tôii" to "tôi", "cảmm" to "cảm", "việtt" to "việt", "zậy" to "vậy", "kái" to "cái",
+            "đag" to "đang", "cũg" to "cũng",
+        )
+        for ((typed, fixed) in vi) assertEquals(fixed, suggester.autocorrect(null, typed, Language.VI), typed)
+    }
+
+    @Test
+    fun halfTypedWordsAreNotAutocorrected() {
+        val half = listOf("đươ", "ngươ", "trươ", "lươ", "điê", "cuô", "quyê", "khiê", "chươ", "nhươ", "biê", "nhiê")
+        for (prefix in half) assertNull(suggester.autocorrect(null, prefix, Language.VI), prefix)
+    }
+
+    @Test
+    fun autocorrectNeverDropsATypedVowelMark() {
+        val vi = suggester.vietnamese!!
+        val marked = "âăêôơưđ"
+        val siblings = mapOf('ô' to "ôơ", 'ơ' to "ôơ", 'â' to "âă", 'ă' to "âă")
+        val failures = ArrayList<String>()
+        for (word in topWords(vi, 3000)) {
+            val bare = Toneless.stripTones(word)
+            for (end in 1..bare.length) {
+                val prefix = bare.substring(0, end)
+                if (prefix.none { it in marked }) continue
+                val fixed = suggester.autocorrect(null, prefix, Language.VI) ?: continue
+                val fixedBare = Toneless.stripTones(fixed.lowercase())
+                val lost = prefix.filter { it in marked }.filter { m -> (siblings[m] ?: m.toString()).none { it in fixedBare } }
+                if (lost.isNotEmpty()) failures += "$prefix→$fixed"
+            }
+        }
+        assertEquals(emptyList(), failures.distinct().take(20), "${failures.distinct().size} tiền tố")
+    }
+
+    @Test
+    fun newToneStyleCorrectsLikeTheOldStyle() {
+        assertEquals("hòa", suggester.autocorrect(null, "hòaa", Language.VI))
+        suggester.newToneStyle = true
+        val cases = mapOf("hoàa" to "hoà", "toàa" to "toà", "khoẻe" to "khoẻ", "thuỷy" to "thuỷ", "tuỳy" to "tuỳ")
+        for ((typed, fixed) in cases) assertEquals(fixed, suggester.autocorrect(null, typed, Language.VI), typed)
+    }
+
+    @Test
+    fun wrongToneOrMarkGetsAlternatives() {
+        val cases = mapOf("ngưới" to "người", "nguời" to "người", "đuợc" to "được", "cuả" to "của", "tòan" to "toàn")
+        for ((typed, word) in cases) assertTrue(word in top(null, typed), "$typed: ${top(null, typed)}")
+        assertEquals("được", suggester.autocorrect(null, "đuợc", Language.VI))
+        assertEquals("của", suggester.autocorrect(null, "cuả", Language.VI))
+        assertEquals("toàn", suggester.autocorrect(null, "tòan", Language.VI))
+    }
+
+    @Test
+    fun missingApostropheIsRestored() {
+        for (word in listOf("dont", "doesnt", "cant", "thats", "lets", "wont")) {
+            assertTrue(suggester.english!!.idOf(word) < 0, word)
+            assertTrue(top(null, word, Language.EN).first().contains('\''), "$word: ${top(null, word, Language.EN)}")
+        }
+        assertEquals("don't", suggester.autocorrect(null, "dont", Language.EN))
+        assertEquals("can't", suggester.autocorrect(null, "cant", Language.EN))
+        assertEquals("its", top(null, "its", Language.EN).first())
+    }
+
+    @Test
+    fun englishSlangAndVietnameseNamesStayAsTyped() {
+        for (slang in listOf("pls", "hehe", "hows")) assertNull(suggester.autocorrect(null, slang, Language.EN), slang)
+        assertEquals("Anh", top(null, "Anh", Language.EN).first())
+        assertEquals("Minh", top(null, "Minh", Language.EN).first())
+    }
+}
+```
+
+`EncodeKeysRoundTripTest.kt` (gõ tắt so phím thô bằng `encodeKeys`, nên phím đó phải gõ lại ra đúng từ):
+
+```kotlin
+package vn.projectb.suggest
+
+import java.io.File
+import org.junit.Assume.assumeTrue
+import vn.projectb.vietnamese.EngineConfig
+import vn.projectb.vietnamese.InputMethod
+import vn.projectb.vietnamese.VietnameseEngine
+import vn.projectb.vietnamese.VietnameseText
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** Gõ tắt so phím thô bằng `encodeKeys`: phím đó gõ lại qua bộ gõ phải ra đúng từ, với mọi từ trong vi.dict. */
+class EncodeKeysRoundTripTest {
+    private val viFile = File("../../keyboard/src/main/assets/dict/vi.dict")
+
+    @Test
+    fun everyDictionaryWordRoundTripsThroughTheEngine() {
+        assumeTrue(viFile.exists())
+        val dict = viFile.inputStream().use { Dictionary.load(it) }
+        for (method in InputMethod.entries) {
+            for (newStyle in listOf(false, true)) {
+                val engine = VietnameseEngine(EngineConfig(method = method, newToneStyle = newStyle))
+                val failures = (0 until dict.size).map(dict::word).mapNotNull { stored ->
+                    val word = VietnameseText.withToneStyle(stored, newStyle)
+                    val keys = VietnameseText.encodeKeys(word, method)
+                    engine.reset()
+                    keys.forEach { engine.type(it) }
+                    val typed = engine.finishWord()
+                    if (typed == word) null else "$word ($keys → $typed)"
+                }
+                assertEquals(emptyList(), failures.take(20), "$method kiểu mới=$newStyle: ${failures.size} từ sai")
+            }
+        }
     }
 }
 ```
@@ -4167,34 +4592,101 @@ class RoomUserStoreTest {
         assertTrue(store.isBlocked("cấm"))
     }
 
+    /** Chuyển hết sang DAO thật, đếm số lần cắt bớt và giả lỗi đọc Room khi [broken]. */
+    private class SpyDao(private val real: LearningDao) : LearningDao() {
+        var broken = false
+        var pruneCalls = 0
+
+        override fun unigrams() = if (broken) throw android.database.sqlite.SQLiteException("khoá") else real.unigrams()
+        override fun bigrams() = real.bigrams()
+        override fun personalWords() = real.personalWords()
+        override fun insertUnigram(row: LearnedUnigram) = real.insertUnigram(row)
+        override fun bumpUnigram(word: String) = real.bumpUnigram(word)
+        override fun insertBigram(row: LearnedBigram) = real.insertBigram(row)
+        override fun bumpBigram(prev: String, word: String) = real.bumpBigram(prev, word)
+        override fun putPersonal(row: PersonalWord) = real.putPersonal(row)
+        override fun deleteUnigram(word: String) = real.deleteUnigram(word)
+        override fun deleteBigramsWith(word: String) = real.deleteBigramsWith(word)
+        override fun deleteAllUnigrams() = real.deleteAllUnigrams()
+        override fun deleteAllBigrams() = real.deleteAllBigrams()
+        override fun deleteAllPersonal() = real.deleteAllPersonal()
+        override fun unigramCount() = real.unigramCount()
+        override fun bigramCount() = real.bigramCount()
+
+        override fun pruneUnigrams(keep: Int) {
+            pruneCalls++
+            real.pruneUnigrams(keep)
+        }
+
+        override fun pruneBigrams(keep: Int) {
+            pruneCalls++
+            real.pruneBigrams(keep)
+        }
+    }
+
     @Test
     fun loadReturnsFalseWhenRoomFailsAndCanRetry() = runTest {
         val real = db.learning()
-        var broken = true
-        val dao = object : LearningDao() {
-            override fun unigrams() = if (broken) throw android.database.sqlite.SQLiteException("khoá") else real.unigrams()
-            override fun bigrams() = real.bigrams()
-            override fun personalWords() = real.personalWords()
-            override fun insertUnigram(row: LearnedUnigram) = real.insertUnigram(row)
-            override fun bumpUnigram(word: String) = real.bumpUnigram(word)
-            override fun insertBigram(row: LearnedBigram) = real.insertBigram(row)
-            override fun bumpBigram(prev: String, word: String) = real.bumpBigram(prev, word)
-            override fun putPersonal(row: PersonalWord) = real.putPersonal(row)
-            override fun deleteUnigram(word: String) = real.deleteUnigram(word)
-            override fun deleteBigramsWith(word: String) = real.deleteBigramsWith(word)
-            override fun deleteAllUnigrams() = real.deleteAllUnigrams()
-            override fun deleteAllBigrams() = real.deleteAllBigrams()
-            override fun deleteAllPersonal() = real.deleteAllPersonal()
-            override fun pruneUnigrams(keep: Int) = real.pruneUnigrams(keep)
-            override fun pruneBigrams(keep: Int) = real.pruneBigrams(keep)
-        }
+        val dao = SpyDao(real).apply { broken = true }
         real.record(null, "cũ")
         val store = RoomUserStore(dao, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         assertFalse(store.load())
         assertFalse(store.isLoaded)
-        broken = false
+        dao.broken = false
         assertTrue(store.load())
         assertEquals(1, store.unigramCount("cũ"))
+    }
+
+    @Test
+    fun pruneSkipsTablesUnderTheCap() = runTest {
+        val dao = SpyDao(db.learning())
+        repeat(2) { dao.record("a", "hay") }
+        dao.record("a", "vừa")
+        val store = RoomUserStore(dao, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, maxUnigrams = 2, maxBigrams = 2)
+        assertTrue(store.load())
+        assertEquals(0, dao.pruneCalls)
+        dao.record(null, "thêm")
+        assertTrue(RoomUserStore(dao, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, maxUnigrams = 2, maxBigrams = 2).load())
+        assertEquals(1, dao.pruneCalls) // 3 từ vượt trần 2, còn 2 cặp thì chưa
+    }
+
+    @Test
+    fun loadChecksTheThreadAfterReadingRoom() = runTest {
+        val manual = ManualDispatcher()
+        var checks = 0
+        val store = RoomUserStore(db.learning(), CoroutineScope(Dispatchers.Unconfined), manual, checkThread = { checks++ })
+        launch { store.load() }
+        runCurrent()
+        assertEquals(0, checks)
+        manual.runNext()
+        runCurrent()
+        assertEquals(1, checks)
+        assertTrue(store.isLoaded)
+    }
+
+    @Test
+    fun learnedWordsAreStoredInTheDictionaryToneStyle() = runTest {
+        val dao = db.learning()
+        // Dòng ghi trước khi chuẩn hoá kiểu dấu.
+        dao.record(null, "hoà")
+        dao.record("hoà", "bình")
+        val first = store()
+        first.load()
+        first.record(null, "hoà")
+        first.record("hòa", "bình")
+        assertEquals(setOf("hoà", "hòa", "bình"), dao.unigrams().map { it.word }.toSet())
+        val second = store()
+        second.load()
+        assertEquals(2, second.unigramCount("hòa"))
+        assertEquals(2, second.unigramCount("hoà"))
+        assertEquals(2, second.bigramCount("hoà", "bình"))
+        second.removeWord("hoà")
+        assertEquals(listOf("bình"), dao.unigrams().map { it.word })
+        assertEquals(emptyList(), dao.bigrams())
+        val third = store()
+        third.load()
+        assertEquals(0, third.unigramCount("hòa"))
+        assertTrue(third.isBlocked("hoà"))
     }
 }
 ```
@@ -4312,10 +4804,17 @@ abstract class LearningDao {
     )
     abstract fun pruneBigrams(keep: Int)
 
+    @Query("SELECT COUNT(*) FROM learned_unigram")
+    abstract fun unigramCount(): Int
+
+    @Query("SELECT COUNT(*) FROM learned_bigram")
+    abstract fun bigramCount(): Int
+
+    // Lệnh xoá phải sắp xếp cả bảng (ORDER BY ... LIMIT) mỗi lần mở bàn phím: đếm trước, chưa vượt trần thì bỏ qua.
     @Transaction
     open fun prune(maxUnigrams: Int, maxBigrams: Int) {
-        pruneUnigrams(maxUnigrams)
-        pruneBigrams(maxBigrams)
+        if (unigramCount() > maxUnigrams) pruneUnigrams(maxUnigrams)
+        if (bigramCount() > maxBigrams) pruneBigrams(maxBigrams)
     }
 
     // minSdk 26 có SQLite 3.18, chưa có UPSERT (3.24): chèn bỏ qua nếu đã có rồi tăng đếm, gói trong một transaction.
@@ -4384,6 +4883,7 @@ import kotlinx.coroutines.withContext
 import vn.projectb.suggest.InMemoryUserStore
 import vn.projectb.suggest.UserSnapshot
 import vn.projectb.suggest.UserStore
+import vn.projectb.vietnamese.VietnameseText
 
 /**
  * [UserStore] đọc từ bộ nhớ (mỗi phím, trên luồng chính) và ghi xuống Room ở [dispatcher]. [dispatcher] phải chạy tuần
@@ -4397,6 +4897,8 @@ class RoomUserStore(
     private val cache: InMemoryUserStore = InMemoryUserStore(),
     private val maxUnigrams: Int = MAX_UNIGRAMS,
     private val maxBigrams: Int = MAX_BIGRAMS,
+    /** Gọi ngay khi [load] quay lại sau lúc đọc Room, trước khi chạm bộ nhớ đệm; vd. kiểm tra đang ở luồng chính. */
+    private val checkThread: () -> Unit = {},
 ) : UserStore by cache {
     var isLoaded: Boolean = false
         private set
@@ -4414,6 +4916,9 @@ class RoomUserStore(
      * Không ném lỗi Room (CSDL chưa mở được lúc Direct Boot chưa mở khoá, lỗi I/O...): trả `false`, [isLoaded] vẫn
      * `false` và gọi lại [load] sau (vd. khi người dùng mở khoá) được. Trong lúc chưa nạp, bộ nhớ chỉ có các từ gõ từ
      * lúc đó nên gợi ý từ dữ liệu học còn trống. Trả `true` khi đã nạp xong.
+     *
+     * Coroutine gọi [load] phải chạy trên luồng chính (vd. `Dispatchers.Main`): phần sau lúc đọc Room ghi vào bộ nhớ
+     * đệm, vốn không khoá vì mọi lần đọc/ghi khác cũng ở luồng chính. Truyền [checkThread] để bắt lỗi gọi sai luồng.
      */
     suspend fun load(): Boolean = loadLock.withLock {
         if (isLoaded) return true
@@ -4430,6 +4935,7 @@ class RoomUserStore(
                     blocked = personal.filter { it.blocked }.mapTo(HashSet()) { it.word },
                 )
             }
+            checkThread()
             cache.load(snapshot)
             pending.forEach { it(cache) }
             isLoaded = true
@@ -4458,7 +4964,16 @@ class RoomUserStore(
     override fun removeWord(word: String) {
         cache.removeWord(word)
         replay?.add { it.removeWord(word) }
-        write { dao.removeWord(norm(word)) }
+        write {
+            val w = norm(word)
+            dao.removeWord(w)
+            // Dữ liệu ghi trước khi chuẩn hoá kiểu dấu có thể còn dòng kiểu mới (hoà): xoá luôn để không sống lại khi nạp.
+            val legacy = VietnameseText.withToneStyle(w, newStyle = true)
+            if (legacy != w) {
+                dao.deleteUnigram(legacy)
+                dao.deleteBigramsWith(legacy)
+            }
+        }
     }
 
     override fun clearLearned() {
