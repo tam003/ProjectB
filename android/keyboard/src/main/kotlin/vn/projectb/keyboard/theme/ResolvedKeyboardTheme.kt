@@ -1,0 +1,127 @@
+package vn.projectb.keyboard.theme
+
+import android.content.Context
+import android.content.res.Configuration
+import java.io.File
+import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.ThemeBackgroundType
+import vn.projectb.data.ThemeColor
+import vn.projectb.data.ThemeSpec
+
+data class ResolvedBackground(
+    val type: ThemeBackgroundType,
+    val color: Int,
+    val gradientEnd: Int,
+    val gradientAngle: Int,
+    val imageFile: File?,
+    val blurRadius: Int,
+    val dimAlpha: Int,
+    val updatedAt: Long,
+)
+
+/** Bảng màu và kiểu phím đã giải sẵn thành giá trị vẽ trực tiếp cho toàn bộ view của bàn phím. */
+data class ResolvedKeyboardTheme(
+    val id: String,
+    val name: String,
+    val isDark: Boolean,
+    val background: ResolvedBackground,
+    val keyFill: Int,
+    val functionKeyFill: Int,
+    val pressed: Int,
+    val accent: Int,
+    val keyOpacity: Int,
+    val cornerRadiusDp: Int,
+    val borderEnabled: Boolean,
+    val borderColor: Int,
+    val borderWidthDp: Float,
+    val shadowEnabled: Boolean,
+    val text: Int,
+    val functionText: Int,
+    val hint: Int,
+    val divider: Int,
+    val popupBg: Int,
+    val popupText: Int,
+    val popupAccent: Int,
+    val topBarBg: Int,
+    val topBarText: Int,
+    /** Lớp phủ bán trong suốt lên các bảng phụ (Emoji, Clipboard, Sticker, Theme) khi dùng nền ảnh/gradient. */
+    val panelScrim: Int,
+    val fontId: String,
+) {
+    /** Màu nền phím chữ sau khi áp độ mờ đục `keyOpacity`. */
+    val effectiveKeyFill: Int get() = ThemeColor.withOpacityPercent(keyFill, keyOpacity)
+
+    /** Màu nền phím chức năng sau khi áp độ mờ đục `keyOpacity`. */
+    val effectiveFunctionKeyFill: Int get() = ThemeColor.withOpacityPercent(functionKeyFill, keyOpacity)
+
+    companion object {
+        fun fromSpec(
+            id: String,
+            spec: ThemeSpec,
+            imageFile: File? = null,
+            updatedAt: Long = 0L,
+            hasPreviewBitmap: Boolean = false,
+        ): ResolvedKeyboardTheme {
+            // Lưu ý: spec.sanitized() sẽ hạ IMAGE về SOLID nếu imageFile == null, nên giữ lại ý định IMAGE khi có ảnh xem trước trong RAM.
+            val requestedImage = spec.background.type == ThemeBackgroundType.IMAGE
+            val s = spec.sanitized()
+            val fallback = if (s.isDark) BuiltInThemes.DARK_SPEC else BuiltInThemes.LIGHT_SPEC
+            val bgColor = ThemeColor.parseOrDefault(s.background.color, ThemeColor.parse(fallback.background.color)!!)
+            val gradEnd = ThemeColor.parseOrDefault(s.background.gradientEnd, bgColor)
+            val usableFile = imageFile?.takeIf { s.background.type == ThemeBackgroundType.IMAGE && it.isFile }
+            // Cho phép giữ type = IMAGE khi Trình tạo theme truyền ảnh cắt trong bộ nhớ (chưa ghi file ra đĩa).
+            val bgType = when {
+                requestedImage && hasPreviewBitmap -> ThemeBackgroundType.IMAGE
+                s.background.type == ThemeBackgroundType.IMAGE && usableFile == null -> ThemeBackgroundType.SOLID
+                else -> s.background.type
+            }
+            val panelScrim = when (bgType) {
+                ThemeBackgroundType.SOLID -> bgColor
+                ThemeBackgroundType.GRADIENT, ThemeBackgroundType.IMAGE ->
+                    if (s.isDark) 0xB8000000.toInt() else 0xC8FFFFFF.toInt()
+            }
+            return ResolvedKeyboardTheme(
+                id = id,
+                name = s.name,
+                isDark = s.isDark,
+                background = ResolvedBackground(
+                    type = bgType,
+                    color = bgColor,
+                    gradientEnd = gradEnd,
+                    gradientAngle = s.background.gradientAngle,
+                    imageFile = usableFile,
+                    blurRadius = s.background.blurRadius,
+                    dimAlpha = s.background.dimAlpha,
+                    updatedAt = updatedAt,
+                ),
+                keyFill = ThemeColor.parseOrDefault(s.key.fillColor, ThemeColor.parse(fallback.key.fillColor)!!),
+                functionKeyFill = ThemeColor.parseOrDefault(s.key.functionFillColor, ThemeColor.parse(fallback.key.functionFillColor)!!),
+                pressed = ThemeColor.parseOrDefault(s.key.pressedColor, ThemeColor.parse(fallback.key.pressedColor)!!),
+                accent = ThemeColor.parseOrDefault(s.key.accentColor, ThemeColor.parse(fallback.key.accentColor)!!),
+                keyOpacity = s.key.opacity,
+                cornerRadiusDp = s.key.cornerRadiusDp,
+                borderEnabled = s.key.borderEnabled,
+                borderColor = ThemeColor.parseOrDefault(s.key.borderColor, ThemeColor.parse(fallback.key.borderColor)!!),
+                borderWidthDp = s.key.borderWidthDp,
+                shadowEnabled = s.key.shadowEnabled,
+                text = ThemeColor.parseOrDefault(s.colors.text, ThemeColor.parse(fallback.colors.text)!!),
+                functionText = ThemeColor.parseOrDefault(s.colors.functionText, ThemeColor.parse(fallback.colors.functionText)!!),
+                hint = ThemeColor.parseOrDefault(s.colors.hint, ThemeColor.parse(fallback.colors.hint)!!),
+                divider = ThemeColor.parseOrDefault(s.colors.divider, ThemeColor.parse(fallback.colors.divider)!!),
+                popupBg = ThemeColor.parseOrDefault(s.colors.popupBg, ThemeColor.parse(fallback.colors.popupBg)!!),
+                popupText = ThemeColor.parseOrDefault(s.colors.popupText, ThemeColor.parse(fallback.colors.popupText)!!),
+                popupAccent = ThemeColor.parseOrDefault(s.colors.popupAccent, ThemeColor.parse(fallback.colors.popupAccent)!!),
+                topBarBg = ThemeColor.parseOrDefault(s.colors.topBarBg, bgColor),
+                topBarText = ThemeColor.parseOrDefault(s.colors.topBarText, ThemeColor.parse(fallback.colors.topBarText)!!),
+                panelScrim = panelScrim,
+                fontId = s.font,
+            )
+        }
+
+        fun default(context: Context): ResolvedKeyboardTheme {
+            val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            val dark = night == Configuration.UI_MODE_NIGHT_YES
+            return fromSpec(BuiltInThemes.ID_SYSTEM, BuiltInThemes.specFor(BuiltInThemes.ID_SYSTEM, dark))
+        }
+    }
+}

@@ -1,0 +1,320 @@
+package vn.projectb.keyboard.theme
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.Drawable
+import java.io.File
+import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.ThemeBackgroundSpec
+import vn.projectb.data.ThemeBackgroundType
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class BackgroundBitmapCacheTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @Test
+    fun decodesBlursCachesAndClearsSafely() {
+        val file = createPngFile("bg.png", 400, 200, 0xFF335577.toInt())
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+        var loaded: Bitmap? = null
+        cache.request(file, updatedAt = 1L, width = 200, height = 100, blurRadius = 8) { loaded = it }
+        assertNotNull(loaded)
+        assertTrue(loaded!!.width > 0 && loaded!!.height > 0)
+
+        val key = BackgroundBitmapCache.CacheKey(file.path, 1L, 200, 100, 8)
+        assertEquals(loaded, cache.get(key))
+
+        cache.clear()
+        assertNull(cache.get(key))
+        scope.cancel()
+    }
+
+    @Test
+    fun missingOrCorruptImageReturnsNullWithoutCrashAndRecoversAfterClear() {
+        val bad = File(tmp.root, "bad.webp").apply { writeText("not an image") }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+        var calls = 0
+        var loaded: Bitmap? = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+        cache.request(bad, updatedAt = 1L, width = 100, height = 50, blurRadius = 0) {
+            calls++
+            loaded = it
+        }
+        assertEquals(1, calls)
+        assertNull(loaded)
+
+        // Lần hai trúng cache lỗi (failed): trả null ngay không giải mã lại.
+        cache.request(bad, updatedAt = 1L, width = 100, height = 50, blurRadius = 0) {
+            calls++
+            loaded = it
+        }
+        assertEquals(2, calls)
+        assertNull(loaded)
+
+        // Sau clear(), nếu tệp hợp lệ xuất hiện thì phải nạp lại thành công.
+        createPngFile(bad.name, 200, 100, Color.GREEN)
+        cache.clear()
+        cache.request(bad, updatedAt = 1L, width = 100, height = 50, blurRadius = 0) {
+            calls++
+            loaded = it
+        }
+        assertEquals(3, calls)
+        assertNotNull(loaded)
+        scope.cancel()
+    }
+
+    @Test
+    fun invalidDimensionsReturnNullWithoutInvokingCallback() {
+        val file = createPngFile("valid.png", 100, 100, Color.RED)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+        var called = false
+
+        assertNull(cache.request(file, updatedAt = 1L, width = 0, height = 100, blurRadius = 0) { called = true })
+        assertNull(cache.request(file, updatedAt = 1L, width = 100, height = -5, blurRadius = 0) { called = true })
+        assertFalse(called)
+        scope.cancel()
+    }
+
+    @Test
+    fun decodesAndBlursOffCallingThread() = runBlocking {
+        val file = createPngFile("bg_async.png", 400, 200, 0xFF224466.toInt())
+        val executor = Executors.newSingleThreadExecutor { r -> Thread(r, "bg-cache-worker") }
+        val ioDispatcher = executor.asCoroutineDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        try {
+            val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = ioDispatcher, main = Dispatchers.Unconfined)
+            var loaded: Bitmap? = null
+            var callbackThreadName: String? = null
+            val job = cache.request(file, updatedAt = 1L, width = 200, height = 100, blurRadius = 6) { bmp ->
+                callbackThreadName = Thread.currentThread().name
+                loaded = bmp
+            }
+            assertNotNull(job)
+            job.join()
+            assertNotNull(loaded)
+            assertFalse(loaded!!.isRecycled)
+            assertTrue(
+                callbackThreadName?.startsWith("bg-cache-worker") == true,
+                "Phải giải mã trên luồng nền, thực tế=$callbackThreadName",
+            )
+        } finally {
+            scope.cancel()
+            ioDispatcher.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun clearBeforeIoRunsPreventsPopulationAndCallback() {
+        val file = createPngFile("pending_io.png", 200, 100, Color.BLUE)
+        val io = StandardTestDispatcher()
+        val main = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + io)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = io, main = main)
+        val key = BackgroundBitmapCache.CacheKey(file.path, 1L, 200, 100, 4)
+
+        var callbacks = 0
+        cache.request(file, updatedAt = 1L, width = 200, height = 100, blurRadius = 4) { callbacks++ }
+        cache.clear()
+        io.scheduler.advanceUntilIdle()
+        main.scheduler.advanceUntilIdle()
+
+        assertNull(cache.get(key))
+        assertEquals(0, callbacks)
+        scope.cancel()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun clearBeforeMainDispatchEvictsAndSuppressesStaleCallback() {
+        val file = createPngFile("pending_main.png", 200, 100, Color.CYAN)
+        val main = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = Dispatchers.Unconfined, main = main)
+        val key = BackgroundBitmapCache.CacheKey(file.path, 1L, 200, 100, 4)
+
+        var callbacks = 0
+        cache.request(file, updatedAt = 1L, width = 200, height = 100, blurRadius = 4) { callbacks++ }
+        // clear() xảy ra sau khi io giải mã xong nhưng trước khi luồng chính nhận callback.
+        cache.clear()
+        main.scheduler.advanceUntilIdle()
+
+        assertNull(cache.get(key))
+        assertEquals(0, callbacks)
+        scope.cancel()
+    }
+
+    @Test
+    fun concurrentClearWithBackgroundDecodeNeverLeavesStaleEntry() = runBlocking {
+        val file = createPngFile("concurrent.png", 400, 200, Color.MAGENTA)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = Dispatchers.Default, main = Dispatchers.Unconfined)
+        val key = BackgroundBitmapCache.CacheKey(file.path, 9L, 200, 100, 12)
+
+        val job = cache.request(file, updatedAt = 9L, width = 200, height = 100, blurRadius = 12) {}
+        cache.clear()
+        job?.join()
+
+        assertNull(cache.get(key))
+        scope.cancel()
+    }
+
+    @Test
+    fun lruEvictsOldEntriesAndSmallSourceCropDoesNotRecycleResult() {
+        val f1 = createPngFile("s1.png", 40, 40, Color.YELLOW)
+        val f2 = createPngFile("s2.png", 400, 200, Color.GRAY)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 1, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+
+        var b1: Bitmap? = null
+        cache.request(f1, updatedAt = 1L, width = 200, height = 100, blurRadius = 0) { b1 = it }
+        assertNotNull(b1)
+        assertFalse(b1!!.isRecycled)
+        val k1 = BackgroundBitmapCache.CacheKey(f1.path, 1L, 200, 100, 0)
+        assertEquals(b1, cache.get(k1))
+
+        var b2: Bitmap? = null
+        cache.request(f2, updatedAt = 1L, width = 200, height = 100, blurRadius = 0) { b2 = it }
+        assertNotNull(b2)
+        assertEquals(200, b2!!.width)
+        assertEquals(100, b2!!.height)
+        assertNull(cache.get(k1))
+        scope.cancel()
+    }
+
+    @Test
+    fun keyboardBackgroundDrawableDrawsSolidGradientImageAndPreviewWithoutCrash() {
+        val file = createPngFile("drawable_bg.png", 200, 100, Color.RED)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, maxEntries = 2, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+        val drawable = KeyboardBackgroundDrawable(cache)
+
+        var invalidations = 0
+        drawable.callback = object : Drawable.Callback {
+            override fun invalidateDrawable(who: Drawable) {
+                invalidations++
+            }
+
+            override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) = Unit
+            override fun unscheduleDrawable(who: Drawable, what: Runnable) = Unit
+        }
+        drawable.setBounds(0, 0, 120, 60)
+
+        val canvasBitmap = Bitmap.createBitmap(120, 60, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(canvasBitmap)
+
+        // 1. Màu đơn
+        val solidTheme = ResolvedKeyboardTheme.fromSpec(
+            BuiltInThemes.ID_LIGHT,
+            BuiltInThemes.LIGHT_SPEC.copy(
+                background = ThemeBackgroundSpec(type = ThemeBackgroundType.SOLID, color = "#FF123456"),
+            ),
+        )
+        drawable.setTheme(solidTheme)
+        drawable.draw(canvas)
+        assertEquals(0xFF123456.toInt(), canvasBitmap.getPixel(10, 10))
+
+        // 2. Gradient: vẽ hai lần với bounds không đổi, không cấp phát lại kết quả khác.
+        val gradientTheme = ResolvedKeyboardTheme.fromSpec(
+            BuiltInThemes.ID_OCEAN,
+            BuiltInThemes.specFor(BuiltInThemes.ID_OCEAN, true),
+        )
+        drawable.setTheme(gradientTheme)
+        drawable.draw(canvas)
+        val firstLeft = canvasBitmap.getPixel(0, 30)
+        val firstRight = canvasBitmap.getPixel(119, 30)
+        assertNotEquals(firstLeft, firstRight)
+        drawable.draw(canvas)
+        assertEquals(firstLeft, canvasBitmap.getPixel(0, 30))
+
+        // 3. Ảnh nền từ file + lớp phủ tối dimAlpha
+        val imageSpec = BuiltInThemes.DARK_SPEC.copy(
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.IMAGE,
+                color = "#FF000000",
+                imageFile = file.name,
+                blurRadius = 0,
+                dimAlpha = 50,
+            ),
+        )
+        val imageTheme = ResolvedKeyboardTheme.fromSpec("custom:test", imageSpec, imageFile = file, updatedAt = 1L)
+        val beforeInv = invalidations
+        drawable.setTheme(imageTheme)
+        assertTrue(invalidations > beforeInv)
+        drawable.draw(canvas)
+        // Ảnh đỏ phủ đen ~50% -> kênh đỏ giảm rõ rệt so với 255 nhưng vẫn > 0.
+        val pixel = canvasBitmap.getPixel(60, 30)
+        assertTrue(Color.red(pixel) in 100..150, "Kênh đỏ sau phủ tối 50% phải nằm quanh ~128, thực tế=${Color.red(pixel)}")
+
+        // 4. Preview bitmap trực tiếp trong bộ nhớ (không file)
+        val previewBmp = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
+        val previewTheme = ResolvedKeyboardTheme.fromSpec(
+            "draft",
+            BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, color = "#FF000000", dimAlpha = 0),
+            ),
+            imageFile = null,
+            hasPreviewBitmap = true,
+        )
+        drawable.setTheme(previewTheme)
+        drawable.setPreviewBitmap(previewBmp)
+        drawable.draw(canvas)
+        assertEquals(Color.GREEN, canvasBitmap.getPixel(60, 30))
+
+        // 5. Đổi về SOLID và chỉnh alpha không gây lỗi hay giữ ảnh cũ.
+        drawable.setTheme(solidTheme)
+        drawable.setAlpha(128)
+        drawable.draw(canvas)
+
+        // 6. Drawable không cache vẫn vẽ được SOLID/GRADIENT bình thường.
+        val noCacheDrawable = KeyboardBackgroundDrawable()
+        noCacheDrawable.setBounds(0, 0, 120, 60)
+        noCacheDrawable.setTheme(gradientTheme)
+        noCacheDrawable.draw(canvas)
+
+        canvasBitmap.recycle()
+        previewBmp.recycle()
+        scope.cancel()
+    }
+
+    private fun createPngFile(name: String, width: Int, height: Int, color: Int): File {
+        val file = File(tmp.root, name)
+        val src = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+        try {
+            file.outputStream().use { src.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally {
+            src.recycle()
+        }
+        return file
+    }
+}
