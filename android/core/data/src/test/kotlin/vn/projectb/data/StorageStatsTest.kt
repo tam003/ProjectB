@@ -87,7 +87,7 @@ class StorageStatsTest {
                 sha256 = "sha-s1",
                 addedAt = 1L,
                 remoteId = "r-s1",
-                fullUrl = "https://keyboard.tam003.com/s1.webp",
+                fullUrl = "https://keyboard.tam003.cloud/s1.webp",
             ),
         )
         val idServerOnlineOnly = media.upsertOnlineBookmark(
@@ -102,7 +102,7 @@ class StorageStatsTest {
                 sha256 = "sha-s-online",
                 addedAt = 2L,
                 remoteId = "r-s-online",
-                fullUrl = "https://keyboard.tam003.com/s-online.webp",
+                fullUrl = "https://keyboard.tam003.cloud/s-online.webp",
             ),
         )
         val idServer2 = media.upsertOnlineBookmark(
@@ -117,7 +117,7 @@ class StorageStatsTest {
                 sha256 = "sha-s2",
                 addedAt = 3L,
                 remoteId = "r-s2",
-                fullUrl = "https://keyboard.tam003.com/s2.webp",
+                fullUrl = "https://keyboard.tam003.cloud/s2.webp",
             ),
         )
         assertTrue(

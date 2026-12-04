@@ -73,12 +73,12 @@ class OnlinePreviewCacheTest {
         val client = KeyboardApiClient(engine = engine, io = Dispatchers.Unconfined)
         try {
             val cache = OnlinePreviewCache(context, client, io = Dispatchers.Unconfined)
-            val first = assertNotNull(cache.getOrFetch("https://keyboard.tam003.com", "/preview/a.webp"))
+            val first = assertNotNull(cache.getOrFetch("https://keyboard.tam003.cloud", "/preview/a.webp"))
             assertTrue(first.isFile)
             assertEquals(1, calls)
             assertEquals(payload.size.toLong(), first.length())
 
-            val second = assertNotNull(cache.getOrFetch("https://keyboard.tam003.com", "/preview/a.webp"))
+            val second = assertNotNull(cache.getOrFetch("https://keyboard.tam003.cloud", "/preview/a.webp"))
             assertEquals(first.path, second.path)
             assertEquals(1, calls)
         } finally {
@@ -107,15 +107,15 @@ class OnlinePreviewCacheTest {
                 maxBytes = 220L,
                 clock = { now },
             )
-            val fileA = assertNotNull(cache.getOrFetch("https://keyboard.tam003.com", "/p/a.webp"))
+            val fileA = assertNotNull(cache.getOrFetch("https://keyboard.tam003.cloud", "/p/a.webp"))
             now += 5_000L
-            val fileB = assertNotNull(cache.getOrFetch("https://keyboard.tam003.com", "/p/b.webp"))
+            val fileB = assertNotNull(cache.getOrFetch("https://keyboard.tam003.cloud", "/p/b.webp"))
             now += 5_000L
             // Chạm lại A để A trở thành mới dùng hơn B.
-            assertNotNull(cache.getOrFetch("https://keyboard.tam003.com", "/p/a.webp"))
+            assertNotNull(cache.getOrFetch("https://keyboard.tam003.cloud", "/p/a.webp"))
             now += 5_000L
             // Tải thêm C vượt ngưỡng -> phải xoá B (cũ nhất theo LRU), giữ lại A và C.
-            val fileC = assertNotNull(cache.getOrFetch("https://keyboard.tam003.com", "/p/c.webp"))
+            val fileC = assertNotNull(cache.getOrFetch("https://keyboard.tam003.cloud", "/p/c.webp"))
 
             assertTrue(fileA.exists(), "Tệp A vừa được truy cập phải được giữ lại")
             assertFalse(fileB.exists(), "Tệp B cũ nhất phải bị đẩy khỏi cache")
@@ -135,8 +135,8 @@ class OnlinePreviewCacheTest {
         val client = KeyboardApiClient(engine = engine, io = Dispatchers.Unconfined)
         try {
             val cache = OnlinePreviewCache(context, client, io = Dispatchers.Unconfined)
-            assertNull(cache.getOrFetch("https://keyboard.tam003.com", "file:///etc/passwd"))
-            assertNull(cache.getOrFetch("https://keyboard.tam003.com", "javascript:alert(1)"))
+            assertNull(cache.getOrFetch("https://keyboard.tam003.cloud", "file:///etc/passwd"))
+            assertNull(cache.getOrFetch("https://keyboard.tam003.cloud", "javascript:alert(1)"))
         } finally {
             client.close()
         }
@@ -160,21 +160,21 @@ class OnlinePreviewCacheTest {
             val thumbs = ThumbnailCache(context.resources, this, io = Dispatchers.Unconfined)
 
             var first: Drawable? = null
-            thumbs.loadRemote("k1", "https://keyboard.tam003.com", "/p/1.png", diskCache, 64) { first = it }?.join()
+            thumbs.loadRemote("k1", "https://keyboard.tam003.cloud", "/p/1.png", diskCache, 64) { first = it }?.join()
             assertNotNull(first)
             assertEquals(1, calls)
 
             // Xoá cache đĩa nhưng bộ đệm RAM remoteCache vẫn trả cùng Drawable.
             diskCache.clear()
             var second: Drawable? = null
-            thumbs.loadRemote("k1", "https://keyboard.tam003.com", "/p/1.png", diskCache, 64) { second = it }?.join()
+            thumbs.loadRemote("k1", "https://keyboard.tam003.cloud", "/p/1.png", diskCache, 64) { second = it }?.join()
             assertSame(first, second)
             assertEquals(1, calls)
 
             // Sau clear() cả bộ đệm RAM remoteCache cũng bị xoá -> phải tải lại.
             thumbs.clear()
             var third: Drawable? = null
-            thumbs.loadRemote("k1", "https://keyboard.tam003.com", "/p/1.png", diskCache, 64) { third = it }?.join()
+            thumbs.loadRemote("k1", "https://keyboard.tam003.cloud", "/p/1.png", diskCache, 64) { third = it }?.join()
             assertNotNull(third)
             assertEquals(2, calls)
         } finally {
@@ -199,8 +199,8 @@ class OnlinePreviewCacheTest {
         try {
             val cache = OnlinePreviewCache(context, client, io = Dispatchers.Default)
             val (first, second) = coroutineScope {
-                val a = async { cache.getOrFetch("https://keyboard.tam003.com", "/preview/shared.webp") }
-                val b = async { cache.getOrFetch("https://keyboard.tam003.com", "/preview/shared.webp") }
+                val a = async { cache.getOrFetch("https://keyboard.tam003.cloud", "/preview/shared.webp") }
+                val b = async { cache.getOrFetch("https://keyboard.tam003.cloud", "/preview/shared.webp") }
                 a.await() to b.await()
             }
             assertNotNull(first)

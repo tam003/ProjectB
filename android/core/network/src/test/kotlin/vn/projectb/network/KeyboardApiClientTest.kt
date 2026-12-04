@@ -58,16 +58,16 @@ class KeyboardApiClientTest {
         val cache = CatalogDiskCache(File(temp.root, "cache"))
         val client = KeyboardApiClient(engine, cache)
 
-        val first = assertIs<CatalogResult.Fresh<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.com"))
+        val first = assertIs<CatalogResult.Fresh<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.cloud"))
         assertEquals("sakura", first.data.items.single().slug)
 
         mode = 1
-        val revalidated = assertIs<CatalogResult.Fresh<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.com"))
+        val revalidated = assertIs<CatalogResult.Fresh<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.cloud"))
         assertEquals("\"kb-abc123\"", seenIfNoneMatch)
         assertEquals("Anh đào", revalidated.data.items.single().name)
 
         mode = 2
-        val offline = assertIs<CatalogResult.CachedOffline<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.com"))
+        val offline = assertIs<CatalogResult.CachedOffline<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.cloud"))
         assertEquals(1, offline.data.items.size)
         assertTrue(offline.reason.contains("ngoại tuyến"))
         client.close()
@@ -111,12 +111,12 @@ class KeyboardApiClientTest {
         }
         val client = KeyboardApiClient(engine)
 
-        val err = assertIs<CatalogResult.Error>(client.searchGifs("https://keyboard.tam003.com", "meo"))
+        val err = assertIs<CatalogResult.Error>(client.searchGifs("https://keyboard.tam003.cloud", "meo"))
         assertEquals(503, err.statusCode)
         assertEquals("Chưa cấu hình nhà cung cấp GIF.", err.message)
 
         configured = true
-        val ok = assertIs<CatalogResult.Fresh<RemoteGifResponse>>(client.searchGifs("https://keyboard.tam003.com", "meo"))
+        val ok = assertIs<CatalogResult.Fresh<RemoteGifResponse>>(client.searchGifs("https://keyboard.tam003.cloud", "meo"))
         assertEquals("Powered by GIPHY", ok.data.attribution.text)
         assertFalse(ok.data.allowOfflineDownload)
         assertEquals("giphy:1", ok.data.items.single().remoteId)
@@ -128,21 +128,21 @@ class KeyboardApiClientTest {
         val payload = "sticker-bytes".toByteArray()
         val goodHash = FileVerifier.sha256Hex(payload)
         val engine = MockEngine { request ->
-            assertEquals("https://keyboard.tam003.com/storage/keyboard/packs/s1.webp", request.url.toString())
+            assertEquals("https://keyboard.tam003.cloud/storage/keyboard/packs/s1.webp", request.url.toString())
             respond(payload, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/webp"))
         }
         val client = KeyboardApiClient(engine)
 
         val goodTarget = File(temp.root, "good.webp")
         val ok = assertIs<DownloadResult.Success>(
-            client.downloadVerifiedFile("https://keyboard.tam003.com", "/storage/keyboard/packs/s1.webp", goodTarget, goodHash),
+            client.downloadVerifiedFile("https://keyboard.tam003.cloud", "/storage/keyboard/packs/s1.webp", goodTarget, goodHash),
         )
         assertEquals(goodHash, ok.sha256)
         assertTrue(goodTarget.isFile)
 
         val badTarget = File(temp.root, "bad.webp")
         assertIs<DownloadResult.HashMismatch>(
-            client.downloadVerifiedFile("https://keyboard.tam003.com", "/storage/keyboard/packs/s1.webp", badTarget, "0".repeat(64)),
+            client.downloadVerifiedFile("https://keyboard.tam003.cloud", "/storage/keyboard/packs/s1.webp", badTarget, "0".repeat(64)),
         )
         assertFalse(badTarget.exists())
         client.close()
@@ -151,19 +151,19 @@ class KeyboardApiClientTest {
     @Test
     fun resolveUrlRejectsUnsafeSchemes() {
         assertEquals(
-            "https://keyboard.tam003.com/storage/keyboard/themes/a.kbtheme",
-            KeyboardApiClient.resolveUrl("https://keyboard.tam003.com/", "/storage/keyboard/themes/a.kbtheme"),
+            "https://keyboard.tam003.cloud/storage/keyboard/themes/a.kbtheme",
+            KeyboardApiClient.resolveUrl("https://keyboard.tam003.cloud/", "/storage/keyboard/themes/a.kbtheme"),
         )
         assertEquals(
             "https://cdn.example.com/assets/a.webp",
-            KeyboardApiClient.resolveUrl("https://keyboard.tam003.com", "https://cdn.example.com/assets/a.webp"),
+            KeyboardApiClient.resolveUrl("https://keyboard.tam003.cloud", "https://cdn.example.com/assets/a.webp"),
         )
-        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.com", "file:///etc/passwd"))
-        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.com", "javascript:alert(1)"))
-        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.com", "https:foo"))
-        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.com", "http:///etc/passwd"))
-        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.com", "//evil.com/x"))
-        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.com", "///evil.com/x"))
+        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.cloud", "file:///etc/passwd"))
+        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.cloud", "javascript:alert(1)"))
+        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.cloud", "https:foo"))
+        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.cloud", "http:///etc/passwd"))
+        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.cloud", "//evil.com/x"))
+        assertNull(KeyboardApiClient.resolveUrl("https://keyboard.tam003.cloud", "///evil.com/x"))
         assertNull(KeyboardApiClient.normalizeBaseUrl("ftp://example.com"))
     }
 
@@ -178,12 +178,12 @@ class KeyboardApiClientTest {
         val badSlugs = listOf("", "   ", ".", "..", "a/b", "a\\b", "bad\u0000slug")
 
         for (slug in badSlugs) {
-            val themeErr = assertIs<CatalogResult.Error>(client.fetchTheme("https://keyboard.tam003.com", slug))
+            val themeErr = assertIs<CatalogResult.Error>(client.fetchTheme("https://keyboard.tam003.cloud", slug))
             assertEquals("Mã định danh không hợp lệ", themeErr.message)
-            val packErr = assertIs<CatalogResult.Error>(client.fetchPack("https://keyboard.tam003.com", slug))
+            val packErr = assertIs<CatalogResult.Error>(client.fetchPack("https://keyboard.tam003.cloud", slug))
             assertEquals("Mã định danh không hợp lệ", packErr.message)
-            assertNull(client.recordThemeDownload("https://keyboard.tam003.com", slug))
-            assertNull(client.recordPackDownload("https://keyboard.tam003.com", slug))
+            assertNull(client.recordThemeDownload("https://keyboard.tam003.cloud", slug))
+            assertNull(client.recordPackDownload("https://keyboard.tam003.cloud", slug))
         }
         assertFalse(called, "Slug không hợp lệ phải bị chặn trước khi gọi mạng")
         client.close()
@@ -289,28 +289,28 @@ class KeyboardApiClientTest {
         }
         val client = KeyboardApiClient(engine)
 
-        val theme = assertIs<CatalogResult.Fresh<RemoteTheme>>(client.fetchTheme("https://keyboard.tam003.com", "sakura"))
+        val theme = assertIs<CatalogResult.Fresh<RemoteTheme>>(client.fetchTheme("https://keyboard.tam003.cloud", "sakura"))
         assertEquals("Anh đào", theme.data.name)
 
         val packs = assertIs<CatalogResult.Fresh<RemotePackPage>>(
-            client.fetchPacks("https://keyboard.tam003.com", kind = "sticker", query = "meo", tag = "cute", page = 2, perPage = 20),
+            client.fetchPacks("https://keyboard.tam003.cloud", kind = "sticker", query = "meo", tag = "cute", page = 2, perPage = 20),
         )
         assertEquals("meo-cute", packs.data.items.single().slug)
 
-        val pack = assertIs<CatalogResult.Fresh<RemotePackDetail>>(client.fetchPack("https://keyboard.tam003.com", "meo-cute"))
+        val pack = assertIs<CatalogResult.Fresh<RemotePackDetail>>(client.fetchPack("https://keyboard.tam003.cloud", "meo-cute"))
         assertEquals("i1", pack.data.items.single().id)
 
         val trending = assertIs<CatalogResult.Fresh<RemoteGifResponse>>(
-            client.trendingGifs("https://keyboard.tam003.com", provider = "klipy", limit = 12, cursor = "c2"),
+            client.trendingGifs("https://keyboard.tam003.cloud", provider = "klipy", limit = 12, cursor = "c2"),
         )
         assertEquals("klipy:9", trending.data.items.single().remoteId)
         assertEquals("c3", trending.data.nextCursor)
 
-        val themeCount = assertNotNull(client.recordThemeDownload("https://keyboard.tam003.com", "sakura"))
+        val themeCount = assertNotNull(client.recordThemeDownload("https://keyboard.tam003.cloud", "sakura"))
         assertEquals(16, themeCount.downloadCount)
         assertTrue(themeCount.counted)
 
-        val packCount = assertNotNull(client.recordPackDownload("https://keyboard.tam003.com", "meo-cute"))
+        val packCount = assertNotNull(client.recordPackDownload("https://keyboard.tam003.cloud", "meo-cute"))
         assertEquals(42, packCount.downloadCount)
         assertTrue(packCount.counted)
 
@@ -345,23 +345,23 @@ class KeyboardApiClientTest {
         val client = KeyboardApiClient(engine, cache)
 
         // HTTP 502 trên endpoint không cache trả về lỗi 502 rõ ràng.
-        val err502 = assertIs<CatalogResult.Error>(client.trendingGifs("https://keyboard.tam003.com"))
+        val err502 = assertIs<CatalogResult.Error>(client.trendingGifs("https://keyboard.tam003.cloud"))
         assertEquals(502, err502.statusCode)
         assertTrue(err502.message.contains("GIF"))
 
         // Nạp cache trước, sau đó kiểm tra fallback cho cả 429 và 502.
-        assertIs<CatalogResult.Fresh<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.com"))
+        assertIs<CatalogResult.Fresh<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.cloud"))
 
         statusToReturn = HttpStatusCode.TooManyRequests
         val cachedOn429 = assertIs<CatalogResult.CachedOffline<RemoteThemePage>>(
-            client.fetchThemes("https://keyboard.tam003.com"),
+            client.fetchThemes("https://keyboard.tam003.cloud"),
         )
         assertEquals("sakura", cachedOn429.data.items.single().slug)
         assertTrue(cachedOn429.reason.contains("quá nhanh"))
 
         statusToReturn = HttpStatusCode.BadGateway
         val cachedOn502 = assertIs<CatalogResult.CachedOffline<RemoteThemePage>>(
-            client.fetchThemes("https://keyboard.tam003.com"),
+            client.fetchThemes("https://keyboard.tam003.cloud"),
         )
         assertEquals("sakura", cachedOn502.data.items.single().slug)
         client.close()
@@ -384,7 +384,7 @@ class KeyboardApiClientTest {
         val target = File(temp.root, "too-big.kbtheme")
 
         val result = client.downloadVerifiedFile(
-            baseUrl = "https://keyboard.tam003.com",
+            baseUrl = "https://keyboard.tam003.cloud",
             rawUrl = "/storage/big.kbtheme",
             target = target,
             maxBytes = 1024L,

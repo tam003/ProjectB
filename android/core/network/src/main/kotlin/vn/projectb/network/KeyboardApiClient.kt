@@ -328,7 +328,7 @@ class KeyboardApiClient(
     private data class ErrorOnlyEnvelope(val error: ApiErrorBody? = null)
 
     companion object {
-        const val DEFAULT_BASE_URL = "https://keyboard.tam003.com"
+        const val DEFAULT_BASE_URL = "https://keyboard.tam003.cloud"
         const val DEFAULT_MAX_DOWNLOAD_BYTES = 16L * 1024L * 1024L
         private const val CONNECT_TIMEOUT_MS = 10_000L
         private const val REQUEST_TIMEOUT_MS = 20_000L

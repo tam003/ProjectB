@@ -65,8 +65,8 @@ class PackTagMediaRepositoryTest {
             addedAt = 100L,
             name = "Mèo vẫy tay",
             remoteId = "srv-1",
-            previewUrl = "https://keyboard.tam003.com/p/1.webp",
-            fullUrl = "https://keyboard.tam003.com/f/1.webp",
+            previewUrl = "https://keyboard.tam003.cloud/p/1.webp",
+            fullUrl = "https://keyboard.tam003.cloud/f/1.webp",
         )
         val id = media.upsertOnlineBookmark(bookmark)
         assertTrue(id > 0)

@@ -307,7 +307,7 @@ class MediaSenderTest {
                 fullUrl = "/media/42.webp",
             )
 
-            val first = sender.prepareOnline(onlineItem, "https://keyboard.tam003.com", client, listOf("image/webp"))
+            val first = sender.prepareOnline(onlineItem, "https://keyboard.tam003.cloud", client, listOf("image/webp"))
             assertIs<MediaSender.Prepared.Commit>(first)
             assertEquals("image/webp", first.mime)
             assertEquals(1, calls)
@@ -315,14 +315,14 @@ class MediaSenderTest {
             assertTrue(cached.isFile)
             assertEquals(sha, FileVerifier.sha256Hex(cached))
 
-            val second = sender.prepareOnline(onlineItem, "https://keyboard.tam003.com", client, listOf("image/webp"))
+            val second = sender.prepareOnline(onlineItem, "https://keyboard.tam003.cloud", client, listOf("image/webp"))
             assertEquals(first, second)
             assertEquals(1, calls)
 
             // Sai sha256 phải trả Missing và không lưu tệp hỏng.
             val badSha = "0".repeat(64)
             val tampered = onlineItem.copy(id = 43, sha256 = badSha)
-            val failed = sender.prepareOnline(tampered, "https://keyboard.tam003.com", client, listOf("image/webp"))
+            val failed = sender.prepareOnline(tampered, "https://keyboard.tam003.cloud", client, listOf("image/webp"))
             assertEquals(MediaSender.Prepared.Missing, failed)
             assertFalse(File(File(context.cacheDir, "send"), "online_$badSha.webp").exists())
         } finally {
@@ -352,11 +352,11 @@ class MediaSenderTest {
                 height = 200,
                 sizeBytes = gifBytes.size.toLong(),
             )
-            val commit = sender.prepareRemoteGif(gif, "https://keyboard.tam003.com", client, listOf("image/gif"))
+            val commit = sender.prepareRemoteGif(gif, "https://keyboard.tam003.cloud", client, listOf("image/gif"))
             assertIs<MediaSender.Prepared.Commit>(commit)
             assertEquals("image/gif", commit.mime)
 
-            val share = sender.prepareRemoteGif(gif, "https://keyboard.tam003.com", client, emptyList())
+            val share = sender.prepareRemoteGif(gif, "https://keyboard.tam003.cloud", client, emptyList())
             assertIs<MediaSender.Prepared.Share>(share)
             assertEquals("image/gif", share.mime)
         } finally {
@@ -470,8 +470,8 @@ class MediaSenderTest {
                 fullUrl = "/media/55.webp",
             )
             val (first, second) = coroutineScope {
-                val a = async { concurrentSender.prepareOnline(onlineItem, "https://keyboard.tam003.com", client, listOf("image/webp")) }
-                val b = async { concurrentSender.prepareOnline(onlineItem, "https://keyboard.tam003.com", client, listOf("image/webp")) }
+                val a = async { concurrentSender.prepareOnline(onlineItem, "https://keyboard.tam003.cloud", client, listOf("image/webp")) }
+                val b = async { concurrentSender.prepareOnline(onlineItem, "https://keyboard.tam003.cloud", client, listOf("image/webp")) }
                 a.await() to b.await()
             }
             assertIs<MediaSender.Prepared.Commit>(first)

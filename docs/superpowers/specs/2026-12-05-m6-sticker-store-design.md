@@ -15,7 +15,7 @@ Hoàn thiện toàn bộ tính năng sticker/GIF & cửa hàng trên app Android
    - `Migration(4, 5)` bảo toàn 100% dữ liệu người dùng từ v4:
      - Mở rộng `media_item`: thêm `name`, `remoteId`, `previewUrl`, `fullUrl`, `isFavorite`; mở rộng `MediaSource` (`LOCAL_IMPORT`, `SERVER`, `GIPHY`, `KLIPY`); chuyển `localPath` và `sha256` sang nullable (`localPath == null` nghĩa là chỉ đánh dấu online, có giá trị nghĩa là đã tải offline); giữ chỉ mục duy nhất trên `sha256` và thêm chỉ mục duy nhất trên `(source, remoteId)`.
      - Thêm 4 bảng: `pack`, `pack_item` (một mục thuộc được nhiều bộ), `tag`, `item_tag`.
-   - Thêm cài đặt `serverBaseUrl` (mặc định `https://keyboard.tam003.com`, người dùng đổi được cho server tự host) và `wifiOnlyDownload` (`Boolean`, mặc định `false`) vào DataStore `KeyboardSettings`.
+   - Thêm cài đặt `serverBaseUrl` (mặc định `https://keyboard.tam003.cloud`, người dùng đổi được cho server tự host) và `wifiOnlyDownload` (`Boolean`, mặc định `false`) vào DataStore `KeyboardSettings`.
    - `PackRepository`, `TagRepository`, `MediaRepository` mở rộng (tìm theo tên/tag, đổi trạng thái đánh dấu ↔ tải về ↔ xoá file giữ đánh dấu, xoá hàng loạt, đổi tên/sắp xếp bộ & mục).
    - **Tải về qua WorkManager (`MediaDownloadWorker`, `ThemeDownloadWorker`, `DownloadScheduler`):** tự thử lại khi lỗi mạng tạm thời, tôn trọng tuỳ chọn chỉ tải Wi-Fi (`NetworkType.UNMETERED`), kiểm tra `sha256` trước khi ghi nhận vào `MediaRepository` hoặc `ThemeRepository.importKbTheme`.
    - **`StorageStats` & dọn dẹp:** tính tổng dung lượng (sticker/GIF đã tải, chủ đề tự tạo, bộ nhớ đệm xem trước/gửi), dung lượng theo từng bộ, nút xoá bộ nhớ đệm và nút xoá tệp tải từ server (giữ đánh dấu online).
