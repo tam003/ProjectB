@@ -1,0 +1,98 @@
+package vn.projectb.app
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import kotlin.test.assertEquals
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h914dp")
+class ColorPickerDialogTest {
+    // Đăng ký ComponentActivity thủ công để chạy được cả trên các biến thể không gắn ui-test-manifest.
+    @get:Rule(order = 0)
+    val registerActivity = object : ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Context>()
+            shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
+        }
+    }
+
+    @get:Rule(order = 1)
+    val compose = createComposeRule()
+
+    @Test
+    fun hexInputUpdatesAndConfirmsColorAndShowsLowContrastWarning() {
+        var confirmed: String? = null
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Màu chữ phím",
+                    initialHex = "#FF202124",
+                    allowAlpha = false,
+                    contrastAgainstHex = "#FFFFFFFF",
+                    onDismiss = {},
+                    onConfirm = { confirmed = it },
+                )
+            }
+        }
+        compose.onNodeWithText("Độ tương phản chữ và phím hơi thấp").assertDoesNotExist()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("#EEEEEE")
+        compose.onNodeWithText("Độ tương phản chữ và phím hơi thấp").assertExists()
+        compose.onNodeWithText("Chọn").performClick()
+        assertEquals("#FFEEEEEE", confirmed)
+    }
+
+    @Test
+    fun allowAlphaConfirmsArgbHex() {
+        var confirmed: String? = null
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Màu nền phím",
+                    initialHex = "#801A73E8",
+                    allowAlpha = true,
+                    onDismiss = {},
+                    onConfirm = { confirmed = it },
+                )
+            }
+        }
+        compose.onNodeWithText("Độ mờ đục").assertExists()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("#40FF0000")
+        compose.onNodeWithText("Chọn").performClick()
+        assertEquals("#40FF0000", confirmed)
+    }
+
+    @Test
+    fun cancelButtonInvokesOnDismiss() {
+        var dismissed = false
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Màu chữ phím",
+                    initialHex = "#FF202124",
+                    onDismiss = { dismissed = true },
+                    onConfirm = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Huỷ").performClick()
+        assertEquals(true, dismissed)
+    }
+}
