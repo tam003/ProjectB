@@ -3,13 +3,14 @@ Từ điển gợi ý vi.dict và en.dict được dựng từ dữ liệu của
 - eng_news_2023_300K (tiếng Anh, tin tức 2023)
 
 Nguồn: https://wortschatz.uni-leipzig.de/en/download
-Giấy phép: CC BY, điều khoản tại https://wortschatz.uni-leipzig.de/en/usage
+Giấy phép: Creative Commons licence CC BY, theo điều khoản sử dụng tại https://wortschatz.uni-leipzig.de/en/usage
 Trích dẫn: D. Goldhahn, T. Eckart, U. Quasthoff. Building Large Monolingual Dictionaries at the
 Leipzig Corpora Collection: From 100 to 200 Languages. Proceedings of LREC 2012.
 
 Dữ liệu đã được biến đổi: chỉ giữ số lần xuất hiện của từ và của cặp từ liền nhau (đã cắt bớt),
 không giữ câu gốc. Từ điển tiếng Việt chỉ gồm âm tiết viết đúng chính tả, dấu đặt theo một kiểu
-(kiểu cũ: hòa, khỏe); từ tiếng Anh bỏ mảnh địa chỉ web, chữ dính vào số và chữ cái đơn lẻ trừ "a", "i".
+(kiểu cũ: hòa, khỏe); từ tiếng Anh bỏ mảnh địa chỉ web, chữ dính vào số, chữ cái đơn lẻ trừ "a", "i",
+và dạng rút gọn thiếu dấu nháy khi dạng có dấu nháy gặp nhiều hơn hẳn (dont, cant, thats).
 
 Cặp từ hội thoại (xin chào, cảm ơn, dạ vâng...) trong vi.dict được cộng thêm từ danh sách do
 ProjectB tự soạn (android/tools/dictbuilder/seed/vi-bigrams.tsv), không chép từ nguồn nào; đó là

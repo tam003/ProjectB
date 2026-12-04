@@ -32,7 +32,10 @@ fun main(args: Array<String>) {
         }
     }
     val limits = Limits.forLanguage(language)
-    val counts = SeedBigrams.merge(counter.prune(limits), seed, limits)
+    val merged = SeedBigrams.merge(counter.prune(limits), seed, limits)
+    val counts = if (language == Language.EN) ApostropheForms.dropBareForms(merged) else merged
+    val dropped = merged.unigrams.keys - counts.unigrams.keys
+    if (dropped.isNotEmpty()) println("Bỏ ${dropped.size} chữ thiếu dấu nháy: ${dropped.sorted().joinToString(" ")}")
     output.absoluteFile.parentFile?.mkdirs()
     output.outputStream().use { DictionaryWriter.write(counts.unigrams, counts.bigrams, it) }
     println("Đã đọc $lines câu, ${seed.size} cặp tự soạn: ${counts.unigrams.size} từ, ${counts.bigrams.size} bigram, ${output.length()} byte -> ${output.path}")

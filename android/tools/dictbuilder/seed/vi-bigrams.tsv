@@ -1,30 +1,21 @@
 # Cặp từ hội thoại tự soạn cho vi.dict (dữ liệu của ProjectB, không chép từ nguồn nào).
-# Kho Leipzig là tin tức nên thiếu các cặp hay gõ khi nhắn tin. Lúc dựng, mỗi cặp được cộng thêm số lần của
-# cặp mạnh nhất cùng từ trước (xem SeedBigrams.merge), nên đứng đầu hoặc gần đầu khi đoán từ tiếp theo.
+# Kho Leipzig là tin tức nên thiếu các cặp hay gõ khi nhắn tin. Lúc dựng, cặp đầu tiên của một từ trước được nâng
+# lên trên cặp mạnh nhất của kho, cặp thứ hai xuống dưới nó (xem SeedBigrams.merge). Tối đa hai cặp mỗi từ trước,
+# theo thứ tự ưu tiên trong file, để thanh gợi ý vẫn còn chỗ cho từ của kho văn bản.
 # Mỗi dòng: từ trước<TAB>từ sau. Dấu đặt kiểu cũ (hòa, khỏe), như từ điển.
 
 # Chào hỏi, cảm ơn, xin lỗi
 xin	chào
 xin	lỗi
-xin	phép
 chào	bạn
 chào	anh
-chào	chị
-chào	em
-chào	cả
 cả	nhà
-chào	buổi
 buổi	sáng
 cảm	ơn
 ơn	bạn
-ơn	anh
-ơn	chị
-ơn	em
 ơn	nhiều
-ơn	ạ
-không	sao
 không	có
-có	gì
+không	sao
 tạm	biệt
 hẹn	gặp
 gặp	lại
@@ -37,11 +28,8 @@ ngon	miệng
 dạ	vâng
 vâng	ạ
 ừ	nhé
-đi	nhé
 nhé	bạn
-được	nhé
 mai	nhé
-nhớ	nhé
 rồi	nhé
 thôi	nhé
 nha	bạn
@@ -59,7 +47,6 @@ trời	ơi
 
 # Hỏi han
 khỏe	không
-có	khỏe
 ăn	cơm
 ăn	chưa
 đi	đâu
@@ -67,18 +54,19 @@ có	khỏe
 làm	gì
 gì	thế
 gì	vậy
-gì	đấy
 sao	vậy
 thế	nào
 bao	giờ
 mấy	giờ
 lúc	nào
 được	không
+được	nhé
 đúng	không
 phải	không
 biết	không
 thật	không
 có	thể
+có	gì
 thể	nào
 
 # Hẹn, chờ, báo tin
@@ -92,8 +80,6 @@ xong	rồi
 đến	rồi
 về	rồi
 đi	làm
-đi	học
-đi	chơi
 về	nhà
 nhắn	tin
 gọi	điện
