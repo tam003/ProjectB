@@ -8274,7 +8274,8 @@ Không có unit test: `InputMethodService` chỉ kiểm được trên emulator 
 Điểm chính:
 - View của IME là `LinearLayout` dọc: thanh gợi ý ở trên, bàn phím ở dưới (bàn phím vẫn tự chừa chỗ thanh điều hướng).
 - Từ điển nạp lười ở lần đầu hiện bàn phím, đọc file trên `Dispatchers.IO`. Lỗi đọc thì ghi log, không có gợi ý từ từ điển đó.
-- Dữ liệu học (Room) chỉ mở sau khi người dùng đã mở khoá máy (`UserManager.isUserUnlocked`): CSDL nằm ở vùng credential-protected. Trước đó (Direct Boot) học từ tắt, gõ tắt dùng danh sách mặc định.
+- Dữ liệu học (Room) chỉ mở sau khi người dùng đã mở khoá máy (`UserManagerCompat.isUserUnlocked`): CSDL nằm ở vùng credential-protected. Trước đó (Direct Boot) học từ tắt, gõ tắt dùng danh sách mặc định, và IME đăng ký nhận `ACTION_USER_UNLOCKED` để nạp ngay khi mở khoá. Danh sách gõ tắt từ Room chỉ theo dõi sau khi dữ liệu học nạp xong.
+- `Suggester.newToneStyle` theo `KeyboardSettings.newToneStyle`, cập nhật mỗi lần đổi cài đặt.
 - `SuggestionFlags` = cài đặt ∧ `FieldPolicy` ∧ (học từ: dữ liệu học đã nạp). Tính lại mỗi khi sang ô nhập mới, đổi cài đặt, hay dữ liệu học nạp xong.
 - Con trỏ bị dời từ bên ngoài thì luôn gọi `commitAsShown()`, kể cả khi không soạn: để bỏ từ trước (ngữ cảnh gợi ý), quyền hoàn tác và dấu cách tự thêm sau khi chọn gợi ý (Task 16). Không gọi thì dấu cách gõ sau khi chạm sang chỗ khác vẫn bị nuốt như ngay sau gợi ý.
 
@@ -8283,9 +8284,12 @@ Không có unit test: `InputMethodService` chỉ kiểm được trên emulator 
 ```kotlin
 package vn.projectb.keyboard.ime
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
-import android.os.UserManager
 import android.text.InputType
 import android.util.Log
 import android.view.KeyEvent
@@ -8294,12 +8298,15 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.LinearLayout
+import androidx.core.content.ContextCompat
+import androidx.core.os.UserManagerCompat
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.catch
@@ -8332,6 +8339,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     private enum class Page { ALPHABET, SYMBOLS, SYMBOLS_SHIFT }
 
     // Lỗi lọt khỏi coroutine (đọc/ghi cài đặt) chỉ được ghi log: để nó lên luồng chính là sập cả bàn phím.
+    // Main: RoomUserStore.load phải quay lại luồng chính, nơi mọi lần đọc/ghi bộ nhớ đệm của nó diễn ra.
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate +
             CoroutineExceptionHandler { _, e -> Log.e(TAG, "Lỗi trong coroutine của bàn phím", e) },
@@ -8350,7 +8358,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     private var stripView: SuggestionStripView? = null
     private var userData: UserData? = null
     private var dictionariesRequested = false
-    private var userDataRequested = false
+    private var userDataJob: Job? = null
+    private var unlockReceiver: BroadcastReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -8376,6 +8385,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     }
 
     override fun onDestroy() {
+        stopAwaitingUnlock()
         scope.cancel()
         super.onDestroy()
     }
@@ -8441,7 +8451,9 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         // Người dùng/app dời con trỏ (chạm chỗ khác, chọn chữ, app xoá ô nhập sau khi Gửi): chốt từ đang soạn tại chỗ cũ,
-        // bỏ từ trước và quyền hoàn tác vì chúng thuộc về chỗ cũ. Phải hỏi tracker mỗi lần để nó bỏ các vị trí đã được báo.
+        // bỏ từ trước, quyền hoàn tác và dấu cách tự thêm sau gợi ý vì chúng thuộc về chỗ cũ (kể cả khi không soạn:
+        // không thì dấu cách gõ ở chỗ mới bị nuốt như ngay sau gợi ý). Phải hỏi tracker mỗi lần để nó bỏ các vị trí
+        // đã được báo.
         val external = cursor.isExternalMove(newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         if (external) controller.commitAsShown()
         if (!controller.isComposing && updateAutoCaps()) render()
@@ -8526,9 +8538,13 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
 
     private fun applySettings(newSettings: KeyboardSettings) {
         settings = newSettings
+        // Đặt trước updateConfig: đổi kiểu dấu thì updateConfig tính lại gợi ý, phải theo kiểu mới.
+        val toneStyleChanged = suggester.newToneStyle != newSettings.newToneStyle
+        suggester.newToneStyle = newSettings.newToneStyle
         controller.vietnameseEnabled = newSettings.vietnameseEnabled
         controller.updateConfig(newSettings.toEngineConfig())
         applyFlags(currentInputEditorInfo)
+        if (toneStyleChanged) controller.refreshSuggestions()
         render()
     }
 
@@ -8554,39 +8570,75 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
     }
 
+    // Từ điển thiếu hay hỏng (kể cả lỗi lạ ngoài IOException) chỉ làm mất gợi ý từ từ điển đó, bàn phím vẫn gõ được.
     private suspend fun loadDictionary(path: String): Dictionary? = withContext(Dispatchers.IO) {
         try {
             assets.open(path).use { Dictionary.load(it) }
-        } catch (e: IOException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Log.w(TAG, "Không nạp được từ điển $path", e)
             null
         }
     }
 
+    /**
+     * Nạp dữ liệu học và gõ tắt. CSDL nằm ở vùng chỉ mở được sau khi mở khoá máy: lúc Direct Boot thì gõ không học,
+     * gõ tắt dùng danh sách mặc định, và chờ ACTION_USER_UNLOCKED để nạp. Nạp lỗi thì thử lại ở ô nhập kế tiếp.
+     */
     private fun ensureUserData() {
-        if (userDataRequested) return
-        // CSDL học từ nằm ở vùng chỉ mở được sau khi mở khoá máy; lúc Direct Boot thì gõ không học.
-        if (getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
-        userDataRequested = true
-        val data = UserData.get(this)
-        scope.launch {
-            try {
-                data.userStore.load()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: RuntimeException) {
-                Log.e(TAG, "Không nạp được dữ liệu học, tắt học từ", e)
+        if (userData != null || userDataJob?.isActive == true) return
+        if (!UserManagerCompat.isUserUnlocked(this)) {
+            awaitUnlock()
+            // Máy có thể vừa mở khoá giữa lúc kiểm tra và lúc đăng ký nhận tin.
+            if (!UserManagerCompat.isUserUnlocked(this)) return
+        }
+        stopAwaitingUnlock()
+        val data = try {
+            UserData.get(this)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Không mở được dữ liệu học, tắt học từ", e)
+            return
+        }
+        userDataJob = scope.launch {
+            if (!data.userStore.load()) {
+                Log.w(TAG, "Không nạp được dữ liệu học, tắt học từ tới ô nhập sau")
                 return@launch
             }
             userData = data
             suggester.user = data.userStore
             applyFlags(currentInputEditorInfo)
             controller.refreshSuggestions()
-        }
-        scope.launch {
             data.shortcuts.shortcuts
                 .catch { e -> Log.w(TAG, "Không đọc được danh sách gõ tắt, dùng mặc định", e) }
                 .collect { shortcutExpander.update(it) }
+        }
+    }
+
+    private fun awaitUnlock() {
+        if (unlockReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                ensureUserData()
+            }
+        }
+        // ACTION_USER_UNLOCKED là tin hệ thống được bảo vệ, chỉ hệ thống gửi được nên EXPORTED không mở thêm gì.
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            IntentFilter(Intent.ACTION_USER_UNLOCKED),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        unlockReceiver = receiver
+    }
+
+    private fun stopAwaitingUnlock() {
+        val receiver = unlockReceiver ?: return
+        unlockReceiver = null
+        try {
+            unregisterReceiver(receiver)
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Bộ nhận tin mở khoá đã bị gỡ", e)
         }
     }
 
@@ -8731,6 +8783,16 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
             }
             ic.endBatchEdit()
         }
+
+        override fun batchEdit(block: () -> Unit) {
+            val ic = currentInputConnection ?: return block()
+            ic.beginBatchEdit()
+            try {
+                block()
+            } finally {
+                ic.endBatchEdit()
+            }
+        }
     }
 
     private companion object {
@@ -8743,7 +8805,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
 }
 ```
 
-`Dictionary.load` ném `IOException` khi file sai định dạng (Task 4), nên chỉ cần bắt `IOException`. Lỗi khác lọt ra thì `CoroutineExceptionHandler` của `scope` ghi log, bàn phím vẫn chạy.
+`Dictionary.load` ném `IOException` khi file sai định dạng (Task 4), nhưng file hỏng kiểu khác vẫn có thể ném lỗi runtime, nên bắt mọi `Exception` (trừ `CancellationException`): từ điển thiếu/hỏng chỉ làm mất gợi ý. `RoomUserStore.load()` tự bắt lỗi Room (CSDL bị khoá lúc Direct Boot, lỗi I/O) và trả `false`: lúc đó học từ vẫn tắt và lần sang ô nhập kế tiếp sẽ thử lại; `load()` phải chạy trong scope `Dispatchers.Main` vì nó ghi bộ nhớ đệm sau khi quay lại.
 
 - [ ] **Step 2: Build và chạy toàn bộ test**
 
