@@ -34,6 +34,11 @@ data class KeyboardSettings(
     val themePairEnabled: Boolean = false,
     val lightThemeId: String = BuiltInThemes.ID_LIGHT,
     val darkThemeId: String = BuiltInThemes.ID_DARK,
+    val keyPopupEnabled: Boolean = true,
+    val keyEffect: String = THEME_FOLLOW,
+    val soundEnabled: Boolean = false,
+    val soundPack: String = SoundPack.SYSTEM.id,
+    val soundVolume: Int = DEFAULT_SOUND_VOLUME,
 ) {
     fun toEngineConfig() = EngineConfig(
         method = inputMethod,
@@ -90,6 +95,22 @@ data class KeyboardSettings(
         darkThemeId = if (darkThemeId == deletedId) BuiltInThemes.ID_DARK else darkThemeId,
     )
 
+    /** Hiệu ứng thực tế khi gõ: nếu chọn theo chủ đề (`THEME_FOLLOW`) thì dùng hiệu ứng của theme hiện tại. */
+    fun effectiveKeyEffect(themeEffect: KeyEffectType): KeyEffectType =
+        if (keyEffect == THEME_FOLLOW) {
+            themeEffect
+        } else {
+            KeyEffectType.entries.firstOrNull { it.name == keyEffect } ?: themeEffect
+        }
+
+    /** Bộ âm thanh thực tế khi gõ: nếu chọn theo chủ đề (`THEME_FOLLOW`) thì lấy từ theme hiện tại. */
+    fun effectiveSoundPack(themeSoundPack: String): SoundPack =
+        if (soundPack == THEME_FOLLOW) {
+            SoundPack.fromId(themeSoundPack)
+        } else {
+            SoundPack.fromId(soundPack)
+        }
+
     companion object {
         const val MIN_LONG_PRESS_MS = 200
         const val MAX_LONG_PRESS_MS = 800
@@ -101,6 +122,10 @@ data class KeyboardSettings(
         const val MIN_KEY_GAP_DP = 0
         const val MAX_KEY_GAP_DP = 8
         const val DEFAULT_KEY_GAP_DP = 3
+        const val THEME_FOLLOW = "theme"
+        const val MIN_SOUND_VOLUME = 0
+        const val MAX_SOUND_VOLUME = 100
+        const val DEFAULT_SOUND_VOLUME = 70
 
         /** Các lựa chọn app cài đặt đưa ra; giá trị khác (sửa tay file) vẫn được nhận nếu hợp lệ. */
         val CLIPBOARD_SIZES = listOf(20, 50, 100)

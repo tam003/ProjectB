@@ -8,6 +8,30 @@ import kotlinx.serialization.json.Json
 @Serializable
 enum class ThemeBackgroundType { SOLID, GRADIENT, IMAGE }
 
+@Serializable
+enum class KeyEffectType(val displayName: String) {
+    NONE("Không"),
+    RIPPLE("Gợn sóng"),
+    STAR("Sao bay"),
+    HEART("Tim bay"),
+    SNOW("Tuyết rơi"),
+    KEY_GLOW("Phím sáng"),
+    RGB_BORDER("Viền RGB"),
+}
+
+enum class SoundPack(val id: String, val displayName: String) {
+    SYSTEM("system", "Âm hệ thống"),
+    MECHANICAL("mechanical", "Phím cơ"),
+    TYPEWRITER("typewriter", "Máy đánh chữ"),
+    SOFT_POP("soft_pop", "Nhẹ nhàng"),
+    WATER_DROP("water_drop", "Giọt nước"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): SoundPack = entries.firstOrNull { it.id == id } ?: SYSTEM
+    }
+}
+
 enum class ThemeFont(val id: String, val displayName: String, val assetPath: String?) {
     SYSTEM("system", "Mặc định hệ thống", null),
     BE_VIETNAM("be_vietnam", "Be Vietnam Pro", "fonts/BeVietnamPro-Medium.ttf"),
@@ -30,6 +54,7 @@ data class ThemeBackgroundSpec(
     val imageFile: String? = null,
     val blurRadius: Int = 0,
     val dimAlpha: Int = DEFAULT_DIM_ALPHA,
+    val animatedImage: Boolean = false,
 ) {
     fun sanitized(fallbackBg: String): ThemeBackgroundSpec {
         val safeColor = normalizeHex(color, fallbackBg)
@@ -37,14 +62,18 @@ data class ThemeBackgroundSpec(
         val safeAngle = if (gradientAngle in VALID_ANGLES) gradientAngle else DEFAULT_GRADIENT_ANGLE
         val safeImage = imageFile?.takeIf(::isSafeSingleSegmentName)
         val safeType = if (type == ThemeBackgroundType.IMAGE && safeImage == null) ThemeBackgroundType.SOLID else type
+        // Nền động chỉ hợp lệ với kiểu IMAGE và không đi kèm làm mờ để tránh giải mã/làm mờ lại từng khung hình.
+        val safeAnimated = safeType == ThemeBackgroundType.IMAGE && animatedImage
+        val safeBlur = if (safeAnimated) 0 else blurRadius.coerceIn(0, MAX_BLUR_RADIUS)
         return copy(
             type = safeType,
             color = safeColor,
             gradientEnd = safeEnd,
             gradientAngle = safeAngle,
             imageFile = if (safeType == ThemeBackgroundType.IMAGE) safeImage else null,
-            blurRadius = blurRadius.coerceIn(0, MAX_BLUR_RADIUS),
+            blurRadius = safeBlur,
             dimAlpha = dimAlpha.coerceIn(0, MAX_DIM_ALPHA),
+            animatedImage = safeAnimated,
         )
     }
 
@@ -136,6 +165,8 @@ data class ThemeSpec(
     val key: ThemeKeySpec = ThemeKeySpec(),
     val colors: ThemeColorsSpec = ThemeColorsSpec(),
     val font: String = ThemeFont.SYSTEM.id,
+    val effect: KeyEffectType = KeyEffectType.NONE,
+    val soundPack: String = SoundPack.SYSTEM.id,
 ) {
     fun sanitized(): ThemeSpec {
         val fallback = if (isDark) BuiltInThemes.DARK_SPEC else BuiltInThemes.LIGHT_SPEC
@@ -147,6 +178,8 @@ data class ThemeSpec(
             key = key.sanitized(fallback.key),
             colors = colors.sanitized(fallback.colors),
             font = ThemeFont.fromId(font).id,
+            effect = effect,
+            soundPack = SoundPack.fromId(soundPack).id,
         )
     }
 

@@ -65,4 +65,55 @@ class KeyboardSettingsTest {
         assertEquals(BuiltInThemes.ID_LIGHT, cleaned.lightThemeId)
         assertEquals(BuiltInThemes.ID_DARK, cleaned.darkThemeId)
     }
+
+    @Test
+    fun effectAndSoundDefaultsAndResolution() {
+        val defaults = KeyboardSettings()
+        assertEquals("theme", KeyboardSettings.THEME_FOLLOW)
+        assertEquals(0, KeyboardSettings.MIN_SOUND_VOLUME)
+        assertEquals(100, KeyboardSettings.MAX_SOUND_VOLUME)
+        assertEquals(70, KeyboardSettings.DEFAULT_SOUND_VOLUME)
+        assertTrue(defaults.keyPopupEnabled)
+        assertEquals(KeyboardSettings.THEME_FOLLOW, defaults.keyEffect)
+        assertFalse(defaults.soundEnabled)
+        assertEquals(SoundPack.SYSTEM.id, defaults.soundPack)
+        assertEquals(70, defaults.soundVolume)
+
+        // Theo chủ đề: nhận hiệu ứng từ theme.
+        assertEquals(KeyEffectType.STAR, defaults.effectiveKeyEffect(KeyEffectType.STAR))
+        assertEquals(KeyEffectType.NONE, defaults.effectiveKeyEffect(KeyEffectType.NONE))
+        // Ghi đè tường minh, kể cả NONE trên theme có hiệu ứng.
+        assertEquals(
+            KeyEffectType.NONE,
+            defaults.copy(keyEffect = KeyEffectType.NONE.name).effectiveKeyEffect(KeyEffectType.RIPPLE),
+        )
+        assertEquals(
+            KeyEffectType.RGB_BORDER,
+            defaults.copy(keyEffect = KeyEffectType.RGB_BORDER.name).effectiveKeyEffect(KeyEffectType.NONE),
+        )
+        // Chuỗi lạ lùi an toàn về hiệu ứng của theme mà không ném ngoại lệ.
+        assertEquals(
+            KeyEffectType.HEART,
+            defaults.copy(keyEffect = "UNKNOWN_EFFECT").effectiveKeyEffect(KeyEffectType.HEART),
+        )
+
+        // Bộ âm: mặc định SYSTEM, "theme" theo theme, mã cụ thể ghi đè.
+        assertEquals(SoundPack.SYSTEM, defaults.effectiveSoundPack(SoundPack.MECHANICAL.id))
+        assertEquals(
+            SoundPack.MECHANICAL,
+            defaults.copy(soundPack = KeyboardSettings.THEME_FOLLOW).effectiveSoundPack(SoundPack.MECHANICAL.id),
+        )
+        assertEquals(
+            SoundPack.SYSTEM,
+            defaults.copy(soundPack = KeyboardSettings.THEME_FOLLOW).effectiveSoundPack("unknown"),
+        )
+        assertEquals(
+            SoundPack.WATER_DROP,
+            defaults.copy(soundPack = SoundPack.WATER_DROP.id).effectiveSoundPack(SoundPack.TYPEWRITER.id),
+        )
+        assertEquals(
+            SoundPack.SYSTEM,
+            defaults.copy(soundPack = "unknown").effectiveSoundPack(SoundPack.TYPEWRITER.id),
+        )
+    }
 }

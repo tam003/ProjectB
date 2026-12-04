@@ -82,10 +82,14 @@ class ThemeRepository(
             // Nếu ghi file hoặc ghi CSDL thất bại/bị huỷ thì dọn sạch thư mục vừa tạo để tránh thư mục mồ côi.
             try {
                 if (!themeDir.isDirectory && !themeDir.mkdirs()) throw IOException("Không tạo được thư mục chủ đề")
-                val hasImage = spec.background.type == ThemeBackgroundType.IMAGE && backgroundWebp != null
-                val finalSpec = prepareSpec(spec, hasImage)
-                if (hasImage) {
-                    writeAtomic(File(themeDir, KbThemeArchive.BACKGROUND_WEBP), backgroundWebp)
+                val payload = if (spec.background.type == ThemeBackgroundType.IMAGE && backgroundWebp != null) {
+                    resolveImagePayload(backgroundWebp)
+                } else {
+                    null
+                }
+                val finalSpec = prepareSpec(spec, payload?.meta)
+                if (payload != null) {
+                    writeAtomic(File(themeDir, payload.meta.imageFile), payload.bytes)
                 }
                 writeAtomic(File(themeDir, KbThemeArchive.THEME_JSON), finalSpec.encode().toByteArray(Charsets.UTF_8))
                 val now = clock()
@@ -119,15 +123,43 @@ class ThemeRepository(
             if (!isSafeSingleSegmentName(existing.dirName)) return@withLock null
             val themeDir = File(rootDir, existing.dirName)
             if (!themeDir.isDirectory && !themeDir.mkdirs()) throw IOException("Không tạo được thư mục chủ đề")
-            val bgFile = File(themeDir, KbThemeArchive.BACKGROUND_WEBP)
-            when (background) {
-                BackgroundChange.Keep -> Unit
-                BackgroundChange.Clear -> bgFile.delete()
-                is BackgroundChange.Replace -> writeAtomic(bgFile, background.webpBytes)
+            val existingSpec = loadSpecFromDir(existing.dirName)
+            val wantsImage = spec.background.type == ThemeBackgroundType.IMAGE
+            val finalSpec = when (background) {
+                BackgroundChange.Clear -> {
+                    deleteBackgroundFiles(themeDir)
+                    prepareSpec(spec, null)
+                }
+                is BackgroundChange.Replace -> {
+                    if (wantsImage) {
+                        val payload = resolveImagePayload(background.webpBytes)
+                        writeAtomic(File(themeDir, payload.meta.imageFile), payload.bytes)
+                        // Ghi file mới xong mới dọn file định dạng còn lại để tránh mất ảnh nền nếu thao tác ghi gặp lỗi.
+                        deleteBackgroundFiles(themeDir, keepFileName = payload.meta.imageFile)
+                        prepareSpec(spec, payload.meta)
+                    } else {
+                        deleteBackgroundFiles(themeDir)
+                        prepareSpec(spec, null)
+                    }
+                }
+                BackgroundChange.Keep -> {
+                    if (!wantsImage) {
+                        deleteBackgroundFiles(themeDir)
+                        prepareSpec(spec, null)
+                    } else {
+                        val keptFile = findExistingBackgroundFile(themeDir, spec, existingSpec)
+                        if (keptFile != null) {
+                            deleteBackgroundFiles(themeDir, keepFileName = keptFile.name)
+                            val animated = keptFile.length() <= KbThemeArchive.MAX_IMAGE_BYTES &&
+                                ImageSniffer.sniff(readHead(keptFile))?.animated == true
+                            prepareSpec(spec, ResolvedImageMeta(keptFile.name, animated))
+                        } else {
+                            deleteBackgroundFiles(themeDir)
+                            prepareSpec(spec, null)
+                        }
+                    }
+                }
             }
-            val hasImage = spec.background.type == ThemeBackgroundType.IMAGE && bgFile.isFile
-            if (!hasImage && bgFile.exists()) bgFile.delete()
-            val finalSpec = prepareSpec(spec, hasImage)
             writeAtomic(File(themeDir, KbThemeArchive.THEME_JSON), finalSpec.encode().toByteArray(Charsets.UTF_8))
             val updated = existing.copy(
                 name = finalSpec.name,
@@ -173,16 +205,22 @@ class ThemeRepository(
         when (val read = KbThemeArchive.read(input)) {
             is KbThemeReadResult.Error -> ImportThemeResult.Error(read.reason)
             is KbThemeReadResult.Success -> {
-                val webp = if (read.spec.background.type == ThemeBackgroundType.IMAGE) {
+                val imageBytes = if (read.spec.background.type == ThemeBackgroundType.IMAGE) {
                     val raw = read.imageBytes
                         ?: return@withContext ImportThemeResult.Error("Gói .kbtheme thiếu ảnh nền")
-                    ThemeImageCodec.encodeBackgroundWebp(raw)
-                        ?: return@withContext ImportThemeResult.Error("Ảnh nền trong gói .kbtheme không đọc được")
+                    val sniffed = ImageSniffer.sniff(raw)
+                    // Ảnh động <= 4 MB giữ nguyên byte gốc để bảo toàn toàn bộ khung hình GIF/WebP.
+                    if (sniffed?.animated == true && raw.size <= KbThemeArchive.MAX_IMAGE_BYTES) {
+                        raw
+                    } else {
+                        ThemeImageCodec.encodeBackgroundWebp(raw)
+                            ?: return@withContext ImportThemeResult.Error("Ảnh nền trong gói .kbtheme không đọc được")
+                    }
                 } else {
                     null
                 }
                 try {
-                    val saved = saveNew(read.spec, webp, ThemeSource.IMPORTED)
+                    val saved = saveNew(read.spec, imageBytes, ThemeSource.IMPORTED)
                     ImportThemeResult.Success(saved)
                 } catch (_: IOException) {
                     ImportThemeResult.Error("Không lưu được chủ đề vào bộ nhớ")
@@ -209,12 +247,78 @@ class ThemeRepository(
         }
     }
 
-    private fun prepareSpec(spec: ThemeSpec, hasImage: Boolean): ThemeSpec =
-        if (hasImage) {
-            spec.copy(background = spec.background.copy(type = ThemeBackgroundType.IMAGE, imageFile = KbThemeArchive.BACKGROUND_WEBP)).sanitized()
+    private data class ResolvedImageMeta(val imageFile: String, val animatedImage: Boolean)
+
+    private class ResolvedImagePayload(val meta: ResolvedImageMeta, val bytes: ByteArray)
+
+    private fun resolveImagePayload(bytes: ByteArray): ResolvedImagePayload {
+        val sniffed = ImageSniffer.sniff(bytes)
+        if (sniffed?.animated == true) {
+            if (bytes.size <= KbThemeArchive.MAX_IMAGE_BYTES) {
+                val fileName = if (sniffed.mime == "image/gif") {
+                    KbThemeArchive.BACKGROUND_GIF
+                } else {
+                    KbThemeArchive.BACKGROUND_WEBP
+                }
+                return ResolvedImagePayload(ResolvedImageMeta(fileName, animatedImage = true), bytes)
+            }
+            // Ảnh động vượt giới hạn 4 MB: thử hạ về khung đầu WebP tĩnh để vẫn nhập được khi ảnh giải mã hợp lệ.
+            val fallbackStatic = ThemeImageCodec.encodeBackgroundWebp(bytes)
+                ?.takeIf { it.size <= KbThemeArchive.MAX_IMAGE_BYTES }
+                ?: throw IOException("Ảnh nền vượt quá giới hạn dung lượng")
+            return ResolvedImagePayload(ResolvedImageMeta(KbThemeArchive.BACKGROUND_WEBP, animatedImage = false), fallbackStatic)
+        }
+        return ResolvedImagePayload(ResolvedImageMeta(KbThemeArchive.BACKGROUND_WEBP, animatedImage = false), bytes)
+    }
+
+    private fun findExistingBackgroundFile(themeDir: File, newSpec: ThemeSpec, existingSpec: ThemeSpec?): File? {
+        val candidates = listOfNotNull(
+            newSpec.background.imageFile?.takeIf(::isSafeSingleSegmentName),
+            existingSpec?.background?.imageFile?.takeIf(::isSafeSingleSegmentName),
+            KbThemeArchive.BACKGROUND_WEBP,
+            KbThemeArchive.BACKGROUND_GIF,
+        ).distinct()
+        return candidates.map { File(themeDir, it) }.firstOrNull { it.isFile }
+    }
+
+    private fun deleteBackgroundFiles(themeDir: File, keepFileName: String? = null) {
+        if (keepFileName != KbThemeArchive.BACKGROUND_WEBP) {
+            File(themeDir, KbThemeArchive.BACKGROUND_WEBP).delete()
+        }
+        if (keepFileName != KbThemeArchive.BACKGROUND_GIF) {
+            File(themeDir, KbThemeArchive.BACKGROUND_GIF).delete()
+        }
+    }
+
+    private fun readHead(file: File): ByteArray = try {
+        file.inputStream().use { stream ->
+            val head = ByteArray(ImageSniffer.HEADER_BYTES)
+            val read = stream.read(head).coerceAtLeast(0)
+            head.copyOf(read)
+        }
+    } catch (_: IOException) {
+        ByteArray(0)
+    }
+
+    private fun prepareSpec(spec: ThemeSpec, image: ResolvedImageMeta?): ThemeSpec =
+        if (image != null) {
+            spec.copy(
+                background = spec.background.copy(
+                    type = ThemeBackgroundType.IMAGE,
+                    imageFile = image.imageFile,
+                    animatedImage = image.animatedImage,
+                    blurRadius = if (image.animatedImage) 0 else spec.background.blurRadius,
+                ),
+            ).sanitized()
         } else {
             val type = if (spec.background.type == ThemeBackgroundType.IMAGE) ThemeBackgroundType.SOLID else spec.background.type
-            spec.copy(background = spec.background.copy(type = type, imageFile = null)).sanitized()
+            spec.copy(
+                background = spec.background.copy(
+                    type = type,
+                    imageFile = null,
+                    animatedImage = false,
+                ),
+            ).sanitized()
         }
 
     // Ghi qua file tạm duy nhất + fsync rồi đổi tên nguyên tử để tránh dở dang làm hỏng file đích khi ứng dụng bị tắt đột ngột.

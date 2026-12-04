@@ -38,6 +38,23 @@ class ThemeSpecTest {
     }
 
     @Test
+    fun keyEffectTypeAndSoundPackCatalogAndFallback() {
+        assertEquals(
+            listOf("Không", "Gợn sóng", "Sao bay", "Tim bay", "Tuyết rơi", "Phím sáng", "Viền RGB"),
+            KeyEffectType.entries.map { it.displayName },
+        )
+        assertEquals(SoundPack.SYSTEM, SoundPack.fromId(null))
+        assertEquals(SoundPack.SYSTEM, SoundPack.fromId("unknown"))
+        for (pack in SoundPack.entries) {
+            assertEquals(pack, SoundPack.fromId(pack.id))
+        }
+        assertEquals(
+            listOf("system", "mechanical", "typewriter", "soft_pop", "water_drop"),
+            SoundPack.entries.map { it.id },
+        )
+    }
+
+    @Test
     fun jsonRoundTripPreservesAllFields() {
         val spec = ThemeSpec(
             name = "Biển đêm",
@@ -74,27 +91,68 @@ class ThemeSpecTest {
                 topBarText = "#FFFFFFFF",
             ),
             font = ThemeFont.BE_VIETNAM.id,
+            effect = KeyEffectType.STAR,
+            soundPack = SoundPack.MECHANICAL.id,
         )
         val encoded = spec.encode()
         val parsed = assertIs<ThemeSpecParseResult.Success>(ThemeSpec.parse(encoded))
+        assertEquals(1, parsed.spec.formatVersion)
         assertEquals(spec, parsed.spec)
+
+        val animatedSpec = spec.copy(
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.IMAGE,
+                color = "#FF0D1B2A",
+                imageFile = "background.gif",
+                blurRadius = 0,
+                dimAlpha = 20,
+                animatedImage = true,
+            ),
+        )
+        val parsedAnim = assertIs<ThemeSpecParseResult.Success>(ThemeSpec.parse(animatedSpec.encode()))
+        assertEquals(animatedSpec, parsedAnim.spec)
     }
 
     @Test
     fun missingFieldsUseDefaultsAndUnknownFutureFieldsAreIgnored() {
-        val json = """
+        val m4aJson = """
             {
               "formatVersion": 1,
-              "name": "  Chủ đề tương lai  ",
-              "effect": "RIPPLE",
-              "soundPack": "mechanical"
+              "name": "  Chủ đề M4a  "
             }
         """.trimIndent()
-        val parsed = assertIs<ThemeSpecParseResult.Success>(ThemeSpec.parse(json))
-        assertEquals("Chủ đề tương lai", parsed.spec.name)
-        assertEquals(ThemeBackgroundType.SOLID, parsed.spec.background.type)
-        assertEquals(100, parsed.spec.key.opacity)
-        assertEquals(ThemeFont.SYSTEM.id, parsed.spec.font)
+        val parsedM4a = assertIs<ThemeSpecParseResult.Success>(ThemeSpec.parse(m4aJson))
+        assertEquals("Chủ đề M4a", parsedM4a.spec.name)
+        assertEquals(ThemeBackgroundType.SOLID, parsedM4a.spec.background.type)
+        assertFalse(parsedM4a.spec.background.animatedImage)
+        assertEquals(100, parsedM4a.spec.key.opacity)
+        assertEquals(ThemeFont.SYSTEM.id, parsedM4a.spec.font)
+        assertEquals(KeyEffectType.NONE, parsedM4a.spec.effect)
+        assertEquals(SoundPack.SYSTEM.id, parsedM4a.spec.soundPack)
+
+        val futureJson = """
+            {
+              "formatVersion": 1,
+              "name": "Chủ đề tương lai",
+              "effect": "RIPPLE",
+              "soundPack": "mechanical",
+              "futureField": "ignored"
+            }
+        """.trimIndent()
+        val parsedFuture = assertIs<ThemeSpecParseResult.Success>(ThemeSpec.parse(futureJson))
+        assertEquals(KeyEffectType.RIPPLE, parsedFuture.spec.effect)
+        assertEquals(SoundPack.MECHANICAL.id, parsedFuture.spec.soundPack)
+
+        val unknownEffectJson = """
+            {
+              "formatVersion": 1,
+              "effect": "SUPER_LASER",
+              "soundPack": "future_pack"
+            }
+        """.trimIndent()
+        val parsedUnknown = assertIs<ThemeSpecParseResult.Success>(ThemeSpec.parse(unknownEffectJson))
+        assertEquals(KeyEffectType.NONE, parsedUnknown.spec.effect)
+        assertEquals(SoundPack.SYSTEM.id, parsedUnknown.spec.soundPack)
     }
 
     @Test
@@ -115,6 +173,7 @@ class ThemeSpecTest {
                 imageFile = "../evil.png",
                 blurRadius = 99,
                 dimAlpha = -5,
+                animatedImage = true,
             ),
             key = ThemeKeySpec(
                 opacity = 150,
@@ -122,10 +181,12 @@ class ThemeSpecTest {
                 borderWidthDp = 5.0f,
             ),
             font = "unknown_font",
+            soundPack = "unknown_pack",
         ).sanitized()
         assertEquals(40, dirty.name.length)
         assertEquals(ThemeBackgroundType.SOLID, dirty.background.type)
         assertNull(dirty.background.imageFile)
+        assertFalse(dirty.background.animatedImage)
         assertEquals(135, dirty.background.gradientAngle)
         assertEquals(25, dirty.background.blurRadius)
         assertEquals(0, dirty.background.dimAlpha)
@@ -133,6 +194,26 @@ class ThemeSpecTest {
         assertEquals(0, dirty.key.cornerRadiusDp)
         assertEquals(2.0f, dirty.key.borderWidthDp)
         assertEquals(ThemeFont.SYSTEM.id, dirty.font)
+        assertEquals(SoundPack.SYSTEM.id, dirty.soundPack)
+
+        val animatedBlurReset = ThemeSpec(
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.IMAGE,
+                imageFile = "background.gif",
+                blurRadius = 15,
+                animatedImage = true,
+            ),
+        ).sanitized()
+        assertTrue(animatedBlurReset.background.animatedImage)
+        assertEquals(0, animatedBlurReset.background.blurRadius)
+
+        val solidAnimatedReset = ThemeSpec(
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.SOLID,
+                animatedImage = true,
+            ),
+        ).sanitized()
+        assertFalse(solidAnimatedReset.background.animatedImage)
 
         val nanBorder = ThemeSpec(
             key = ThemeKeySpec(borderWidthDp = Float.NaN),

@@ -3,10 +3,12 @@ package vn.projectb.data
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -32,6 +34,84 @@ class KbThemeArchiveTest {
         assertEquals("Ảnh mẫu", result.spec.name)
         assertEquals(ThemeBackgroundType.IMAGE, result.spec.background.type)
         assertContentEquals(fakeImg, result.imageBytes)
+    }
+
+    @Test
+    fun writeAndReadRoundTripPreservesAnimatedGifAndEffects() {
+        val gifBytes = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(2, 0, 2, 0, 0x70, 0, 0, 0x3B)
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            name = "Nền động GIF",
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.IMAGE,
+                color = "#FF112233",
+                imageFile = KbThemeArchive.BACKGROUND_GIF,
+                blurRadius = 15,
+                dimAlpha = 20,
+                animatedImage = true,
+            ),
+            effect = KeyEffectType.HEART,
+            soundPack = SoundPack.WATER_DROP.id,
+        )
+        val out = ByteArrayOutputStream()
+        KbThemeArchive.write(spec, gifBytes, out)
+
+        val zipBytes = out.toByteArray()
+        val entryNames = mutableListOf<String>()
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                entryNames += entry.name
+                zis.closeEntry()
+            }
+        }
+        assertEquals(listOf(KbThemeArchive.THEME_JSON, KbThemeArchive.BACKGROUND_GIF), entryNames)
+
+        val result = assertIs<KbThemeReadResult.Success>(KbThemeArchive.read(ByteArrayInputStream(zipBytes)))
+        assertEquals(KbThemeArchive.BACKGROUND_GIF, result.spec.background.imageFile)
+        assertTrue(result.spec.background.animatedImage)
+        assertEquals(0, result.spec.background.blurRadius)
+        assertEquals(KeyEffectType.HEART, result.spec.effect)
+        assertEquals(SoundPack.WATER_DROP.id, result.spec.soundPack)
+        assertContentEquals(gifBytes, result.imageBytes)
+    }
+
+    @Test
+    fun writeAndReadRoundTripPreservesAnimatedWebp() {
+        val webpBytes = "RIFF".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(0, 0, 0, 0) +
+            "WEBPVP8X".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(10, 0, 0, 0, 0x12, 0, 0, 0, 1, 0, 0, 1, 0, 0)
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            name = "WebP động",
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.IMAGE,
+                imageFile = KbThemeArchive.BACKGROUND_WEBP,
+                animatedImage = true,
+            ),
+        )
+        val out = ByteArrayOutputStream()
+        KbThemeArchive.write(spec, webpBytes, out)
+
+        val result = assertIs<KbThemeReadResult.Success>(KbThemeArchive.read(ByteArrayInputStream(out.toByteArray())))
+        assertEquals(KbThemeArchive.BACKGROUND_WEBP, result.spec.background.imageFile)
+        assertTrue(result.spec.background.animatedImage)
+        assertContentEquals(webpBytes, result.imageBytes)
+    }
+
+    @Test
+    fun readSupportsM4aArchiveWithoutM4bFields() {
+        val m4aJson = """
+            {
+              "formatVersion": 1,
+              "name": "M4a cũ",
+              "background": { "type": "IMAGE", "imageFile": "background.webp" }
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val bytes = buildZip(KbThemeArchive.THEME_JSON to m4aJson, KbThemeArchive.BACKGROUND_WEBP to byteArrayOf(7, 8, 9))
+        val result = assertIs<KbThemeReadResult.Success>(KbThemeArchive.read(ByteArrayInputStream(bytes)))
+        assertFalse(result.spec.background.animatedImage)
+        assertEquals(KeyEffectType.NONE, result.spec.effect)
+        assertEquals(SoundPack.SYSTEM.id, result.spec.soundPack)
     }
 
     @Test

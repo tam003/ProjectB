@@ -74,6 +74,11 @@ private object Keys {
     val THEME_PAIR = booleanPreferencesKey("theme_pair_enabled")
     val LIGHT_THEME_ID = stringPreferencesKey("light_theme_id")
     val DARK_THEME_ID = stringPreferencesKey("dark_theme_id")
+    val KEY_POPUP_ENABLED = booleanPreferencesKey("key_popup_enabled")
+    val KEY_EFFECT = stringPreferencesKey("key_effect")
+    val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
+    val SOUND_PACK = stringPreferencesKey("sound_pack")
+    val SOUND_VOLUME = intPreferencesKey("sound_volume")
 }
 
 // Giá trị ngoài khoảng (file sửa tay, phiên bản cũ) được kéo về khoảng hợp lệ khi đọc, không làm hỏng bàn phím.
@@ -110,7 +115,25 @@ private fun Preferences.toSettings(): KeyboardSettings {
         themePairEnabled = this[Keys.THEME_PAIR] ?: defaults.themePairEnabled,
         lightThemeId = nonBlankOrDefault(Keys.LIGHT_THEME_ID, defaults.lightThemeId),
         darkThemeId = nonBlankOrDefault(Keys.DARK_THEME_ID, defaults.darkThemeId),
+        keyPopupEnabled = this[Keys.KEY_POPUP_ENABLED] ?: defaults.keyPopupEnabled,
+        keyEffect = keyEffectOrDefault(this[Keys.KEY_EFFECT], defaults.keyEffect),
+        soundEnabled = this[Keys.SOUND_ENABLED] ?: defaults.soundEnabled,
+        soundPack = soundPackOrDefault(this[Keys.SOUND_PACK], defaults.soundPack),
+        soundVolume = (this[Keys.SOUND_VOLUME] ?: defaults.soundVolume)
+            .coerceIn(KeyboardSettings.MIN_SOUND_VOLUME, KeyboardSettings.MAX_SOUND_VOLUME),
     )
+}
+
+private fun keyEffectOrDefault(value: String?, default: String): String = when {
+    value == KeyboardSettings.THEME_FOLLOW -> value
+    value != null && KeyEffectType.entries.any { it.name == value } -> value
+    else -> default
+}
+
+private fun soundPackOrDefault(value: String?, default: String): String = when {
+    value == KeyboardSettings.THEME_FOLLOW -> value
+    value != null && SoundPack.entries.any { it.id == value } -> value
+    else -> default
 }
 
 // Chuỗi rỗng hoặc chỉ toàn khoảng trắng trong DataStore (file sửa tay/lỗi ghi) phải lùi về mặc định để bàn phím luôn có chủ đề hợp lệ.
@@ -149,4 +172,9 @@ private fun MutablePreferences.write(settings: KeyboardSettings) {
     this[Keys.THEME_PAIR] = settings.themePairEnabled
     this[Keys.LIGHT_THEME_ID] = settings.lightThemeId
     this[Keys.DARK_THEME_ID] = settings.darkThemeId
+    this[Keys.KEY_POPUP_ENABLED] = settings.keyPopupEnabled
+    this[Keys.KEY_EFFECT] = settings.keyEffect
+    this[Keys.SOUND_ENABLED] = settings.soundEnabled
+    this[Keys.SOUND_PACK] = settings.soundPack
+    this[Keys.SOUND_VOLUME] = settings.soundVolume
 }

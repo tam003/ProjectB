@@ -23,6 +23,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -253,6 +254,185 @@ class ThemeRepositoryTest {
         assertFalse(repo.exportKbTheme("custom:missing", ByteArrayOutputStream()))
         assertNotNull(UserData.get(context).themes)
     }
+
+    @Test
+    fun animatedGifRoundTripPreservesExactBytesAcrossSaveDuplicateExportImport() = runTest {
+        val gifBytes = sampleAnimatedGifBytes()
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            name = "GIF động",
+            background = ThemeBackgroundSpec(
+                type = ThemeBackgroundType.IMAGE,
+                color = "#FF112233",
+                blurRadius = 15,
+                dimAlpha = 25,
+            ),
+            effect = KeyEffectType.STAR,
+            soundPack = SoundPack.TYPEWRITER.id,
+        )
+        val saved = repo.saveNew(spec, gifBytes)
+        val savedSpec = assertNotNull(repo.loadSpec(saved.id))
+        assertTrue(savedSpec.background.animatedImage)
+        assertEquals(KbThemeArchive.BACKGROUND_GIF, savedSpec.background.imageFile)
+        assertEquals(0, savedSpec.background.blurRadius)
+        assertEquals(KeyEffectType.STAR, savedSpec.effect)
+        assertEquals(SoundPack.TYPEWRITER.id, savedSpec.soundPack)
+        val savedBg = assertNotNull(repo.backgroundFile(saved.id))
+        assertEquals(KbThemeArchive.BACKGROUND_GIF, savedBg.name)
+        assertContentEquals(gifBytes, savedBg.readBytes())
+        assertFalse(File(savedBg.parentFile, KbThemeArchive.BACKGROUND_WEBP).exists())
+
+        val duplicated = repo.duplicate(savedSpec, savedBg, "GIF bản sao")
+        val dupSpec = assertNotNull(repo.loadSpec(duplicated.id))
+        assertTrue(dupSpec.background.animatedImage)
+        assertEquals(KbThemeArchive.BACKGROUND_GIF, dupSpec.background.imageFile)
+        val dupBg = assertNotNull(repo.backgroundFile(duplicated.id))
+        assertContentEquals(gifBytes, dupBg.readBytes())
+
+        val exported = ByteArrayOutputStream()
+        assertTrue(repo.exportKbTheme(saved.id, exported))
+        repo.delete(saved.id)
+
+        val imported = assertIs<ThemeRepository.ImportThemeResult.Success>(
+            repo.importKbTheme(ByteArrayInputStream(exported.toByteArray())),
+        )
+        val importedSpec = assertNotNull(repo.loadSpec(imported.theme.id))
+        assertTrue(importedSpec.background.animatedImage)
+        assertEquals(KbThemeArchive.BACKGROUND_GIF, importedSpec.background.imageFile)
+        assertEquals(0, importedSpec.background.blurRadius)
+        assertEquals(KeyEffectType.STAR, importedSpec.effect)
+        assertEquals(SoundPack.TYPEWRITER.id, importedSpec.soundPack)
+        val importedBg = assertNotNull(repo.backgroundFile(imported.theme.id))
+        assertEquals(KbThemeArchive.BACKGROUND_GIF, importedBg.name)
+        assertContentEquals(gifBytes, importedBg.readBytes())
+    }
+
+    @Test
+    fun animatedWebpRoundTripPreservesExactBytes() = runTest {
+        val animWebp = sampleAnimatedWebpBytes()
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            name = "WebP động",
+            background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, blurRadius = 10),
+        )
+        val saved = repo.saveNew(spec, animWebp)
+        val savedSpec = assertNotNull(repo.loadSpec(saved.id))
+        assertTrue(savedSpec.background.animatedImage)
+        assertEquals(KbThemeArchive.BACKGROUND_WEBP, savedSpec.background.imageFile)
+        assertEquals(0, savedSpec.background.blurRadius)
+        assertContentEquals(animWebp, assertNotNull(repo.backgroundFile(saved.id)).readBytes())
+
+        val exported = ByteArrayOutputStream()
+        assertTrue(repo.exportKbTheme(saved.id, exported))
+        repo.delete(saved.id)
+
+        val imported = assertIs<ThemeRepository.ImportThemeResult.Success>(
+            repo.importKbTheme(ByteArrayInputStream(exported.toByteArray())),
+        )
+        val importedSpec = assertNotNull(repo.loadSpec(imported.theme.id))
+        assertTrue(importedSpec.background.animatedImage)
+        assertEquals(KbThemeArchive.BACKGROUND_WEBP, importedSpec.background.imageFile)
+        assertContentEquals(animWebp, assertNotNull(repo.backgroundFile(imported.theme.id)).readBytes())
+    }
+
+    @Test
+    fun updateSwitchingBetweenStaticAndAnimatedCleansStaleFiles() = runTest {
+        val staticWebp = assertNotNull(ThemeImageCodec.encodeBackgroundWebp(samplePngBytes(600, 300)))
+        val gifBytes = sampleAnimatedGifBytes()
+        val baseSpec = BuiltInThemes.DARK_SPEC.copy(
+            name = "Chuyển đổi nền",
+            background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, blurRadius = 8),
+        )
+        val created = repo.saveNew(baseSpec, staticWebp)
+        val themeDir = File(File(tmp.root, "themes"), created.dirName)
+        assertTrue(File(themeDir, KbThemeArchive.BACKGROUND_WEBP).isFile)
+        assertFalse(File(themeDir, KbThemeArchive.BACKGROUND_GIF).exists())
+
+        // Đổi từ WebP tĩnh sang GIF động: phải xoá background.webp cũ.
+        repo.update(created.id, baseSpec, ThemeRepository.BackgroundChange.Replace(gifBytes))
+        val afterGifSpec = assertNotNull(repo.loadSpec(created.id))
+        assertTrue(afterGifSpec.background.animatedImage)
+        assertEquals(0, afterGifSpec.background.blurRadius)
+        assertEquals(KbThemeArchive.BACKGROUND_GIF, afterGifSpec.background.imageFile)
+        assertTrue(File(themeDir, KbThemeArchive.BACKGROUND_GIF).isFile)
+        assertFalse(File(themeDir, KbThemeArchive.BACKGROUND_WEBP).exists())
+
+        // Giữ nền động khi chỉ đổi tên.
+        repo.update(created.id, afterGifSpec.copy(name = "Đổi tên giữ GIF"), ThemeRepository.BackgroundChange.Keep)
+        val keptSpec = assertNotNull(repo.loadSpec(created.id))
+        assertEquals("Đổi tên giữ GIF", keptSpec.name)
+        assertTrue(keptSpec.background.animatedImage)
+        assertTrue(File(themeDir, KbThemeArchive.BACKGROUND_GIF).isFile)
+
+        // Đổi ngược từ GIF động sang WebP tĩnh: phải xoá background.gif cũ.
+        repo.update(created.id, baseSpec.copy(background = baseSpec.background.copy(blurRadius = 12)), ThemeRepository.BackgroundChange.Replace(staticWebp))
+        val afterWebpSpec = assertNotNull(repo.loadSpec(created.id))
+        assertFalse(afterWebpSpec.background.animatedImage)
+        assertEquals(12, afterWebpSpec.background.blurRadius)
+        assertEquals(KbThemeArchive.BACKGROUND_WEBP, afterWebpSpec.background.imageFile)
+        assertTrue(File(themeDir, KbThemeArchive.BACKGROUND_WEBP).isFile)
+        assertFalse(File(themeDir, KbThemeArchive.BACKGROUND_GIF).exists())
+
+        // Clear khi đang là GIF động: cả hai tệp đều phải biến mất.
+        repo.update(created.id, baseSpec, ThemeRepository.BackgroundChange.Replace(gifBytes))
+        assertTrue(File(themeDir, KbThemeArchive.BACKGROUND_GIF).isFile)
+        repo.update(created.id, baseSpec, ThemeRepository.BackgroundChange.Clear)
+        assertFalse(File(themeDir, KbThemeArchive.BACKGROUND_GIF).exists())
+        assertFalse(File(themeDir, KbThemeArchive.BACKGROUND_WEBP).exists())
+
+        // Chuyển IMAGE -> SOLID với Keep khi đang là GIF động: cũng phải dọn background.gif.
+        repo.update(created.id, baseSpec, ThemeRepository.BackgroundChange.Replace(gifBytes))
+        assertTrue(File(themeDir, KbThemeArchive.BACKGROUND_GIF).isFile)
+        repo.update(
+            created.id,
+            baseSpec.copy(background = ThemeBackgroundSpec(type = ThemeBackgroundType.SOLID, color = "#FF000000")),
+            ThemeRepository.BackgroundChange.Keep,
+        )
+        assertFalse(File(themeDir, KbThemeArchive.BACKGROUND_GIF).exists())
+        assertFalse(File(themeDir, KbThemeArchive.BACKGROUND_WEBP).exists())
+    }
+
+    @Test
+    fun oversizedAnimatedImageIsNotPreservedAsAnimated() = runTest {
+        // GIF hợp lệ nhưng > 4 MB: saveNew hạ về WebP tĩnh (animatedImage = false), còn importKbTheme từ chối gói vượt 4 MB.
+        val decodableOversizedGif = sampleAnimatedGifBytes() + ByteArray(KbThemeArchive.MAX_IMAGE_BYTES + 1)
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            name = "Quá lớn",
+            background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, imageFile = KbThemeArchive.BACKGROUND_GIF, animatedImage = true),
+        )
+        val downgraded = repo.saveNew(spec, decodableOversizedGif)
+        val downgradedSpec = assertNotNull(repo.loadSpec(downgraded.id))
+        assertFalse(downgradedSpec.background.animatedImage)
+        assertEquals(KbThemeArchive.BACKGROUND_WEBP, downgradedSpec.background.imageFile)
+
+        // Dữ liệu GIF hỏng > 4 MB không giải mã được khung đầu: phải ném IOException và dọn thư mục tạm.
+        val corruptOversizedGif = "GIF89a".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(2, 0, 2, 0) +
+            ByteArray(KbThemeArchive.MAX_IMAGE_BYTES + 1)
+        assertFailsWith<IOException> {
+            repo.saveNew(spec, corruptOversizedGif)
+        }
+        assertEquals(1, File(tmp.root, "themes").listFiles().orEmpty().size)
+
+        val oversizedZip = ByteArrayOutputStream().also { KbThemeArchive.write(spec, decodableOversizedGif, it) }
+        assertIs<ThemeRepository.ImportThemeResult.Error>(
+            repo.importKbTheme(ByteArrayInputStream(oversizedZip.toByteArray())),
+        )
+    }
+
+    private fun sampleAnimatedGifBytes(): ByteArray =
+        "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(
+            0x02, 0x00, 0x02, 0x00, 0x80.toByte(), 0x00, 0x00,
+            0x00, 0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+            0x21, 0xF9.toByte(), 0x04, 0x00, 0x05, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x84.toByte(), 0x51, 0x00,
+            0x3B,
+        )
+
+    private fun sampleAnimatedWebpBytes(): ByteArray =
+        "RIFF".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(0x16, 0x00, 0x00, 0x00) +
+            "WEBPVP8X".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(0x0A, 0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00)
 
     private fun samplePngBytes(w: Int, h: Int): ByteArray {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

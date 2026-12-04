@@ -15,6 +15,7 @@ import org.junit.rules.TemporaryFolder
 import vn.projectb.vietnamese.InputMethod
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SettingsRepositoryTest {
@@ -143,6 +144,55 @@ class SettingsRepositoryTest {
         assertEquals(3, settings.keyGapDp)
         assertEquals(true, settings.hapticsEnabled)
         assertEquals(false, settings.numberRow)
+        assertEquals(true, settings.keyPopupEnabled)
+        assertEquals(KeyboardSettings.THEME_FOLLOW, settings.keyEffect)
+        assertEquals(false, settings.soundEnabled)
+        assertEquals(SoundPack.SYSTEM.id, settings.soundPack)
+        assertEquals(KeyboardSettings.DEFAULT_SOUND_VOLUME, settings.soundVolume)
+    }
+
+    @Test
+    fun effectAndSoundSettingsDefaultPersistAndClamp() = runTest {
+        val store = store()
+        val repository = SettingsRepository(store)
+        val defaults = repository.settings.first()
+        assertTrue(defaults.keyPopupEnabled)
+        assertEquals(KeyboardSettings.THEME_FOLLOW, defaults.keyEffect)
+        assertFalse(defaults.soundEnabled)
+        assertEquals(SoundPack.SYSTEM.id, defaults.soundPack)
+        assertEquals(70, defaults.soundVolume)
+
+        repository.update {
+            it.copy(
+                keyPopupEnabled = false,
+                keyEffect = KeyEffectType.SNOW.name,
+                soundEnabled = true,
+                soundPack = SoundPack.SOFT_POP.id,
+                soundVolume = 45,
+            )
+        }
+        val saved = repository.settings.first()
+        assertFalse(saved.keyPopupEnabled)
+        assertEquals(KeyEffectType.SNOW.name, saved.keyEffect)
+        assertTrue(saved.soundEnabled)
+        assertEquals(SoundPack.SOFT_POP.id, saved.soundPack)
+        assertEquals(45, saved.soundVolume)
+
+        repository.update { it.copy(keyEffect = KeyEffectType.NONE.name, soundPack = KeyboardSettings.THEME_FOLLOW, soundVolume = 150) }
+        val high = repository.settings.first()
+        assertEquals(KeyEffectType.NONE.name, high.keyEffect)
+        assertEquals(KeyboardSettings.THEME_FOLLOW, high.soundPack)
+        assertEquals(100, high.soundVolume)
+
+        store.edit {
+            it[stringPreferencesKey("key_effect")] = "BAD_EFFECT"
+            it[stringPreferencesKey("sound_pack")] = "bad_pack"
+            it[intPreferencesKey("sound_volume")] = -15
+        }
+        val sanitized = repository.settings.first()
+        assertEquals(KeyboardSettings.THEME_FOLLOW, sanitized.keyEffect)
+        assertEquals(SoundPack.SYSTEM.id, sanitized.soundPack)
+        assertEquals(0, sanitized.soundVolume)
     }
 
     @Test

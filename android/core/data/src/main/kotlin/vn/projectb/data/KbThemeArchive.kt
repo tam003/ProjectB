@@ -18,6 +18,7 @@ sealed interface KbThemeReadResult {
 object KbThemeArchive {
     const val THEME_JSON = "theme.json"
     const val BACKGROUND_WEBP = "background.webp"
+    const val BACKGROUND_GIF = "background.gif"
     const val MAX_ENTRIES = 10
     const val MAX_JSON_BYTES = 64 * 1024
     const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
@@ -25,17 +26,27 @@ object KbThemeArchive {
 
     fun write(spec: ThemeSpec, imageBytes: ByteArray?, output: OutputStream) {
         val cleanSpec = if (spec.background.type == ThemeBackgroundType.IMAGE && imageBytes != null) {
-            spec.copy(background = spec.background.copy(imageFile = BACKGROUND_WEBP)).sanitized()
+            // Nền động giữ đúng tên background.gif / background.webp để không làm mất định dạng gốc khi xuất gói.
+            val imageFile = if (spec.background.animatedImage) {
+                when (spec.background.imageFile) {
+                    BACKGROUND_GIF, BACKGROUND_WEBP -> spec.background.imageFile
+                    else -> if (ImageSniffer.sniff(imageBytes)?.mime == "image/gif") BACKGROUND_GIF else BACKGROUND_WEBP
+                }
+            } else {
+                BACKGROUND_WEBP
+            }
+            spec.copy(background = spec.background.copy(imageFile = imageFile)).sanitized()
         } else {
             val type = if (spec.background.type == ThemeBackgroundType.IMAGE) ThemeBackgroundType.SOLID else spec.background.type
-            spec.copy(background = spec.background.copy(type = type, imageFile = null)).sanitized()
+            spec.copy(background = spec.background.copy(type = type, imageFile = null, animatedImage = false)).sanitized()
         }
         ZipOutputStream(output).use { zos ->
             zos.putNextEntry(ZipEntry(THEME_JSON))
             zos.write(cleanSpec.encode().toByteArray(Charsets.UTF_8))
             zos.closeEntry()
-            if (cleanSpec.background.type == ThemeBackgroundType.IMAGE && imageBytes != null) {
-                zos.putNextEntry(ZipEntry(BACKGROUND_WEBP))
+            val imgFile = cleanSpec.background.imageFile
+            if (cleanSpec.background.type == ThemeBackgroundType.IMAGE && imageBytes != null && imgFile != null) {
+                zos.putNextEntry(ZipEntry(imgFile))
                 zos.write(imageBytes)
                 zos.closeEntry()
             }
