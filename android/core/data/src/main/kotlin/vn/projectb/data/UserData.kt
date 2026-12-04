@@ -11,7 +11,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * Dữ liệu riêng của người dùng: từ đã học, gõ tắt, emoji gần đây, bộ nhớ tạm. Một instance cho cả tiến trình (IME và
+ * Dữ liệu riêng của người dùng: từ đã học, gõ tắt, emoji gần đây, bộ nhớ tạm, sticker/GIF. Một instance cho cả tiến trình (IME và
  * app cài đặt chạy chung). CSDL nằm ở vùng credential-protected mặc định: chỉ gọi [get] khi
  * `UserManager.isUserUnlocked`, lúc Direct Boot file chưa mở được.
  */
@@ -20,6 +20,7 @@ class UserData private constructor(
     val shortcuts: ShortcutRepository,
     val clipboard: ClipboardRepository,
     val emoji: EmojiRepository,
+    val media: MediaRepository,
 ) {
     companion object {
         private const val TAG = "UserData"
@@ -45,7 +46,13 @@ class UserData private constructor(
             val store = RoomUserStore(db.learning(), scope, writer) {
                 check(Looper.myLooper() == Looper.getMainLooper()) { "RoomUserStore.load() phải gọi từ luồng chính" }
             }
-            return UserData(store, ShortcutRepository(db.shortcuts()), ClipboardRepository(db.clipboard()), EmojiRepository(db.emoji()))
+            return UserData(
+                store,
+                ShortcutRepository(db.shortcuts()),
+                ClipboardRepository(db.clipboard()),
+                EmojiRepository(db.emoji()),
+                MediaRepository(db.media(), MediaStorage.dir(context)),
+            )
         }
     }
 }

@@ -50,6 +50,28 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun migrate2To3KeepsDataAndAddsEmptyMediaTable() {
+        helper.createDatabase(DB, 2).use { db ->
+            db.execSQL("INSERT INTO clipboard_item(text, pinned, createdAt) VALUES('chép', 1, 5)")
+            db.execSQL("INSERT INTO recent_emoji(emoji, usedAt) VALUES('😀', 7)")
+        }
+        val db = helper.runMigrationsAndValidate(DB, 3, true)
+        db.query("SELECT pinned FROM clipboard_item WHERE text = 'chép'").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(1, it.getInt(0))
+        }
+        db.query("SELECT usedAt FROM recent_emoji WHERE emoji = '😀'").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(7L, it.getLong(0))
+        }
+        db.query("SELECT COUNT(*) FROM media_item").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migration-test.db"
     }
