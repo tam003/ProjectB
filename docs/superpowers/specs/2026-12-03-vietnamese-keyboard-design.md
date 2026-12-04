@@ -1,7 +1,7 @@
 # Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
 
 - Ngày: 2026-12-03
-- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím), M2 (M2a + M2b), M3 (`feat/m3-settings-layout`), M6a (`feat/m6a-sticker-gif`), M4a (`feat/m4a-themes`) và M4b (hiệu ứng khi gõ, nền động GIF/WebP, âm thanh khi gõ — ngày 2026-12-05, nhánh `feat/m4b-effects-sound`, xem [spec M4b](2026-12-05-m4b-effects-sound-design.md)) đã hoàn tất mã và kiểm thử tự động; tiếp theo là M5 và M6
+- Trạng thái: đã hoàn tất toàn bộ mã nguồn và kiểm thử tự động từ M1 đến M6: M1 (bộ gõ và bàn phím), M2 (M2a + M2b), M3 (`feat/m3-settings-layout`), M6a (`feat/m6a-sticker-gif`), M4a (`feat/m4a-themes`), M4b (`feat/m4b-effects-sound`), M5 (module `keyboard` trong `tam003`, nhánh `feat/m5-keyboard-module`, xem [spec M5](2026-12-05-m5-keyboard-server-design.md)) và M6 (kho sticker/GIF đầy đủ, `:core:network`, Cửa hàng, hỗ trợ Telegram/WhatsApp — nhánh `feat/m6-sticker-store`, xem [spec M6](2026-12-05-m6-sticker-store-design.md)); còn bước kiểm thử thủ công trên máy thật/emulator và chạy `npm run db:migrate` khi triển khai `tam003`
 - Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
 
 ## 1. Mục tiêu
@@ -218,8 +218,8 @@ Mỗi mốc có kế hoạch, code và kiểm tra riêng.
 | M6a | Gửi GIF và sticker nhập từ máy (làm trước M4; **đã xong trên nhánh `feat/m6a-sticker-gif`**) |
 | M4a | Chủ đề có sẵn (10 chủ đề gồm Material You), lõi theme động, 4 font mở, bảng chọn nhanh 🎨, `.kbtheme` xuất/nhập, tab Chủ đề & trình tạo theme (**đã xong mã & kiểm thử tự động trên nhánh `feat/m4a-themes`, chờ kiểm tay trên emulator/máy thật**) |
 | M4b | Hiệu ứng khi gõ (bong bóng phím ẩn ở ô mật khẩu, gợn sóng, sao/tim/tuyết, phím sáng, viền RGB), nền động GIF/WebP có cảnh báo tốn pin, 4 bộ âm PCM WAV + âm hệ thống (**đã xong mã & kiểm thử tự động trên nhánh `feat/m4b-effects-sound`**) |
-| M5 | Module `keyboard` trong tam003 (làm song song với M1–M4 được) |
-| M6 | Sticker/GIF trên app: kho cá nhân, nhập ảnh, tải về, bảng trên bàn phím, cửa hàng |
+| M5 | Module `keyboard` trong `tam003`: schema `tools.keyboard_*`, migration `0069_keyboard_module.sql`, kiểm tra `.kbtheme` an toàn (LFH-CD/CRC-32/zip-bomb), API công khai `/api/keyboard/v1` (ETag, rate limit, chống spam tải, proxy GIPHY/Klipy), trang quản trị chủ đề & bộ sticker/GIF (**đã xong mã, rà soát và kiểm thử tự động trên nhánh `feat/m5-keyboard-module`**) |
+| M6 | Sticker/GIF đầy đủ trên Android: `:core:network` (Ktor + ETag + cache offline + SHA-256 streaming), Room v4→v5 (`pack`/`pack_item`/`tag`/`item_tag`), WorkManager Wi-Fi-only an toàn Direct Boot, hỗ trợ Telegram WebP & WhatsApp `image/webp.wasticker` 512px, bảng sticker tab/tìm kiếm/menu nhấn giữ, Cửa hàng, Kho của tôi & màn hình Dung lượng (**đã xong mã, rà soát và kiểm thử tự động trên nhánh `feat/m6-sticker-store`**) |
 
 ## 12. Cấu trúc repo
 
