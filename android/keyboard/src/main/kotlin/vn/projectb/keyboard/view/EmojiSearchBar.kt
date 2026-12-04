@@ -1,0 +1,102 @@
+package vn.projectb.keyboard.view
+
+import android.content.Context
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.annotation.VisibleForTesting
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import vn.projectb.keyboard.R
+import vn.projectb.keyboard.input.Graphemes
+
+/** Ô tìm emoji ở thanh trên cùng. Giữ chuỗi tìm ở đây: chữ gõ vào ô này không đi qua ô nhập của app. */
+class EmojiSearchBar(context: Context) : LinearLayout(context) {
+    interface Listener {
+        fun onSearchResultPicked(text: String)
+
+        fun onSearchClosed()
+    }
+
+    var listener: Listener? = null
+
+    var query: String = ""
+        private set
+
+    private val palette = KeyboardPalette.of(context)
+    private val barHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
+    private val queryView = TextView(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.START
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        setPadding(barHeight / 4, 0, barHeight / 4, 0)
+    }
+    private val adapter = EmojiCellAdapter(
+        cellWidth = barHeight,
+        cellHeight = barHeight,
+        textColor = palette.text,
+        onClick = { listener?.onSearchResultPicked(it) },
+    ).apply { textSizeSp = 22f }
+
+    @VisibleForTesting
+    internal val results = RecyclerView(context).apply {
+        layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
+        adapter = this@EmojiSearchBar.adapter
+        itemAnimator = null
+    }
+
+    @VisibleForTesting
+    internal val closeButton = TextView(context).apply {
+        text = "✕"
+        contentDescription = "Đóng tìm emoji"
+        gravity = Gravity.CENTER
+        setTextColor(palette.text)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        setOnClickListener { listener?.onSearchClosed() }
+    }
+
+    init {
+        orientation = HORIZONTAL
+        setBackgroundColor(palette.background)
+        addView(queryView, LayoutParams(0, barHeight, 2f))
+        addView(results, LayoutParams(0, barHeight, 5f))
+        addView(closeButton, LayoutParams(barHeight, barHeight))
+        showQuery()
+    }
+
+    fun type(text: String) {
+        query += text
+        showQuery()
+    }
+
+    /** Xoá một ký tự (cả cụm emoji); trả false nếu ô đã trống. */
+    fun backspace(): Boolean {
+        if (query.isEmpty()) return false
+        query = query.dropLast(Graphemes.lastLength(query))
+        showQuery()
+        return true
+    }
+
+    fun clear() {
+        query = ""
+        showQuery()
+    }
+
+    fun setResults(items: List<String>) {
+        adapter.items = items
+        results.scrollToPosition(0)
+    }
+
+    private fun showQuery() {
+        if (query.isEmpty()) {
+            queryView.text = "🔍 Tìm emoji"
+            queryView.setTextColor(palette.hint)
+        } else {
+            queryView.text = "🔍 $query"
+            queryView.setTextColor(palette.text)
+        }
+    }
+}
