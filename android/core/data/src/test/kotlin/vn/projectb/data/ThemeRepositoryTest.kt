@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.flow.first
@@ -23,6 +24,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -107,6 +109,47 @@ class ThemeRepositoryTest {
         assertNull(repo.backgroundFile(cleared.id))
         assertFalse(bgFile.exists())
         assertEquals(ThemeBackgroundType.SOLID, repo.loadSpec(cleared.id)?.background?.type)
+
+        // Chuyển IMAGE -> SOLID với BackgroundChange.Keep cũng phải xoá background.webp cũ.
+        val reAdded = assertNotNull(repo.update(saved.id, spec, ThemeRepository.BackgroundChange.Replace(webp2)))
+        val reAddedBg = assertNotNull(repo.backgroundFile(reAdded.id))
+        assertTrue(reAddedBg.isFile)
+        val switchedToSolid = assertNotNull(
+            repo.update(
+                saved.id,
+                spec.copy(background = ThemeBackgroundSpec(type = ThemeBackgroundType.SOLID, color = "#FF000000")),
+                ThemeRepository.BackgroundChange.Keep,
+            ),
+        )
+        assertNull(repo.backgroundFile(switchedToSolid.id))
+        assertFalse(reAddedBg.exists())
+    }
+
+    @Test
+    fun saveNewFailureCleansUpCreatedDirectory() = runTest {
+        val orphanRoot = File(tmp.root, "orphan-themes")
+        val failingDao = object : ThemeDao by db.themes() {
+            override suspend fun upsert(entity: CustomThemeEntity) {
+                throw IOException("Lỗi ghi CSDL giả lập")
+            }
+        }
+        val failingRepo = ThemeRepository(failingDao, orphanRoot, clock = { now })
+        val webp = assertNotNull(ThemeImageCodec.encodeBackgroundWebp(samplePngBytes(400, 200)))
+        val spec = BuiltInThemes.DARK_SPEC.copy(
+            name = "Thất bại",
+            background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, imageFile = "background.webp"),
+        )
+        assertFailsWith<IOException> {
+            failingRepo.saveNew(spec, webp)
+        }
+        assertTrue(orphanRoot.listFiles().orEmpty().isEmpty())
+
+        val validZip = ByteArrayOutputStream().also { KbThemeArchive.write(BuiltInThemes.LIGHT_SPEC, null, it) }
+        val importErr = assertIs<ThemeRepository.ImportThemeResult.Error>(
+            failingRepo.importKbTheme(ByteArrayInputStream(validZip.toByteArray())),
+        )
+        assertEquals("Không lưu được chủ đề vào bộ nhớ", importErr.reason)
+        assertTrue(orphanRoot.listFiles().orEmpty().isEmpty())
     }
 
     @Test

@@ -58,6 +58,9 @@ object KbThemeArchive {
                     if (entry.isDirectory || !isSafeSingleSegmentName(name)) {
                         return KbThemeReadResult.Error("Đường dẫn tệp bên trong gói không hợp lệ")
                     }
+                    if (name in files) {
+                        return KbThemeReadResult.Error("Gói .kbtheme có tệp trùng tên")
+                    }
                     val entryLimit = if (name == THEME_JSON) MAX_JSON_BYTES else MAX_IMAGE_BYTES
                     // Đếm byte thực tế khi đọc: không tin entry.size vì zip ác ý có thể giả mạo kích thước nhỏ.
                     val bytes = readBounded(zis, entryLimit, MAX_TOTAL_BYTES - totalBytes)
@@ -73,6 +76,9 @@ object KbThemeArchive {
             return KbThemeReadResult.Error("Không đọc được file .kbtheme")
         }
 
+        if (count == 0) {
+            return KbThemeReadResult.Error("File không phải gói .kbtheme hợp lệ")
+        }
         val jsonBytes = files[THEME_JSON]
             ?: return KbThemeReadResult.Error("Gói .kbtheme thiếu theme.json")
         val spec = when (val parsed = ThemeSpec.parse(jsonBytes.toString(Charsets.UTF_8))) {
@@ -85,7 +91,11 @@ object KbThemeArchive {
 
         val imageBytes = if (spec.background.type == ThemeBackgroundType.IMAGE) {
             val imgName = spec.background.imageFile
-            imgName?.let { files[it] }
+                ?: return KbThemeReadResult.Error("Gói .kbtheme thiếu ảnh nền đã khai báo")
+            if (imgName == THEME_JSON) {
+                return KbThemeReadResult.Error("Tên tệp ảnh nền không hợp lệ")
+            }
+            files[imgName]
                 ?: return KbThemeReadResult.Error("Gói .kbtheme thiếu ảnh nền đã khai báo")
         } else {
             null

@@ -101,6 +101,40 @@ class KbThemeArchiveTest {
         assertIs<KbThemeReadResult.Error>(KbThemeArchive.read(ByteArrayInputStream(missingImgZip)))
     }
 
+    @Test
+    fun rejectsNonZipDuplicateEntriesAndThemeJsonAsImage() {
+        val nonZip = assertIs<KbThemeReadResult.Error>(
+            KbThemeArchive.read(ByteArrayInputStream("not-a-zip".toByteArray())),
+        )
+        assertEquals("File không phải gói .kbtheme hợp lệ", nonZip.reason)
+
+        val validJson = ThemeSpec().encode().toByteArray()
+        val duplicateZip = buildDuplicateNameZip(KbThemeArchive.THEME_JSON, validJson)
+        val duplicateResult = assertIs<KbThemeReadResult.Error>(
+            KbThemeArchive.read(ByteArrayInputStream(duplicateZip)),
+        )
+        assertEquals("Gói .kbtheme có tệp trùng tên", duplicateResult.reason)
+
+        val selfImgSpec = ThemeSpec(
+            background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, imageFile = KbThemeArchive.THEME_JSON),
+        ).encode()
+        val selfImgZip = buildZip(KbThemeArchive.THEME_JSON to selfImgSpec.toByteArray())
+        assertIs<KbThemeReadResult.Error>(KbThemeArchive.read(ByteArrayInputStream(selfImgZip)))
+    }
+
+    private fun buildDuplicateNameZip(name: String, data: ByteArray): ByteArray {
+        val placeholder = "X" + name.drop(1)
+        val raw = buildZip(name to data, placeholder to data)
+        val replacement = name.toByteArray(Charsets.US_ASCII)
+        val rawText = raw.toString(Charsets.ISO_8859_1)
+        var idx = rawText.indexOf(placeholder)
+        while (idx >= 0) {
+            replacement.copyInto(raw, idx)
+            idx = rawText.indexOf(placeholder, idx + 1)
+        }
+        return raw
+    }
+
     private fun buildZip(vararg entries: Pair<String, ByteArray>): ByteArray {
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zos ->

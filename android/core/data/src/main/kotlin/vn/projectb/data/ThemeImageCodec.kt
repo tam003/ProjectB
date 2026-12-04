@@ -36,11 +36,14 @@ object ThemeImageCodec {
         val w = ((crop.right - crop.left) * bitmap.width).roundToInt().coerceIn(1, bitmap.width - x)
         val h = ((crop.bottom - crop.top) * bitmap.height).roundToInt().coerceIn(1, bitmap.height - y)
         val cropped = Bitmap.createBitmap(bitmap, x, y, w, h)
-        val scaled = scaleToMaxWidth(cropped, MAX_WIDTH_PX)
         try {
-            return compressWebp(scaled)
+            val scaled = scaleToMaxWidth(cropped, MAX_WIDTH_PX)
+            try {
+                return compressWebp(scaled)
+            } finally {
+                if (scaled !== cropped) scaled.recycle()
+            }
         } finally {
-            if (scaled !== cropped) scaled.recycle()
             if (cropped !== bitmap) cropped.recycle()
         }
     }
@@ -103,7 +106,12 @@ object ThemeImageCodec {
             BitmapFactory.Options().apply { inSampleSize = sample },
         ) ?: return null
         val matrix = exifMatrix(bytes) ?: return decoded
-        val rotated = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        val rotated = try {
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+        } catch (t: Throwable) {
+            decoded.recycle()
+            throw t
+        }
         if (rotated !== decoded) decoded.recycle()
         return rotated
     }
@@ -146,7 +154,8 @@ object ThemeImageCodec {
                 else -> return null
             }
         }
-    } catch (_: IOException) {
+    // ExifInterface có thể ném RuntimeException/IllegalArgumentException với dữ liệu EXIF lỗi từ ảnh ngoài.
+    } catch (_: Exception) {
         null
     }
 }
