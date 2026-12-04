@@ -289,6 +289,51 @@ class PackTagMediaRepositoryTest {
     }
 
     @Test
+    fun vietnameseAccentFoldedSearchMatchesUnaccentedAndPreservesAccentedPrecision() = runTest {
+        val catId = media.upsertOnlineBookmark(
+            MediaItem(
+                kind = MediaKind.STICKER,
+                source = MediaSource.SERVER,
+                mime = "image/webp",
+                width = 100,
+                height = 100,
+                sizeBytes = 10,
+                sha256 = "cat-fold-sha",
+                addedAt = 1L,
+                name = "Mèo đáng yêu",
+            ),
+        )
+        val leopardId = media.upsertOnlineBookmark(
+            MediaItem(
+                kind = MediaKind.STICKER,
+                source = MediaSource.SERVER,
+                mime = "image/webp",
+                width = 100,
+                height = 100,
+                sizeBytes = 10,
+                sha256 = "leopard-fold-sha",
+                addedAt = 2L,
+                name = "Báo Đốm",
+            ),
+        )
+        tags.setTagsForItem(catId, listOf("dễ thương", "mèo con"))
+        tags.setTagsForItem(leopardId, listOf("động vật"))
+
+        // Gõ không dấu khớp cả tên và tag tiếng Việt có dấu (kể cả đ/Đ -> d).
+        assertEquals(listOf(catId), media.search("meo").first().map { it.id })
+        assertEquals(listOf(catId), media.search("de thuong").first().map { it.id })
+        assertEquals(listOf(catId), media.search("DANG YEU").first().map { it.id })
+        assertEquals(listOf(leopardId), media.search("bao dom").first().map { it.id })
+        assertEquals(listOf(leopardId), media.search("dong vat").first().map { it.id })
+
+        // Khi gõ có dấu rõ ràng thì giữ đối sánh chính xác theo dấu (không phân biệt hoa thường).
+        assertEquals(listOf(catId), media.search("Mèo").first().map { it.id })
+        assertTrue(media.search("méo").first().isEmpty())
+        assertEquals(listOf(leopardId), media.search("đốm").first().map { it.id })
+        assertEquals(listOf(leopardId, catId), media.search("đ").first().map { it.id })
+    }
+
+    @Test
     fun bulkDeleteRemovesRowsAndLocalFilesWithoutDeletingMediaDir() = runTest {
         val f1 = File(dir, "f1.webp").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val f2 = File(dir, "f2.gif").apply { writeBytes(byteArrayOf(4, 5, 6)) }

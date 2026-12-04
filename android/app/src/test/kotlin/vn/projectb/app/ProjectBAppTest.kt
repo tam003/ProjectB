@@ -11,6 +11,7 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,10 +101,12 @@ class ProjectBAppTest {
     val compose = createComposeRule()
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private var latestSettings = KeyboardSettings()
 
     // Singleton của cả tiến trình: tạo lại để không dùng DataStore/CSDL của test trước.
     @Before
     fun resetSingletons() {
+        latestSettings = KeyboardSettings()
         for (type in listOf(SettingsRepository::class.java, UserData::class.java)) {
             type.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
         }
@@ -113,6 +116,8 @@ class ProjectBAppTest {
         val repository = SettingsRepository.get(context)
         val userData = UserData.get(context)
         compose.setContent {
+            val collected by repository.settings.collectAsState(initial = KeyboardSettings())
+            latestSettings = collected
             MaterialTheme {
                 ProjectBApp(step, repository, userData, AppActions(openImeSettings = {}, showImePicker = {}), startRoute = startRoute)
             }
@@ -235,11 +240,10 @@ class ProjectBAppTest {
             override suspend fun markUsed(id: Long, now: Long) = Unit
             override suspend fun setFavorite(id: Long, favorite: Boolean) = Unit
             override suspend fun rename(id: Long, name: String) = Unit
-            override suspend fun markDownloaded(id: Long, localPath: String, sha256: String, sizeBytes: Long, mime: String) = Unit
+            override suspend fun markDownloaded(id: Long, localPath: String, sha256: String, sizeBytes: Long, mime: String) = 0
             override suspend fun clearLocalPath(id: Long) = Unit
             override suspend fun delete(id: Long) = Unit
             override suspend fun deleteMany(ids: List<Long>) = Unit
-            override fun search(query: String) = flowOf(emptyList<MediaItem>())
             override fun observeSearchRows() = flowOf(emptyList<MediaSearchRow>())
         }
         val media = MediaRepository(cancellingDao, dir)
@@ -335,7 +339,7 @@ class ProjectBAppTest {
             compose.onAllNodesWithText("Ghép cặp Sáng / Tối riêng").fetchSemanticsNodes().isNotEmpty() &&
                 runBlocking {
                     val saved = userData.themes.themes.first().firstOrNull { it.name == "Xanh ngọc" }
-                    saved != null && repository.settings.first().themeId == saved.id
+                    saved != null && latestSettings.themeId == saved.id
                 }
         }
         val savedList = runBlocking { userData.themes.themes.first() }
@@ -580,8 +584,9 @@ class ProjectBAppTest {
         compose.onNodeWithText("Phóng to phím khi chạm").performScrollTo().performClick()
         compose.onNodeWithText("Gợn sóng").performScrollTo().performClick()
 
+        // Quan sát qua flow đã collect thay vì gọi repository.settings.first() dồn dập khi DataStore đang ghi trên Windows.
         compose.waitUntil(5_000) {
-            val s = runBlocking { repository.settings.first() }
+            val s = latestSettings
             s.soundEnabled &&
                 s.soundPack == SoundPack.MECHANICAL.id &&
                 s.soundVolume != KeyboardSettings.DEFAULT_SOUND_VOLUME &&

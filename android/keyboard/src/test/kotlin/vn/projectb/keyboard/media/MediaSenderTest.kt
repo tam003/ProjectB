@@ -22,7 +22,12 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Before
 import org.junit.runner.RunWith
@@ -354,6 +359,124 @@ class MediaSenderTest {
             val share = sender.prepareRemoteGif(gif, "https://keyboard.tam003.com", client, emptyList())
             assertIs<MediaSender.Prepared.Share>(share)
             assertEquals("image/gif", share.mime)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun pngConversionHandlesNullSha256WithShortIdAndDotKeys() = runTest {
+        val file = webpFile()
+        val shortIdItem = MediaItem(
+            id = 1L,
+            kind = MediaKind.STICKER,
+            source = MediaSource.LOCAL_IMPORT,
+            localPath = file.name,
+            mime = "image/webp",
+            width = 8,
+            height = 8,
+            sizeBytes = file.length(),
+            sha256 = null,
+            addedAt = 0L,
+        )
+
+        val prepared = sender.prepare(shortIdItem, file, listOf("image/png"))
+        assertIs<MediaSender.Prepared.Commit>(prepared)
+        assertEquals("image/png", prepared.mime)
+        val png = File(File(context.cacheDir, "send"), "1.png")
+        assertTrue(png.isFile)
+        assertEquals(0x89.toByte(), png.readBytes()[0])
+
+        // Khoá chứa dấu chấm ("..") không được phép lọt vào tên tệp cache.
+        val dotKeyItem = shortIdItem.copy(id = 2L, sha256 = "..")
+        val dotPrepared = sender.prepare(dotKeyItem, file, listOf("image/png"))
+        assertIs<MediaSender.Prepared.Commit>(dotPrepared)
+        val sendDir = File(context.cacheDir, "send")
+        assertFalse(File(sendDir, "..png").exists())
+        assertTrue(sendDir.listFiles()?.any { it.name.endsWith(".png") && it.name != "1.png" } == true)
+    }
+
+    @Test
+    fun whatsappStickerDownsamplesLarge1200x600ImageTo512Square() = runTest {
+        val large = File(mediaDir, "large1200.webp").apply {
+            val bmp = Bitmap.createBitmap(1200, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+            outputStream().use { bmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 90, it) }
+            bmp.recycle()
+        }
+        val sticker = MediaItem(
+            id = 1L,
+            kind = MediaKind.STICKER,
+            source = MediaSource.SERVER,
+            localPath = large.name,
+            mime = "image/webp",
+            width = 1200,
+            height = 600,
+            sizeBytes = large.length(),
+            sha256 = null,
+            addedAt = 0L,
+        )
+
+        val prepared = sender.prepare(sticker, large, listOf(MediaSendPlan.WA_STICKER))
+        assertIs<MediaSender.Prepared.Commit>(prepared)
+        assertEquals(MediaSendPlan.WA_STICKER, prepared.mime)
+
+        val outFile = File(File(context.cacheDir, "send"), "1_wa512.webp")
+        assertTrue(outFile.isFile)
+        val decoded = BitmapFactory.decodeFile(outFile.path)
+        try {
+            assertEquals(512, decoded.width)
+            assertEquals(512, decoded.height)
+            assertTrue(decoded.hasAlpha())
+            // Ảnh 1200x600 co theo tỉ lệ 2:1 thành 512x256 ở giữa khung 512x512 nên dải trên/dưới phải trong suốt.
+            assertEquals(0, Color.alpha(decoded.getPixel(256, 16)))
+            assertEquals(0, Color.alpha(decoded.getPixel(256, 496)))
+            assertEquals(255, Color.alpha(decoded.getPixel(256, 256)))
+            assertTrue(Color.blue(decoded.getPixel(256, 256)) > 200)
+        } finally {
+            decoded.recycle()
+        }
+    }
+
+    @Test
+    fun concurrentPrepareOnlineDeduplicatesDownloadForSameItem() = runBlocking {
+        val payload = webpFile().readBytes()
+        val sha = FileVerifier.sha256Hex(payload)
+        val calls = AtomicInteger(0)
+        val engine = MockEngine {
+            calls.incrementAndGet()
+            delay(50)
+            respond(
+                content = payload,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "image/webp"),
+            )
+        }
+        val concurrentSender = MediaSender(context, io = Dispatchers.Default)
+        val client = KeyboardApiClient(engine = engine, io = Dispatchers.Default)
+        try {
+            val onlineItem = MediaItem(
+                id = 55,
+                kind = MediaKind.STICKER,
+                source = MediaSource.SERVER,
+                localPath = null,
+                mime = "image/webp",
+                width = 8,
+                height = 8,
+                sizeBytes = payload.size.toLong(),
+                sha256 = sha,
+                addedAt = 1L,
+                remoteId = "srv-55",
+                previewUrl = "/media/55_p.webp",
+                fullUrl = "/media/55.webp",
+            )
+            val (first, second) = coroutineScope {
+                val a = async { concurrentSender.prepareOnline(onlineItem, "https://keyboard.tam003.com", client, listOf("image/webp")) }
+                val b = async { concurrentSender.prepareOnline(onlineItem, "https://keyboard.tam003.com", client, listOf("image/webp")) }
+                a.await() to b.await()
+            }
+            assertIs<MediaSender.Prepared.Commit>(first)
+            assertIs<MediaSender.Prepared.Commit>(second)
+            assertEquals(1, calls.get())
         } finally {
             client.close()
         }

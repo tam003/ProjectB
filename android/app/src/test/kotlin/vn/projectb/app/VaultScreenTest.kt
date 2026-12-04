@@ -1,14 +1,35 @@
 package vn.projectb.app
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.ColorFilter
+import android.graphics.PixelFormat
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
 import android.os.Looper
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,6 +39,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.core.app.ActivityOptionsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -30,7 +52,10 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
@@ -197,7 +222,10 @@ class VaultScreenTest {
             // Mở chi tiết mục Cún online: gắn vào bộ, gắn tag "vui, hai", và xếp hàng tải về máy.
             compose.onNodeWithText("Tất cả").performClick()
             compose.onNodeWithContentDescription("Cún online").performClick()
-            waitUntilReady { compose.onAllNodesWithText("Chi tiết mục").fetchSemanticsNodes().isNotEmpty() }
+            waitUntilReady {
+                compose.onAllNodes(hasText("Tag (ngăn cách bằng dấu phẩy)") and isEnabled())
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
             compose.onNodeWithText("Tag (ngăn cách bằng dấu phẩy)").performTextInput("vui, hai")
             compose.onNodeWithText("Lưu").performClick()
             waitUntilReady { compose.onAllNodesWithText("Chi tiết mục").fetchSemanticsNodes().isEmpty() }
@@ -378,5 +406,359 @@ class VaultScreenTest {
         } finally {
             client.close()
         }
+    }
+
+    @Test
+    fun detailDialogImmediateRenameDoesNotWipeExistingTags() {
+        val userData = UserData.get(context)
+        val mediaDir = MediaStorage.dir(context).apply { mkdirs() }
+        val localFile = File(mediaDir, "keep-tags.webp").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+
+        var itemId = 0L
+        runBlocking {
+            itemId = userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.STICKER,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = localFile.name,
+                    mime = "image/webp",
+                    width = 128,
+                    height = 128,
+                    sizeBytes = 4L,
+                    sha256 = "e".repeat(64),
+                    addedAt = 10L,
+                    name = "Mèo gốc",
+                ),
+            )
+            userData.tags.setTagsForItem(itemId, listOf("de thuong", "meo"))
+        }
+
+        val client = KeyboardApiClient(MockEngine { respond(ByteArray(0), HttpStatusCode.NotFound) })
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    StickerScreen(
+                        userData = userData,
+                        importer = importer,
+                        settings = KeyboardSettings(),
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                        onOpenStorage = {},
+                        onBack = {},
+                    )
+                }
+            }
+
+            waitUntilReady {
+                compose.onAllNodesWithContentDescription("Mèo gốc").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Mèo gốc").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Chi tiết mục").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Đổi tên và bấm Lưu ngay mà không đụng tới ô tag -> các tag có sẵn phải được giữ nguyên.
+            compose.onNodeWithText("Mèo gốc").performTextClearance()
+            compose.onNodeWithText("Tên mục").performTextInput("Mèo mới")
+            compose.onNodeWithText("Lưu").performClick()
+
+            waitUntilReady {
+                compose.onAllNodesWithText("Chi tiết mục").fetchSemanticsNodes().isEmpty() &&
+                    runBlocking { userData.media.findById(itemId)?.name == "Mèo mới" }
+            }
+            val savedTags = runBlocking { userData.tags.observeTagsForItem(itemId).first().map { it.name } }
+            assertEquals(listOf("de thuong", "meo"), savedTags)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun showsGiphyAttributionInVaultAndDetailDialogWhenGiphyBookmarkVisible() {
+        val userData = UserData.get(context)
+        val mediaDir = MediaStorage.dir(context).apply { mkdirs() }
+        val localFile = File(mediaDir, "local-one.webp").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+
+        runBlocking {
+            userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.GIF,
+                    source = MediaSource.GIPHY,
+                    localPath = null,
+                    mime = "image/gif",
+                    width = 320,
+                    height = 240,
+                    sizeBytes = 32_000L,
+                    sha256 = null,
+                    addedAt = 50L,
+                    name = "Mèo GIPHY",
+                    remoteId = "giphy:cat-99",
+                    previewUrl = "https://cdn.example/cat-sm.gif",
+                    fullUrl = "https://cdn.example/cat-full.gif",
+                ),
+            )
+            userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.STICKER,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = localFile.name,
+                    mime = "image/webp",
+                    width = 128,
+                    height = 128,
+                    sizeBytes = 4L,
+                    sha256 = "f".repeat(64),
+                    addedAt = 40L,
+                    name = "Sticker máy",
+                ),
+            )
+        }
+
+        val client = KeyboardApiClient(MockEngine { respond(ByteArray(0), HttpStatusCode.NotFound) })
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    StickerScreen(
+                        userData = userData,
+                        importer = importer,
+                        settings = KeyboardSettings(),
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                        onOpenStorage = {},
+                        onBack = {},
+                    )
+                }
+            }
+
+            waitUntilReady {
+                compose.onAllNodesWithText("Powered by GIPHY").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Powered by GIPHY").assertExists()
+
+            // Mở chi tiết mục GIPHY: phải hiển thị dòng nguồn Powered by GIPHY.
+            compose.onNodeWithContentDescription("Mèo GIPHY").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Nguồn: Powered by GIPHY").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Nguồn: Powered by GIPHY").assertExists()
+            compose.onNodeWithText("Đóng").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Chi tiết mục").fetchSemanticsNodes().isEmpty()
+            }
+
+            // Chuyển sang lọc Đã tải (ẩn mục GIPHY): dòng ghi nguồn GIPHY phải ẩn theo danh sách đang hiển thị.
+            compose.onNodeWithText("Đã tải").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Powered by GIPHY").fetchSemanticsNodes().isEmpty()
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun multiSelectBulkAddTagsAddToPackAndPrunesHiddenSelection() {
+        val userData = UserData.get(context)
+        val mediaDir = MediaStorage.dir(context).apply { mkdirs() }
+        val localFile = File(mediaDir, "bulk-local.webp").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+
+        var item1Id = 0L
+        var item2Id = 0L
+        var packId = 0L
+        runBlocking {
+            item1Id = userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.STICKER,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = localFile.name,
+                    mime = "image/webp",
+                    width = 128,
+                    height = 128,
+                    sizeBytes = 4L,
+                    sha256 = "1".repeat(64),
+                    addedAt = 100L,
+                    name = "Mục một",
+                ),
+            )
+            item2Id = userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.GIF,
+                    source = MediaSource.SERVER,
+                    localPath = null,
+                    mime = "image/gif",
+                    width = 200,
+                    height = 200,
+                    sizeBytes = 8_000L,
+                    sha256 = "2".repeat(64),
+                    addedAt = 90L,
+                    name = "Mục hai",
+                    remoteId = "srv-two",
+                    previewUrl = "/files/two.gif",
+                    fullUrl = "/files/two.gif",
+                ),
+            )
+            packId = userData.packs.createUserPack("Bộ gom")
+        }
+
+        val client = KeyboardApiClient(MockEngine { respond(ByteArray(0), HttpStatusCode.NotFound) })
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    StickerScreen(
+                        userData = userData,
+                        importer = importer,
+                        settings = KeyboardSettings(),
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                        onOpenStorage = {},
+                        onBack = {},
+                    )
+                }
+            }
+
+            waitUntilReady {
+                compose.onAllNodesWithContentDescription("Mục một").fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithContentDescription("Mục hai").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Chọn 2 mục rồi đổi sang lọc Đã tải: mục ẩn phải tự bị bỏ khỏi selectedIds.
+            compose.onNodeWithText("Chọn nhiều").performClick()
+            compose.onNodeWithContentDescription("Mục một").performClick()
+            compose.onNodeWithContentDescription("Mục hai").performClick()
+            compose.onNodeWithText("Xoá (2)").assertExists()
+
+            compose.onNodeWithText("Đã tải").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Xoá (1)").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Quay lại Tất cả, chọn lại Mục hai và gắn tag hàng loạt.
+            compose.onNodeWithText("Tất cả").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithContentDescription("Mục hai").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Mục hai").performClick()
+            compose.onNodeWithText("Xoá (2)").assertExists()
+
+            compose.onNodeWithText("Gắn tag").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Gắn tag cho các mục đã chọn").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Tag (ngăn cách bằng dấu phẩy)").performTextInput("vui, nhom")
+            compose.onNode(hasText("Gắn tag") and hasAnyAncestor(isDialog())).performClick()
+            waitUntilReady {
+                runBlocking {
+                    userData.tags.observeTagsForItem(item1Id).first().map { it.name } == listOf("nhom", "vui") &&
+                        userData.tags.observeTagsForItem(item2Id).first().map { it.name } == listOf("nhom", "vui")
+                }
+            }
+
+            // Chọn nhiều lại và dùng nút "Thêm vào bộ".
+            compose.onNodeWithText("Chọn nhiều").performClick()
+            compose.onNodeWithContentDescription("Mục một").performClick()
+            compose.onNodeWithContentDescription("Mục hai").performClick()
+            compose.onNodeWithText("Thêm vào bộ").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Chọn bộ để thêm").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNode(hasText("Bộ gom") and hasAnyAncestor(isDialog())).performClick()
+            waitUntilReady {
+                runBlocking {
+                    userData.packs.listPackItems(packId).map { it.id }.toSet() == setOf(item1Id, item2Id)
+                }
+            }
+            val packItems = runBlocking { userData.packs.listPackItems(packId) }
+            assertEquals(setOf(item1Id, item2Id), packItems.map { it.id }.toSet())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun pickerHandlesActivityNotFoundGracefully() {
+        val userData = UserData.get(context)
+        val client = KeyboardApiClient(MockEngine { respond(ByteArray(0), HttpStatusCode.NotFound) })
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        val registryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    throw ActivityNotFoundException("Không có trình chọn ảnh")
+                }
+            }
+        }
+
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                        StickerScreen(
+                            userData = userData,
+                            importer = importer,
+                            settings = KeyboardSettings(),
+                            previewCache = OnlinePreviewCache(context, client),
+                            downloadScheduler = DownloadScheduler(context),
+                            onOpenStorage = {},
+                            onBack = {},
+                        )
+                    }
+                }
+            }
+            compose.onNodeWithText("Nhập từ máy").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Không tìm thấy trình chọn ảnh trên thiết bị")
+                    .fetchSemanticsNodes().isNotEmpty()
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun mediaDrawableImagePausesAndResumesAnimatableOnVisibilityAggregated() {
+        var hostView: View? = null
+        val anim = object : Drawable(), Animatable {
+            private var running = false
+            override fun start() { running = true }
+            override fun stop() { running = false }
+            override fun isRunning(): Boolean = running
+            override fun draw(canvas: Canvas) = Unit
+            override fun setAlpha(alpha: Int) = Unit
+            override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = PixelFormat.TRANSPARENT
+        }
+
+        compose.setContent {
+            hostView = LocalView.current
+            MediaDrawableImage(drawable = anim, modifier = Modifier.size(48.dp))
+        }
+        compose.waitForIdle()
+
+        fun findImageView(view: View): ImageView? {
+            if (view is ImageView) return view
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    findImageView(view.getChildAt(i))?.let { return it }
+                }
+            }
+            return null
+        }
+
+        val imageView = findImageView(assertNotNull(hostView))
+        assertNotNull(imageView)
+        assertTrue(anim.isRunning)
+
+        imageView.onVisibilityAggregated(false)
+        assertFalse(anim.isRunning)
+
+        imageView.onVisibilityAggregated(true)
+        assertTrue(anim.isRunning)
     }
 }

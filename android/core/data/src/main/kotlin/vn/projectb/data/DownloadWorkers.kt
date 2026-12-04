@@ -13,8 +13,10 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import vn.projectb.network.DownloadResult
+import vn.projectb.network.FileVerifier
 import vn.projectb.network.KeyboardApiClient
 
 /** Cho phép kiểm thử tiêm [KeyboardApiClient] dùng `MockEngine` thay vì gọi mạng thật. */
@@ -53,6 +55,10 @@ class MediaDownloadWorker(
             return@withContext Result.failure(workDataOf(KEY_ERROR to "Mục này chỉ hỗ trợ đánh dấu trực tuyến"))
         }
 
+        // Mọi tệp tải từ máy chủ đều bắt buộc có mã kiểm tra SHA-256 hợp lệ trước khi tải.
+        val expectedSha = item.sha256?.trim()?.takeIf { FileVerifier.isValidSha256(it) }
+            ?: return@withContext Result.failure(workDataOf(KEY_ERROR to "Thiếu mã kiểm tra SHA-256"))
+
         val existingFile = mediaRepo.fileOrNull(item)
         if (existingFile != null && existingFile.isFile && existingFile.length() > 0L) {
             return@withContext Result.success()
@@ -70,7 +76,7 @@ class MediaDownloadWorker(
                     baseUrl = baseUrl,
                     rawUrl = item.fullUrl!!,
                     target = tempFile,
-                    expectedSha256 = item.sha256,
+                    expectedSha256 = expectedSha,
                     maxBytes = maxBytes,
                 )
             }
@@ -101,7 +107,7 @@ class MediaDownloadWorker(
                     } else {
                         tempFile.delete()
                     }
-                    try {
+                    val updatedRows = try {
                         mediaRepo.markDownloaded(
                             id = item.id,
                             localPath = finalFile.name,
@@ -110,13 +116,24 @@ class MediaDownloadWorker(
                             mime = resolvedMime,
                         )
                     } catch (e: CancellationException) {
-                        if (!existedBefore) finalFile.delete()
+                        // Chỉ xoá tệp nếu chưa có bản ghi nào khác (ví dụ luồng nhập cục bộ song song) đang giữ cùng SHA-256.
+                        withContext(NonCancellable) {
+                            if (!existedBefore && !isShaReferenced(mediaRepo, download.sha256)) {
+                                finalFile.delete()
+                            }
+                        }
                         throw e
                     } catch (e: Exception) {
-                        if (!existedBefore) finalFile.delete()
+                        if (!existedBefore && !isShaReferenced(mediaRepo, download.sha256)) {
+                            finalFile.delete()
+                        }
                         return@withContext Result.failure(
                             workDataOf(KEY_ERROR to (e.message ?: "Không lưu được thông tin tệp đã tải")),
                         )
+                    }
+                    if (updatedRows == 0 && !isShaReferenced(mediaRepo, download.sha256)) {
+                        // Mục đã bị xoá trong lúc đang tải: dọn tệp mồ côi nếu không còn bản ghi nào dùng SHA-256 này.
+                        finalFile.delete()
                     }
                     Result.success()
                 }
@@ -132,6 +149,15 @@ class MediaDownloadWorker(
         } finally {
             if (tempFile.exists()) tempFile.delete()
         }
+    }
+
+    private suspend fun isShaReferenced(mediaRepo: MediaRepository, sha256: String): Boolean = try {
+        mediaRepo.findBySha(sha256) != null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // Nếu không đọc được DB lúc dọn dẹp thì giữ tệp để tránh xoá nhầm tệp đang được dùng.
+        true
     }
 
     private fun detectMime(file: File, item: MediaItem): String {

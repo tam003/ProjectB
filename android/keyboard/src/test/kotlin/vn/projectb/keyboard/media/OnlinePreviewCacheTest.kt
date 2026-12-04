@@ -12,7 +12,12 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -172,6 +177,36 @@ class OnlinePreviewCacheTest {
             thumbs.loadRemote("k1", "https://keyboard.tam003.com", "/p/1.png", diskCache, 64) { third = it }?.join()
             assertNotNull(third)
             assertEquals(2, calls)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun concurrentGetOrFetchSameUrlDownloadsOnceWithStripedLocks() = runBlocking {
+        val calls = AtomicInteger(0)
+        val payload = ByteArray(128) { it.toByte() }
+        val engine = MockEngine {
+            calls.incrementAndGet()
+            delay(50)
+            respond(
+                content = payload,
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "image/webp"),
+            )
+        }
+        val client = KeyboardApiClient(engine = engine, io = Dispatchers.Default)
+        try {
+            val cache = OnlinePreviewCache(context, client, io = Dispatchers.Default)
+            val (first, second) = coroutineScope {
+                val a = async { cache.getOrFetch("https://keyboard.tam003.com", "/preview/shared.webp") }
+                val b = async { cache.getOrFetch("https://keyboard.tam003.com", "/preview/shared.webp") }
+                a.await() to b.await()
+            }
+            assertNotNull(first)
+            assertNotNull(second)
+            assertEquals(first.path, second.path)
+            assertEquals(1, calls.get())
         } finally {
             client.close()
         }

@@ -1,5 +1,6 @@
 package vn.projectb.app
 
+import android.util.Log
 import android.widget.ImageView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -69,6 +70,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import vn.projectb.data.DownloadScheduler
 import vn.projectb.data.KeyboardSettings
@@ -84,6 +87,8 @@ import vn.projectb.network.RemoteGifResponse
 import vn.projectb.network.RemotePackDetail
 import vn.projectb.network.RemotePackSummary
 import vn.projectb.network.RemoteTheme
+
+private const val TAG = "StoreScreen"
 
 private enum class StoreTab(val label: String) {
     THEMES("Chủ đề"),
@@ -142,20 +147,34 @@ fun StoreScreen(
     LaunchedEffect(selectedTab, settings.serverBaseUrl, themeReloadTick) {
         if (selectedTab != StoreTab.THEMES) return@LaunchedEffect
         themesState = StoreLoadState.Loading
-        themesState = when (val res = apiClient.fetchThemes(settings.serverBaseUrl)) {
-            is CatalogResult.Fresh -> StoreLoadState.Ready(res.data.items)
-            is CatalogResult.CachedOffline -> StoreLoadState.Ready(res.data.items, offlineReason = res.reason)
-            is CatalogResult.Error -> StoreLoadState.Error(res.message)
+        themesState = try {
+            when (val res = apiClient.fetchThemes(settings.serverBaseUrl)) {
+                is CatalogResult.Fresh -> StoreLoadState.Ready(res.data.items)
+                is CatalogResult.CachedOffline -> StoreLoadState.Ready(res.data.items, offlineReason = res.reason)
+                is CatalogResult.Error -> StoreLoadState.Error(res.message)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Không tải được danh sách chủ đề", e)
+            StoreLoadState.Error("Không thể tải danh sách chủ đề")
         }
     }
 
     LaunchedEffect(selectedTab, settings.serverBaseUrl, packKind, packReloadTick) {
         if (selectedTab != StoreTab.PACKS) return@LaunchedEffect
         packsState = StoreLoadState.Loading
-        packsState = when (val res = apiClient.fetchPacks(settings.serverBaseUrl, kind = packKind.apiValue)) {
-            is CatalogResult.Fresh -> StoreLoadState.Ready(res.data.items)
-            is CatalogResult.CachedOffline -> StoreLoadState.Ready(res.data.items, offlineReason = res.reason)
-            is CatalogResult.Error -> StoreLoadState.Error(res.message)
+        packsState = try {
+            when (val res = apiClient.fetchPacks(settings.serverBaseUrl, kind = packKind.apiValue)) {
+                is CatalogResult.Fresh -> StoreLoadState.Ready(res.data.items)
+                is CatalogResult.CachedOffline -> StoreLoadState.Ready(res.data.items, offlineReason = res.reason)
+                is CatalogResult.Error -> StoreLoadState.Error(res.message)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Không tải được danh sách bộ sticker & GIF", e)
+            StoreLoadState.Error("Không thể tải danh sách bộ sticker và GIF")
         }
     }
 
@@ -163,15 +182,22 @@ fun StoreScreen(
         if (selectedTab != StoreTab.GIFS) return@LaunchedEffect
         gifsState = StoreLoadState.Loading
         val query = submittedGifQuery.trim()
-        val res = if (query.isEmpty()) {
-            apiClient.trendingGifs(settings.serverBaseUrl)
-        } else {
-            apiClient.searchGifs(settings.serverBaseUrl, query)
-        }
-        gifsState = when (res) {
-            is CatalogResult.Fresh -> StoreLoadState.Ready(res.data)
-            is CatalogResult.CachedOffline -> StoreLoadState.Ready(res.data, offlineReason = res.reason)
-            is CatalogResult.Error -> StoreLoadState.Error(res.message)
+        gifsState = try {
+            val res = if (query.isEmpty()) {
+                apiClient.trendingGifs(settings.serverBaseUrl)
+            } else {
+                apiClient.searchGifs(settings.serverBaseUrl, query)
+            }
+            when (res) {
+                is CatalogResult.Fresh -> StoreLoadState.Ready(res.data)
+                is CatalogResult.CachedOffline -> StoreLoadState.Ready(res.data, offlineReason = res.reason)
+                is CatalogResult.Error -> StoreLoadState.Error(res.message)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Không tải được danh sách GIF", e)
+            StoreLoadState.Error("Không thể tải danh sách GIF")
         }
     }
 
@@ -211,14 +237,21 @@ fun StoreScreen(
                     previewCache = previewCache,
                     onRetry = { themeReloadTick++ },
                     onDownloadTheme = { theme ->
-                        downloadScheduler.enqueueTheme(
-                            slug = theme.slug,
-                            packageUrl = theme.packageUrl,
-                            sha256 = theme.packageSha256,
-                            baseUrl = settings.serverBaseUrl,
-                            wifiOnly = settings.wifiOnlyDownload,
-                        )
-                        showStatus("Đã xếp hàng tải chủ đề «${theme.name}»")
+                        try {
+                            downloadScheduler.enqueueTheme(
+                                slug = theme.slug,
+                                packageUrl = theme.packageUrl,
+                                sha256 = theme.packageSha256,
+                                baseUrl = settings.serverBaseUrl,
+                                wifiOnly = settings.wifiOnlyDownload,
+                            )
+                            showStatus("Đã xếp hàng tải chủ đề «${theme.name}»")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Không xếp hàng tải được chủ đề ${theme.slug}", e)
+                            showStatus("Không xếp hàng tải được chủ đề")
+                        }
                     },
                 )
 
@@ -245,30 +278,37 @@ fun StoreScreen(
                     onRetry = { gifReloadTick++ },
                     onBookmarkGif = { gif, provider ->
                         scope.launch {
-                            val source = if (provider.equals("klipy", ignoreCase = true)) {
-                                MediaSource.KLIPY
-                            } else {
-                                MediaSource.GIPHY
-                            }
-                            val id = userData.media.upsertOnlineBookmark(
-                                MediaItem(
-                                    kind = MediaKind.GIF,
-                                    source = source,
-                                    localPath = null,
-                                    mime = gif.mime.ifBlank { "image/gif" },
-                                    width = gif.width,
-                                    height = gif.height,
-                                    sizeBytes = gif.sizeBytes,
-                                    sha256 = null,
-                                    addedAt = System.currentTimeMillis(),
-                                    name = gif.title,
-                                    remoteId = gif.remoteId,
-                                    previewUrl = gif.previewUrl,
-                                    fullUrl = gif.fullUrl,
-                                ),
-                            )
-                            if (id > 0L) {
-                                showStatus("Đã đánh dấu GIF vào kho")
+                            try {
+                                val source = if (provider.equals("klipy", ignoreCase = true)) {
+                                    MediaSource.KLIPY
+                                } else {
+                                    MediaSource.GIPHY
+                                }
+                                val id = userData.media.upsertOnlineBookmark(
+                                    MediaItem(
+                                        kind = MediaKind.GIF,
+                                        source = source,
+                                        localPath = null,
+                                        mime = gif.mime.ifBlank { "image/gif" },
+                                        width = gif.width,
+                                        height = gif.height,
+                                        sizeBytes = gif.sizeBytes,
+                                        sha256 = null,
+                                        addedAt = System.currentTimeMillis(),
+                                        name = gif.title,
+                                        remoteId = gif.remoteId,
+                                        previewUrl = gif.previewUrl,
+                                        fullUrl = gif.fullUrl,
+                                    ),
+                                )
+                                if (id > 0L) {
+                                    showStatus("Đã đánh dấu GIF vào kho")
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Không đánh dấu được GIF vào kho", e)
+                                showStatus("Không đánh dấu được GIF vào kho")
                             }
                         }
                     },
@@ -288,7 +328,15 @@ fun StoreScreen(
             downloadScheduler = downloadScheduler,
             onRecordPackDownload = { slug ->
                 // Chạy trên scope của StoreScreen để việc đóng hộp thoại ngay sau đó không huỷ yêu cầu ghi nhận lượt tải.
-                scope.launch { apiClient.recordPackDownload(settings.serverBaseUrl, slug) }
+                scope.launch {
+                    try {
+                        apiClient.recordPackDownload(settings.serverBaseUrl, slug)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Không ghi nhận được lượt tải bộ $slug", e)
+                    }
+                }
             },
             onDismiss = { activePackSummary = null },
             onMessage = ::showStatus,
@@ -549,10 +597,17 @@ private fun PackDetailDialog(
 
     LaunchedEffect(summary.slug, baseUrl, reloadTick) {
         state = StoreLoadState.Loading
-        state = when (val res = apiClient.fetchPack(baseUrl, summary.slug)) {
-            is CatalogResult.Fresh -> StoreLoadState.Ready(res.data)
-            is CatalogResult.CachedOffline -> StoreLoadState.Ready(res.data, offlineReason = res.reason)
-            is CatalogResult.Error -> StoreLoadState.Error(res.message)
+        state = try {
+            when (val res = apiClient.fetchPack(baseUrl, summary.slug)) {
+                is CatalogResult.Fresh -> StoreLoadState.Ready(res.data)
+                is CatalogResult.CachedOffline -> StoreLoadState.Ready(res.data, offlineReason = res.reason)
+                is CatalogResult.Error -> StoreLoadState.Error(res.message)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Không tải được chi tiết bộ ${summary.slug}", e)
+            StoreLoadState.Error("Không thể tải chi tiết bộ")
         }
     }
 
@@ -625,6 +680,11 @@ private fun PackDetailDialog(
                                         bookmarkServerPack(userData, detail)
                                         onDismiss()
                                         onMessage("Đã đánh dấu bộ «${detail.name}» (online)")
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        Log.w(TAG, "Không đánh dấu được bộ ${detail.slug}", e)
+                                        onMessage("Không đánh dấu được bộ vào kho")
                                     } finally {
                                         saving = false
                                     }
@@ -647,6 +707,11 @@ private fun PackDetailDialog(
                                         onRecordPackDownload(detail.slug)
                                         onDismiss()
                                         onMessage("Đã xếp hàng tải bộ «${detail.name}»")
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        Log.w(TAG, "Không xếp hàng tải được bộ ${detail.slug}", e)
+                                        onMessage("Không xếp hàng tải được bộ về máy")
                                     } finally {
                                         saving = false
                                     }
@@ -704,7 +769,11 @@ private fun StoreGifsTab(
                         OfflineBanner(reason, onRetry)
                     }
                 }
-                if (response.attribution.text.isNotBlank()) {
+                val attributionText = response.attribution.text.ifBlank {
+                    val provider = response.provider.trim()
+                    if (provider.isNotEmpty()) "Powered by ${provider.uppercase(Locale.ROOT)}" else ""
+                }
+                if (attributionText.isNotBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
@@ -713,7 +782,7 @@ private fun StoreGifsTab(
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                     ) {
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                            Text(response.attribution.text, style = MaterialTheme.typography.labelMedium)
+                            Text(attributionText, style = MaterialTheme.typography.labelMedium)
                             if (!response.allowOfflineDownload) {
                                 Text(
                                     "Chạm một GIF để đánh dấu online vào kho.",

@@ -402,4 +402,62 @@ class StoreScreenTest {
             client.close()
         }
     }
+
+    @Test
+    fun gifTabFallsBackToProviderAttributionWhenTextIsBlank() {
+        val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+        val gifJson = """
+            {
+              "data": {
+                "provider": "klipy",
+                "attribution": { "name": "KLIPY", "text": "", "url": "https://klipy.com" },
+                "allowOfflineDownload": false,
+                "items": [{
+                  "remoteId": "klipy:dog-1", "title": "Cún chạy",
+                  "previewUrl": "https://cdn.example/dog-sm.gif",
+                  "fullUrl": "https://cdn.example/dog-full.gif",
+                  "mime": "image/gif", "width": 320, "height": 240, "sizeBytes": 12000
+                }]
+              },
+              "error": null
+            }
+        """.trimIndent()
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/keyboard/v1/themes" ->
+                    respond("""{"data":{"items":[],"total":0,"page":1,"perPage":50},"error":null}""", HttpStatusCode.OK, jsonHeaders)
+                "/api/keyboard/v1/gifs/trending" ->
+                    respond(gifJson, HttpStatusCode.OK, jsonHeaders)
+                else -> respond(ByteArray(0), HttpStatusCode.NotFound)
+            }
+        }
+        val client = KeyboardApiClient(engine)
+        val repo = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+
+        try {
+            compose.setContent {
+                val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+                val editor = rememberSettingsEditor(repo)
+                MaterialTheme {
+                    StoreScreen(
+                        settings = settings,
+                        editor = editor,
+                        userData = userData,
+                        apiClient = client,
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                    )
+                }
+            }
+
+            compose.onNodeWithText("Tìm GIF").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Powered by KLIPY").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Powered by KLIPY").assertExists()
+        } finally {
+            client.close()
+        }
+    }
 }

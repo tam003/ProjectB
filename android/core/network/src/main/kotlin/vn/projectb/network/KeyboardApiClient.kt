@@ -8,10 +8,12 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentLength
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import java.io.Closeable
@@ -73,7 +75,9 @@ class KeyboardApiClient(
     }
 
     suspend fun fetchTheme(baseUrl: String, slug: String): CatalogResult<RemoteTheme> {
-        val url = apiUrl(baseUrl, "/api/keyboard/v1/themes/${encodeSegment(slug)}")
+        val safeSlug = safeSlugSegment(slug)
+            ?: return CatalogResult.Error("Mã định danh không hợp lệ")
+        val url = apiUrl(baseUrl, "/api/keyboard/v1/themes/$safeSlug")
             ?: return CatalogResult.Error("Địa chỉ máy chủ không hợp lệ")
         return fetchCached(url, emptyMap(), ApiEnvelope.serializer(RemoteTheme.serializer())) { it }
     }
@@ -99,7 +103,9 @@ class KeyboardApiClient(
     }
 
     suspend fun fetchPack(baseUrl: String, slug: String): CatalogResult<RemotePackDetail> {
-        val url = apiUrl(baseUrl, "/api/keyboard/v1/packs/${encodeSegment(slug)}")
+        val safeSlug = safeSlugSegment(slug)
+            ?: return CatalogResult.Error("Mã định danh không hợp lệ")
+        val url = apiUrl(baseUrl, "/api/keyboard/v1/packs/$safeSlug")
             ?: return CatalogResult.Error("Địa chỉ máy chủ không hợp lệ")
         return fetchCached(url, emptyMap(), ApiEnvelope.serializer(RemotePackDetail.serializer())) { it }
     }
@@ -140,11 +146,15 @@ class KeyboardApiClient(
         return fetchDirect(url, params, ApiEnvelope.serializer(RemoteGifResponse.serializer()))
     }
 
-    suspend fun recordThemeDownload(baseUrl: String, slug: String): DownloadCountResponse? =
-        postDownload(baseUrl, "/api/keyboard/v1/themes/${encodeSegment(slug)}/download")
+    suspend fun recordThemeDownload(baseUrl: String, slug: String): DownloadCountResponse? {
+        val safeSlug = safeSlugSegment(slug) ?: return null
+        return postDownload(baseUrl, "/api/keyboard/v1/themes/$safeSlug/download")
+    }
 
-    suspend fun recordPackDownload(baseUrl: String, slug: String): DownloadCountResponse? =
-        postDownload(baseUrl, "/api/keyboard/v1/packs/${encodeSegment(slug)}/download")
+    suspend fun recordPackDownload(baseUrl: String, slug: String): DownloadCountResponse? {
+        val safeSlug = safeSlugSegment(slug) ?: return null
+        return postDownload(baseUrl, "/api/keyboard/v1/packs/$safeSlug/download")
+    }
 
     suspend fun downloadVerifiedFile(
         baseUrl: String,
@@ -156,16 +166,23 @@ class KeyboardApiClient(
         val resolved = resolveUrl(baseUrl, rawUrl)
             ?: return@withContext DownloadResult.Error("Đường dẫn tải tệp không hợp lệ", retryable = false)
         try {
-            val response = client.get(resolved)
-            if (!response.status.isSuccess()) {
-                val retryable = response.status.value >= 500 || response.status == HttpStatusCode.TooManyRequests
-                return@withContext DownloadResult.Error(
-                    "Không tải được tệp (HTTP ${response.status.value})",
-                    retryable = retryable,
-                )
-            }
-            response.bodyAsChannel().toInputStream().use { stream ->
-                FileVerifier.writeVerified(stream, target, expectedSha256, maxBytes)
+            // Dùng prepareGet().execute để đọc theo luồng thật, tránh đệm cả phản hồi khổng lồ vào RAM.
+            client.prepareGet(resolved).execute { response ->
+                if (!response.status.isSuccess()) {
+                    val retryable = response.status.value >= 500 || response.status == HttpStatusCode.TooManyRequests
+                    return@execute DownloadResult.Error(
+                        "Không tải được tệp (HTTP ${response.status.value})",
+                        retryable = retryable,
+                    )
+                }
+                response.contentLength()?.let { contentLength ->
+                    if (contentLength > maxBytes) {
+                        return@execute DownloadResult.TooLarge(maxBytes)
+                    }
+                }
+                response.bodyAsChannel().toInputStream().use { stream ->
+                    FileVerifier.writeVerified(stream, target, expectedSha256, maxBytes)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -249,7 +266,7 @@ class KeyboardApiClient(
             if (!response.status.isSuccess()) {
                 val err = parseError(body, response.status.value)
                 // Khi máy chủ lỗi tạm (5xx/429), ưu tiên hiện dữ liệu đã cache kèm cảnh báo.
-                if (cached != null && response.status.value >= 500) {
+                if (cached != null && (response.status.value >= 500 || response.status == HttpStatusCode.TooManyRequests)) {
                     val decoded = decodeCached(cached.body, serializer)
                     if (decoded != null) return@withContext CatalogResult.CachedOffline(transform(decoded), err.message)
                 }
@@ -331,12 +348,13 @@ class KeyboardApiClient(
 
         fun resolveUrl(baseUrl: String, rawUrl: String): String? {
             val clean = rawUrl.trim()
-            if (clean.isEmpty()) return null
+            // Từ chối URL tương đối theo giao thức (//evil.com/...) để tránh chuyển hướng sang máy chủ lạ.
+            if (clean.isEmpty() || clean.startsWith("//")) return null
             return try {
                 val parsed = URI(clean)
                 if (parsed.isAbsolute) {
                     val scheme = parsed.scheme?.lowercase()
-                    if (scheme == "https" || scheme == "http") clean else null
+                    if ((scheme == "https" || scheme == "http") && !parsed.host.isNullOrBlank()) clean else null
                 } else {
                     val normBase = normalizeBaseUrl(baseUrl) ?: return null
                     if (clean.startsWith("/")) "$normBase$clean" else "$normBase/$clean"
@@ -351,8 +369,12 @@ class KeyboardApiClient(
             return "$normBase$path"
         }
 
-        private fun encodeSegment(segment: String): String =
-            java.net.URLEncoder.encode(segment.trim(), "UTF-8").replace("+", "%20")
+        private fun safeSlugSegment(slug: String): String? {
+            val clean = slug.trim()
+            if (clean.isEmpty() || clean == "." || clean == "..") return null
+            if ('/' in clean || '\\' in clean || '\u0000' in clean) return null
+            return java.net.URLEncoder.encode(clean, "UTF-8").replace("+", "%20")
+        }
 
         private fun buildCacheKey(url: String, params: Map<String, String>): String {
             if (params.isEmpty()) return url

@@ -273,4 +273,80 @@ class StorageScreenTest {
         assertNotNull(bookmark)
         assertNull(bookmark.localPath)
     }
+
+    @Test
+    fun perPackDeleteButtonDependsOnDownloadedServerItemsAcrossUserAndServerPacks() {
+        val repo = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        val mediaDir = MediaStorage.dir(context).apply { mkdirs() }
+        val srvFile = File(mediaDir, "user-pack-srv.webp").apply { writeBytes(ByteArray(2048) { 4 }) }
+        val localFile = File(mediaDir, "srv-pack-local.webp").apply { writeBytes(ByteArray(1024) { 5 }) }
+
+        runBlocking {
+            val srvItemId = userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.STICKER,
+                    source = MediaSource.SERVER,
+                    localPath = srvFile.name,
+                    mime = "image/webp",
+                    width = 128,
+                    height = 128,
+                    sizeBytes = srvFile.length(),
+                    sha256 = "6".repeat(64),
+                    addedAt = 30L,
+                    name = "Server trong bộ người dùng",
+                    remoteId = "u-srv-1",
+                    fullUrl = "/files/u-srv-1.webp",
+                ),
+            )
+            val localItemId = userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.STICKER,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = localFile.name,
+                    mime = "image/webp",
+                    width = 128,
+                    height = 128,
+                    sizeBytes = localFile.length(),
+                    sha256 = "7".repeat(64),
+                    addedAt = 31L,
+                    name = "Local trong bộ server",
+                ),
+            )
+            // Bộ USER chứa mục tải từ server -> phải hiện nút "Xoá file".
+            val userPackId = userData.packs.createUserPack("Bộ tự tạo")
+            userData.packs.addItemsToPack(userPackId, listOf(srvItemId))
+
+            // Bộ SERVER chỉ chứa ảnh nhập cục bộ (downloadedServerItems == 0) -> KHÔNG hiện nút "Xoá file".
+            val serverPackId = userData.packs.upsertServerPack(slug = "bo-chi-local", name = "Bộ server chỉ local", version = 1)
+            userData.packs.addItemsToPack(serverPackId, listOf(localItemId))
+        }
+
+        compose.setContent {
+            val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+            val editor = rememberSettingsEditor(repo)
+            MaterialTheme {
+                StorageScreen(
+                    settings = settings,
+                    editor = editor,
+                    userData = userData,
+                    onBack = {},
+                )
+            }
+        }
+
+        waitUntilReady {
+            compose.onAllNodesWithText("Bộ tự tạo").fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodesWithText("Bộ server chỉ local").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Chỉ đúng 1 nút "Xoá file" cho "Bộ tự tạo".
+        assertEquals(1, compose.onAllNodesWithText("Xoá file").fetchSemanticsNodes().size)
+
+        compose.onNodeWithText("Xoá file").performScrollTo().performClick()
+        waitUntilReady {
+            !srvFile.exists() && compose.onAllNodesWithText("Xoá file").fetchSemanticsNodes().isEmpty()
+        }
+        assertFalse(srvFile.exists())
+        assertTrue(localFile.exists())
+    }
 }

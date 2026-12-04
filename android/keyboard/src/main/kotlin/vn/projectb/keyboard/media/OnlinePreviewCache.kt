@@ -2,7 +2,6 @@ package vn.projectb.keyboard.media
 
 import android.content.Context
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -27,7 +26,8 @@ class OnlinePreviewCache(
     private val appContext: Context = context.applicationContext
     private val dir: File by lazy { File(appContext.cacheDir, DIR_NAME) }
     private val trimLock = Any()
-    private val keyLocks = ConcurrentHashMap<String, Mutex>()
+    // Khoá cố định theo 64 dải để giới hạn bộ nhớ và loại bỏ hoàn toàn cuộc đua khi xoá bản đồ khoá.
+    private val stripes = Array(LOCK_STRIPES) { Mutex() }
 
     /** Tải ảnh xem trước vào bộ đệm đĩa nếu chưa có; mọi thao tác đĩa/mạng chạy ngoài luồng chính. */
     suspend fun getOrFetch(baseUrl: String, rawUrl: String): File? = withContext(io) {
@@ -40,32 +40,28 @@ class OnlinePreviewCache(
             return@withContext target
         }
 
-        // Khoá theo từng URL để nhiều ô dùng cùng ảnh không tải trùng đồng thời.
-        val mutex = keyLocks.computeIfAbsent(key) { Mutex() }
-        try {
-            mutex.withLock {
-                if (target.isFile && target.length() > 0L) {
-                    target.setLastModified(clock())
-                    return@withLock target
-                }
-                if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return@withLock null
-                val result = client.downloadVerifiedFile(
-                    baseUrl = baseUrl,
-                    rawUrl = rawUrl,
-                    target = target,
-                    expectedSha256 = null,
-                    maxBytes = MAX_PREVIEW_ITEM_BYTES,
-                )
-                if (result is DownloadResult.Success && target.isFile) {
-                    target.setLastModified(clock())
-                    trimIfNeeded(keep = target)
-                    target
-                } else {
-                    null
-                }
+        // Khoá theo dải băm của URL để nhiều ô dùng cùng ảnh không tải trùng đồng thời.
+        val mutex = stripes[(key.hashCode() and Int.MAX_VALUE) % stripes.size]
+        mutex.withLock {
+            if (target.isFile && target.length() > 0L) {
+                target.setLastModified(clock())
+                return@withLock target
             }
-        } finally {
-            if (keyLocks.size > MAX_LOCK_KEYS) keyLocks.clear()
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return@withLock null
+            val result = client.downloadVerifiedFile(
+                baseUrl = baseUrl,
+                rawUrl = rawUrl,
+                target = target,
+                expectedSha256 = null,
+                maxBytes = MAX_PREVIEW_ITEM_BYTES,
+            )
+            if (result is DownloadResult.Success && target.isFile) {
+                target.setLastModified(clock())
+                trimIfNeeded(keep = target)
+                target
+            } else {
+                null
+            }
         }
     }
 
@@ -98,6 +94,6 @@ class OnlinePreviewCache(
         const val DIR_NAME = "preview"
         const val MAX_DISK_BYTES = 50L * 1024L * 1024L
         const val MAX_PREVIEW_ITEM_BYTES = 4L * 1024L * 1024L
-        private const val MAX_LOCK_KEYS = 256
+        private const val LOCK_STRIPES = 64
     }
 }

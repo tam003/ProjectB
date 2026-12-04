@@ -56,7 +56,7 @@ interface MediaDao {
     @Query(
         "UPDATE media_item SET localPath = :localPath, sha256 = :sha256, sizeBytes = :sizeBytes, mime = :mime WHERE id = :id",
     )
-    suspend fun markDownloaded(id: Long, localPath: String, sha256: String, sizeBytes: Long, mime: String)
+    suspend fun markDownloaded(id: Long, localPath: String, sha256: String, sizeBytes: Long, mime: String): Int
 
     @Query("UPDATE media_item SET localPath = NULL WHERE id = :id")
     suspend fun clearLocalPath(id: Long)
@@ -66,18 +66,6 @@ interface MediaDao {
 
     @Query("DELETE FROM media_item WHERE id IN (:ids)")
     suspend fun deleteMany(ids: List<Long>)
-
-    @Query(
-        """
-        SELECT DISTINCT m.* FROM media_item AS m
-        LEFT JOIN item_tag AS it ON it.itemId = m.id
-        LEFT JOIN tag AS t ON t.id = it.tagId
-        WHERE LOWER(m.name) LIKE '%' || LOWER(:query) || '%' ESCAPE '\'
-           OR LOWER(t.name) LIKE '%' || LOWER(:query) || '%' ESCAPE '\'
-        ORDER BY m.lastUsedAt IS NULL, m.lastUsedAt DESC, m.addedAt DESC, m.id DESC
-        """,
-    )
-    fun search(query: String): Flow<List<MediaItem>>
 
     // SQLite LOWER() chỉ hạ chữ ASCII nên lấy kèm tên tag để tầng repository lọc không phân biệt hoa thường đầy đủ Unicode tiếng Việt.
     @Query(

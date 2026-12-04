@@ -100,7 +100,8 @@ class StickerPanelView(
     private val adapter = CellAdapter()
     private val layoutManager = GridLayoutManager(context, MIN_COLUMNS)
     private var packs: List<PackEntity> = emptyList()
-    private var currentAttribution: String? = null
+    private var gifSearchAttribution: String? = null
+    private var vaultAttribution: String? = null
     private var currentGifProvider: String = ""
 
     @VisibleForTesting
@@ -276,8 +277,10 @@ class StickerPanelView(
         offerImport: Boolean? = null,
     ) {
         dismissContextMenu()
-        currentAttribution = null
+        gifSearchAttribution = null
+        vaultAttribution = vaultAttributionFor(items)
         updateAttributionVisibility()
+        setSearchAvailable(true)
         adapter.entries = items.map { GridEntry.Vault(it) }
         if (items.isEmpty()) {
             val defaultEmpty = when (currentTab) {
@@ -305,8 +308,10 @@ class StickerPanelView(
     ) {
         dismissContextMenu()
         currentGifProvider = provider
-        currentAttribution = attributionText?.trim()?.takeIf { it.isNotEmpty() }
+        vaultAttribution = null
+        gifSearchAttribution = attributionText?.trim()?.takeIf { it.isNotEmpty() }
         updateAttributionVisibility()
+        setSearchAvailable(true)
         adapter.entries = items.map { GridEntry.RemoteGif(it, provider) }
         if (items.isEmpty()) {
             show(text = emptyText ?: "Không tìm thấy GIF nào", offerImport = false)
@@ -318,7 +323,19 @@ class StickerPanelView(
     /** Hiện [text] thay cho lưới (máy chưa mở khoá, đang mở kho); null để hiện lại lưới. */
     fun showMessage(text: String?) {
         dismissContextMenu()
+        if (text != null) {
+            vaultAttribution = null
+            gifSearchAttribution = null
+            updateAttributionVisibility()
+        }
+        setSearchAvailable(text == null)
         show(text, offerImport = false)
+    }
+
+    private fun setSearchAvailable(available: Boolean) {
+        searchButton.isEnabled = available
+        // INVISIBLE để giữ nguyên bố cục 1:3:1 của thanh dưới (ABC ở trái, ⌫ ở phải).
+        searchButton.visibility = if (available) View.VISIBLE else View.INVISIBLE
     }
 
     fun dismissContextMenu() {
@@ -391,9 +408,28 @@ class StickerPanelView(
         else -> candidate == active
     }
 
+    private fun vaultAttributionFor(items: List<MediaItem>): String? {
+        var hasGiphy = false
+        var hasKlipy = false
+        for (item in items) {
+            when (item.source) {
+                MediaSource.GIPHY -> hasGiphy = true
+                MediaSource.KLIPY -> hasKlipy = true
+                else -> Unit
+            }
+            if (hasGiphy && hasKlipy) break
+        }
+        return when {
+            hasGiphy && hasKlipy -> "Powered by GIPHY · KLIPY"
+            hasGiphy -> "Powered by GIPHY"
+            hasKlipy -> "Powered by KLIPY"
+            else -> null
+        }
+    }
+
     private fun updateAttributionVisibility() {
-        val text = currentAttribution
-        val shown = currentTab == StickerTab.SearchGif && !text.isNullOrBlank()
+        val text = if (currentTab == StickerTab.SearchGif) gifSearchAttribution else vaultAttribution
+        val shown = !text.isNullOrBlank()
         attributionView.text = text.orEmpty()
         attributionView.visibility = if (shown) View.VISIBLE else View.GONE
     }
@@ -409,7 +445,7 @@ class StickerPanelView(
             if (!item.isDownloaded && item.canDownloadOffline) {
                 add("Tải về máy" to { listener?.onDownloadMedia(item) })
             }
-            if (item.isDownloaded && item.source == MediaSource.SERVER) {
+            if (item.isDownloaded && item.source == MediaSource.SERVER && !item.fullUrl.isNullOrEmpty()) {
                 add("Xoá file (giữ đánh dấu)" to { listener?.onRemoveLocalFile(item) })
             }
             add("Xoá khỏi kho" to { listener?.onDeleteMedia(item) })
@@ -475,7 +511,7 @@ class StickerPanelView(
         contentDescription = description
         gravity = Gravity.CENTER
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
-        setOnClickListener { onClick() }
+        setOnClickListener { if (isEnabled) onClick() }
     }
 
     private sealed interface GridEntry {

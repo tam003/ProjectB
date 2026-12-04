@@ -395,4 +395,143 @@ class StickerPanelViewTest {
             events,
         )
     }
+
+    @Test
+    fun vaultTabsShowAttributionForGiphyAndKlipyAndHideForLocalOrServer() {
+        val local = item(1L, localPath = "local.gif")
+        val server = MediaItem(
+            id = 2L,
+            kind = MediaKind.STICKER,
+            source = MediaSource.SERVER,
+            localPath = null,
+            mime = "image/webp",
+            width = 128,
+            height = 128,
+            sizeBytes = 512,
+            sha256 = "s".repeat(64),
+            addedAt = 2L,
+            remoteId = "s2",
+            previewUrl = "/p/s2.webp",
+            fullUrl = "/f/s2.webp",
+        )
+        val giphy = MediaItem(
+            id = 3L,
+            kind = MediaKind.GIF,
+            source = MediaSource.GIPHY,
+            localPath = null,
+            mime = "image/gif",
+            width = 200,
+            height = 200,
+            sizeBytes = 1024,
+            sha256 = null,
+            addedAt = 3L,
+            remoteId = "g3",
+            previewUrl = "https://cdn.giphy.com/p3.gif",
+            fullUrl = "https://cdn.giphy.com/f3.gif",
+        )
+        val klipy = MediaItem(
+            id = 4L,
+            kind = MediaKind.GIF,
+            source = MediaSource.KLIPY,
+            localPath = null,
+            mime = "image/gif",
+            width = 200,
+            height = 200,
+            sizeBytes = 1024,
+            sha256 = null,
+            addedAt = 4L,
+            remoteId = "k4",
+            previewUrl = "https://cdn.klipy.com/p4.gif",
+            fullUrl = "https://cdn.klipy.com/f4.gif",
+        )
+
+        panel.selectTab(StickerTab.Recent)
+        panel.showItems(listOf(local, giphy))
+        assertEquals(View.VISIBLE, panel.attributionView.visibility)
+        assertEquals("Powered by GIPHY", panel.attributionView.text.toString())
+
+        panel.showItems(listOf(klipy))
+        assertEquals(View.VISIBLE, panel.attributionView.visibility)
+        assertEquals("Powered by KLIPY", panel.attributionView.text.toString())
+
+        panel.showItems(listOf(giphy, klipy))
+        assertEquals(View.VISIBLE, panel.attributionView.visibility)
+        assertEquals("Powered by GIPHY · KLIPY", panel.attributionView.text.toString())
+
+        panel.showItems(listOf(local, server))
+        assertEquals(View.GONE, panel.attributionView.visibility)
+
+        panel.selectTab(StickerTab.Favorites)
+        panel.showItems(listOf(giphy))
+        assertEquals(View.VISIBLE, panel.attributionView.visibility)
+        assertEquals("Powered by GIPHY", panel.attributionView.text.toString())
+
+        panel.selectTab(StickerTab.Pack(9L, "Mix"))
+        panel.showItems(listOf(klipy))
+        assertEquals(View.VISIBLE, panel.attributionView.visibility)
+        assertEquals("Powered by KLIPY", panel.attributionView.text.toString())
+    }
+
+    @Test
+    fun contextMenuHidesRemoveLocalFileWhenServerItemHasNoFullUrl() {
+        png("server-no-url.png")
+        png("server-empty-url.png")
+        val noFullUrl = MediaItem(
+            id = 11L,
+            kind = MediaKind.STICKER,
+            source = MediaSource.SERVER,
+            localPath = "server-no-url.png",
+            mime = "image/png",
+            width = 24,
+            height = 24,
+            sizeBytes = 100,
+            sha256 = "c".repeat(64),
+            addedAt = 11L,
+            remoteId = "s11",
+            previewUrl = "/p/s11.png",
+            fullUrl = null,
+        )
+        val emptyFullUrl = noFullUrl.copy(
+            id = 12L,
+            localPath = "server-empty-url.png",
+            sha256 = "d".repeat(64),
+            remoteId = "s12",
+            fullUrl = "",
+        )
+
+        panel.showItems(listOf(noFullUrl, emptyFullUrl))
+        layout()
+
+        (panel.grid.getChildAt(0) as ViewGroup).performLongClick()
+        assertFalse("Xoá file (giữ đánh dấu)" in menuLabels())
+        assertTrue("Xoá khỏi kho" in menuLabels())
+        panel.dismissContextMenu()
+
+        (panel.grid.getChildAt(1) as ViewGroup).performLongClick()
+        assertFalse("Xoá file (giữ đánh dấu)" in menuLabels())
+        assertTrue("Xoá khỏi kho" in menuLabels())
+    }
+
+    @Test
+    fun showMessageHidesAndDisablesSearchButtonAndRestoresWhenCleared() {
+        assertTrue(panel.searchButton.isEnabled)
+        assertEquals(View.VISIBLE, panel.searchButton.visibility)
+
+        panel.showMessage("Mở khoá máy để dùng sticker")
+        layout()
+        assertFalse(panel.searchButton.isEnabled)
+        assertEquals(View.INVISIBLE, panel.searchButton.visibility)
+        panel.searchButton.performClick()
+        assertTrue(events.isEmpty())
+
+        panel.showMessage(null)
+        assertTrue(panel.searchButton.isEnabled)
+        assertEquals(View.VISIBLE, panel.searchButton.visibility)
+
+        panel.showMessage("Đang mở kho sticker…")
+        assertFalse(panel.searchButton.isEnabled)
+        panel.showItems(emptyList())
+        assertTrue(panel.searchButton.isEnabled)
+        assertEquals(View.VISIBLE, panel.searchButton.visibility)
+    }
 }

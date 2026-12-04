@@ -93,8 +93,10 @@ class ThemesScreenTest {
     fun tapThemeAppliesImmediatelyAndPairSwitchAssignsSlots() {
         val repo = SettingsRepository.get(context)
         val userData = UserData.get(context)
+        var latestSettings = KeyboardSettings()
         compose.setContent {
             val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+            latestSettings = settings
             val customs by userData.themes.themes.collectAsState(initial = emptyList())
             val editor = rememberSettingsEditor(repo)
             MaterialTheme {
@@ -110,17 +112,17 @@ class ThemesScreenTest {
         }
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Biển xanh"))
         compose.onNodeWithText("Biển xanh").performClick()
-        // DataStore ghi bất đồng bộ trên IO nên chờ tới khi giá trị mới phản ánh vào flow cài đặt.
-        compose.waitUntil(5_000) { runBlocking { repo.settings.first().themeId } == BuiltInThemes.ID_OCEAN }
+        // Quan sát qua flow đã collect thay vì gọi repo.settings.first() dồn dập khi DataStore đang ghi tệp trên Windows.
+        compose.waitUntil(5_000) { latestSettings.themeId == BuiltInThemes.ID_OCEAN }
         assertEquals(BuiltInThemes.ID_OCEAN, runBlocking { repo.settings.first().themeId })
 
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Ghép cặp Sáng / Tối riêng"))
         compose.onNodeWithText("Ghép cặp Sáng / Tối riêng").performClick()
-        compose.waitUntil(5_000) { runBlocking { repo.settings.first().themePairEnabled } }
+        compose.waitUntil(5_000) { latestSettings.themePairEnabled }
         compose.onNodeWithText("Ban đêm").performClick()
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Đen tuyền"))
         compose.onNodeWithText("Đen tuyền").performClick()
-        compose.waitUntil(5_000) { runBlocking { repo.settings.first().darkThemeId } == BuiltInThemes.ID_AMOLED }
+        compose.waitUntil(5_000) { latestSettings.darkThemeId == BuiltInThemes.ID_AMOLED }
         val updated = runBlocking { repo.settings.first() }
         assertEquals(true, updated.themePairEnabled)
         assertEquals(BuiltInThemes.ID_AMOLED, updated.darkThemeId)
@@ -133,8 +135,10 @@ class ThemesScreenTest {
         val userData = UserData.get(context)
         var tryOpened = false
         val editorCalls = mutableListOf<Triple<String?, String?, ThemeSlot?>>()
+        var latestSettings = KeyboardSettings()
         compose.setContent {
             val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+            latestSettings = settings
             val customs by userData.themes.themes.collectAsState(initial = emptyList())
             val editor = rememberSettingsEditor(repo)
             MaterialTheme {
@@ -183,8 +187,10 @@ class ThemesScreenTest {
             entity
         }
         val editorCalls = mutableListOf<Triple<String?, String?, ThemeSlot?>>()
+        var latestSettings = KeyboardSettings()
         compose.setContent {
             val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+            latestSettings = settings
             val customs by userData.themes.themes.collectAsState(initial = emptyList())
             val editor = rememberSettingsEditor(repo)
             MaterialTheme {
@@ -219,13 +225,10 @@ class ThemesScreenTest {
         compose.onNodeWithText("Xoá").performClick()
 
         compose.waitUntil(5_000) {
-            runBlocking {
-                val settings = repo.settings.first()
-                userData.themes.findById(custom.id) == null &&
-                    settings.themeId == BuiltInThemes.ID_SYSTEM &&
-                    settings.lightThemeId == BuiltInThemes.ID_LIGHT &&
-                    settings.darkThemeId == BuiltInThemes.ID_DARK
-            }
+            latestSettings.themeId == BuiltInThemes.ID_SYSTEM &&
+                latestSettings.lightThemeId == BuiltInThemes.ID_LIGHT &&
+                latestSettings.darkThemeId == BuiltInThemes.ID_DARK &&
+                runBlocking { userData.themes.findById(custom.id) == null }
         }
         val cleared = runBlocking { repo.settings.first() }
         assertEquals(BuiltInThemes.ID_SYSTEM, cleared.themeId)

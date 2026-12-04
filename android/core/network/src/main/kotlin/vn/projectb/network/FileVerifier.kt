@@ -3,6 +3,9 @@ package vn.projectb.network
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 /** Tiện ích băm SHA-256 và ghi tệp có giới hạn dung lượng, xoá ngay tệp tạm nếu lệch hash hoặc vượt ngưỡng. */
@@ -43,6 +46,7 @@ object FileVerifier {
         }
 
         val tmp = File(parent ?: File("."), "${target.name}.${System.nanoTime()}.part")
+        var committed = false
         return try {
             val digest = MessageDigest.getInstance("SHA-256")
             var total = 0L
@@ -53,8 +57,6 @@ object FileVerifier {
                     if (n < 0) break
                     total += n
                     if (total > maxBytes) {
-                        out.close()
-                        tmp.delete()
                         return DownloadResult.TooLarge(maxBytes)
                     }
                     digest.update(buf, 0, n)
@@ -63,27 +65,44 @@ object FileVerifier {
                 out.fd.sync()
             }
             if (total <= 0L) {
-                tmp.delete()
                 return DownloadResult.Error("Tệp tải về bị rỗng", retryable = true)
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
             if (normalizedExpected != null && actual != normalizedExpected) {
-                // Sai SHA-256: xoá ngay tệp hỏng thay vì giữ lại trong kho (spec §9).
-                tmp.delete()
+                // Sai SHA-256: giữ nguyên tệp đích cũ (nếu có) và xoá ngay tệp tạm trong khối finally (spec §9).
                 return DownloadResult.HashMismatch(expected = normalizedExpected, actual = actual)
             }
-            if (target.exists() && !target.delete()) {
-                tmp.delete()
-                return DownloadResult.Error("Không thể thay thế tệp đích", retryable = false)
-            }
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
+            moveReplacing(tmp, target)
+            committed = true
             DownloadResult.Success(sha256 = actual, sizeBytes = total)
         } catch (e: IOException) {
-            tmp.delete()
             DownloadResult.Error(e.message ?: "Lỗi ghi tệp tải về", retryable = true)
+        } finally {
+            // Đảm bảo không bao giờ để sót tệp .part kể cả khi luồng bị huỷ hoặc phát sinh RuntimeException.
+            if (!committed) tmp.delete()
+        }
+    }
+
+    private fun moveReplacing(source: File, target: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            try {
+                Files.move(
+                    source.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (e: IOException) {
+                // Fallback không nguyên tử thất bại có thể để lại tệp đích ghi dở nên dọn sạch.
+                if (target.isFile) target.delete()
+                throw e
+            }
         }
     }
 }

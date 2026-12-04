@@ -1,6 +1,7 @@
 package vn.projectb.data
 
 import java.io.File
+import java.text.Normalizer
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -12,6 +13,7 @@ import kotlinx.coroutines.withContext
 class MediaRepository(
     private val dao: MediaDao,
     val dir: File,
+    private val tagDao: TagDao? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     val items: Flow<List<MediaItem>> = dao.observeAll()
@@ -22,9 +24,11 @@ class MediaRepository(
 
     fun observeFavorites(): Flow<List<MediaItem>> = dao.observeFavorites()
 
-    fun fileOrNull(item: MediaItem): File? = item.localPath?.takeIf { it.isNotEmpty() }?.let { File(dir, it) }
+    // Chỉ chấp nhận tên tệp đơn cấp an toàn để không bao giờ truy cập hay xoá tệp ngoài thư mục kho.
+    fun fileOrNull(item: MediaItem): File? =
+        item.localPath?.takeIf(::isSafeSingleSegmentName)?.let { File(dir, it) }
 
-    // Trả về đường dẫn ảo không tồn tại khi mục chỉ đánh dấu online để gọi fileOf(...).isFile/delete không chạm vào thư mục gốc.
+    // Trả về đường dẫn ảo không tồn tại khi mục chỉ đánh dấu online hoặc đường dẫn không an toàn để gọi fileOf(...).isFile/delete không chạm ngoài kho.
     fun fileOf(item: MediaItem): File = fileOrNull(item) ?: File(dir, ".online-${item.id}")
 
     suspend fun listAll(): List<MediaItem> = dao.listAll()
@@ -36,7 +40,11 @@ class MediaRepository(
     suspend fun findByRemoteId(source: MediaSource, remoteId: String): MediaItem? = dao.findByRemoteId(source, remoteId)
 
     /** false: đã có ảnh cùng sha256 hoặc cùng (source, remoteId) (hai đợt nhập chạy cùng lúc). */
-    suspend fun add(item: MediaItem): Boolean = dao.insert(item) != -1L
+    suspend fun add(item: MediaItem): Boolean {
+        val localPath = item.localPath
+        if (localPath != null && !isSafeSingleSegmentName(localPath)) return false
+        return dao.insert(item) != -1L
+    }
 
     suspend fun markUsed(id: Long) = dao.markUsed(id, clock())
 
@@ -44,22 +52,28 @@ class MediaRepository(
 
     suspend fun rename(id: Long, name: String) = dao.rename(id, name.trim())
 
-    suspend fun markDownloaded(id: Long, localPath: String, sha256: String, sizeBytes: Long, mime: String) =
-        dao.markDownloaded(id, localPath, sha256, sizeBytes, mime)
+    suspend fun markDownloaded(id: Long, localPath: String, sha256: String, sizeBytes: Long, mime: String): Int {
+        require(isSafeSingleSegmentName(localPath)) { "Tên tệp cục bộ không hợp lệ" }
+        return dao.markDownloaded(id, localPath, sha256, sizeBytes, mime)
+    }
 
     suspend fun clearLocalPath(id: Long) = dao.clearLocalPath(id)
 
     fun search(query: String): Flow<List<MediaItem>> {
-        val needle = query.trim().lowercase(Locale.ROOT)
-        if (needle.isEmpty()) return dao.observeAll()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return dao.observeAll()
+        val rawNeedle = Normalizer.normalize(trimmed, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+        val foldedNeedle = foldVietnamese(trimmed)
+        // Khi người dùng gõ có dấu thì khớp đúng dấu (không phân biệt hoa thường); khi gõ không dấu thì khớp cả bản bỏ dấu tiếng Việt.
+        val matchFolded = foldedNeedle == rawNeedle
         return dao.observeSearchRows().map { rows ->
             val matched = ArrayList<MediaItem>()
             val seen = HashSet<Long>()
             for (row in rows) {
                 val id = row.item.id
                 if (id in seen) continue
-                val nameMatches = row.item.name.lowercase(Locale.ROOT).contains(needle)
-                val tagMatches = row.tagName?.lowercase(Locale.ROOT)?.contains(needle) == true
+                val nameMatches = matchesQuery(row.item.name, rawNeedle, foldedNeedle, matchFolded)
+                val tagMatches = row.tagName != null && matchesQuery(row.tagName, rawNeedle, foldedNeedle, matchFolded)
                 if (nameMatches || tagMatches) {
                     seen.add(id)
                     matched.add(row.item)
@@ -83,7 +97,7 @@ class MediaRepository(
 
         val normalized = item.copy(
             id = 0,
-            localPath = item.localPath?.takeIf { it.isNotBlank() },
+            localPath = item.localPath?.takeIf(::isSafeSingleSegmentName),
             sha256 = cleanSha,
             remoteId = cleanRemoteId,
             previewUrl = item.previewUrl?.trim()?.takeIf { it.isNotEmpty() },
@@ -116,11 +130,16 @@ class MediaRepository(
         return true
     }
 
-    // Xoá bản ghi trước: bàn phím không bao giờ thấy một ô có bản ghi mà file đã bị xoá dở. NonCancellable để thoát màn hình ngay vẫn dọn xong file.
+    // Xoá bản ghi trước: bàn phím không bao giờ thấy một ô có bản ghi mà file đã bị xoá dở.
+    // Luôn đọc lại localPath mới nhất từ DB để không bỏ sót tệp nếu worker vừa tải xong sau khi UI chụp item.
     suspend fun delete(item: MediaItem) {
+        val fresh = dao.findById(item.id)
+        val file = fileOrNull(fresh ?: item)
         dao.delete(item.id)
-        val file = fileOrNull(item) ?: return
-        withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+        withContext(NonCancellable + Dispatchers.IO) {
+            file?.delete()
+            tagDao?.deleteUnusedTags()
+        }
     }
 
     suspend fun deleteMany(ids: List<Long>) {
@@ -130,29 +149,34 @@ class MediaRepository(
         for (chunk in uniqueIds.chunked(SQLITE_BIND_CHUNK)) {
             dao.deleteMany(chunk)
         }
-        val files = existing.mapNotNull(::fileOrNull)
-        if (files.isNotEmpty()) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                for (file in files) file.delete()
-            }
+        val files = existing.mapNotNull(::fileOrNull).distinctBy { it.path }
+        withContext(NonCancellable + Dispatchers.IO) {
+            for (file in files) file.delete()
+            tagDao?.deleteUnusedTags()
         }
     }
 
     suspend fun deleteItems(items: List<MediaItem>) {
         if (items.isEmpty()) return
-        val ids = items.map { it.id }.distinct()
-        for (chunk in ids.chunked(SQLITE_BIND_CHUNK)) {
-            dao.deleteMany(chunk)
-        }
-        val files = items.mapNotNull(::fileOrNull).distinctBy { it.path }
-        if (files.isNotEmpty()) {
-            withContext(NonCancellable + Dispatchers.IO) {
-                for (file in files) file.delete()
-            }
-        }
+        deleteMany(items.map { it.id })
     }
 
-    private companion object {
-        const val SQLITE_BIND_CHUNK = 500
+    private fun matchesQuery(text: String, rawNeedle: String, foldedNeedle: String, matchFolded: Boolean): Boolean {
+        if (text.isEmpty()) return false
+        val rawText = Normalizer.normalize(text, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+        if (rawText.contains(rawNeedle)) return true
+        return matchFolded && foldVietnamese(text).contains(foldedNeedle)
+    }
+
+    companion object {
+        private const val SQLITE_BIND_CHUNK = 500
+        private val COMBINING_DIACRITICS = Regex("\\p{InCombiningDiacriticalMarks}+")
+
+        /** Bỏ dấu tiếng Việt (kể cả `đ`/`Đ` -> `d`) và hạ chữ thường để hỗ trợ tìm nhanh không dấu. */
+        fun foldVietnamese(text: String): String {
+            val replaced = text.replace('đ', 'd').replace('Đ', 'd')
+            val decomposed = Normalizer.normalize(replaced, Normalizer.Form.NFD)
+            return COMBINING_DIACRITICS.replace(decomposed, "").lowercase(Locale.ROOT)
+        }
     }
 }

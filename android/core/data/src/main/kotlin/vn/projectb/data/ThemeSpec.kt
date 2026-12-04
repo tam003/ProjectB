@@ -231,7 +231,8 @@ private fun normalizeHex(value: String, fallback: String): String {
 }
 
 internal fun isSafeSingleSegmentName(name: String): Boolean {
-    if (name.isEmpty() || name.length > 64) return false
+    // Tên tệp media theo SHA-256 dài tối đa ~69 ký tự (<64 hex>.webp), giới hạn 128 đủ an toàn dưới NAME_MAX.
+    if (name.isBlank() || name.length > 128) return false
     if (name == "." || name == "..") return false
     if ('/' in name || '\\' in name || '\u0000' in name) return false
     return true

@@ -57,7 +57,7 @@ class UserData private constructor(
             val store = RoomUserStore(db.learning(), scope, writer) {
                 check(Looper.myLooper() == Looper.getMainLooper()) { "RoomUserStore.load() phải gọi từ luồng chính" }
             }
-            val media = MediaRepository(db.media(), MediaStorage.dir(context))
+            val media = MediaRepository(db.media(), MediaStorage.dir(context), tagDao = db.tags())
             val themes = ThemeRepository(db.themes(), ThemeStorage.dir(context))
             val packs = PackRepository(db.packs())
             val tags = TagRepository(db.tags())

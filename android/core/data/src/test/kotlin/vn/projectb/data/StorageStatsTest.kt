@@ -72,6 +72,7 @@ class StorageStatsTest {
         File(File(cacheRootDir, StorageStatsRepository.CACHE_PREVIEW).apply { mkdirs() }, "p1").writeBytes(ByteArray(300))
         File(File(cacheRootDir, StorageStatsRepository.CACHE_SEND).apply { mkdirs() }, "s1").writeBytes(ByteArray(200))
         File(File(cacheRootDir, StorageStatsRepository.CACHE_CATALOG).apply { mkdirs() }, "c1").writeBytes(ByteArray(150))
+        File(File(cacheRootDir, StorageStatsRepository.CACHE_THEME_DOWNLOADS).apply { mkdirs() }, "td1").writeBytes(ByteArray(250))
         val unrelatedCache = File(cacheRootDir, "other.tmp").apply { writeBytes(ByteArray(999)) }
 
         val idServer1 = media.upsertOnlineBookmark(
@@ -145,8 +146,8 @@ class StorageStatsTest {
         val summary = stats.computeSummary()
         assertEquals(4000L, summary.mediaBytes)
         assertEquals(400L, summary.themesBytes)
-        assertEquals(650L, summary.cacheBytes)
-        assertEquals(5050L, summary.totalBytes)
+        assertEquals(900L, summary.cacheBytes)
+        assertEquals(5300L, summary.totalBytes)
         assertEquals(2, summary.packs.size)
 
         val serverPackUsage = summary.packs.first { it.packId == serverPackId }
@@ -154,21 +155,24 @@ class StorageStatsTest {
         assertEquals(PackSource.SERVER, serverPackUsage.source)
         assertEquals(3, serverPackUsage.totalItems)
         assertEquals(2, serverPackUsage.downloadedItems)
+        assertEquals(1, serverPackUsage.downloadedServerItems)
         assertEquals(1500L, serverPackUsage.bytes)
 
         val userPackUsage = summary.packs.first { it.packId == userPackId }
         assertEquals(PackSource.USER, userPackUsage.source)
         assertEquals(1, userPackUsage.totalItems)
         assertEquals(1, userPackUsage.downloadedItems)
+        assertEquals(1, userPackUsage.downloadedServerItems)
         assertEquals(2500L, userPackUsage.bytes)
 
-        // Dọn bộ nhớ đệm chỉ xoá preview/send/catalog, không đụng tệp cache khác hay media/themes.
+        // Dọn bộ nhớ đệm chỉ xoá preview/send/catalog/theme-downloads, không đụng tệp cache khác hay media/themes.
         stats.clearCaches()
         val afterClearCache = stats.computeSummary()
         assertEquals(0L, afterClearCache.cacheBytes)
         assertEquals(4000L, afterClearCache.mediaBytes)
         assertEquals(400L, afterClearCache.themesBytes)
         assertTrue(unrelatedCache.exists())
+        assertFalse(File(cacheRootDir, StorageStatsRepository.CACHE_THEME_DOWNLOADS).exists())
 
         // Xoá file server trong serverPackId: chỉ xoá s1.webp (giữ đánh dấu), giữ nguyên local.gif và s2.webp.
         val removedInPack = stats.removeDownloadedServerFilesInPack(serverPackId)

@@ -1,6 +1,7 @@
 package vn.projectb.data
 
 import android.content.Context
+import android.os.UserManager
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -21,11 +22,13 @@ import io.ktor.http.headersOf
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import vn.projectb.network.FileVerifier
 import vn.projectb.network.KeyboardApiClient
@@ -35,6 +38,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -44,6 +48,7 @@ class DownloadWorkerTest {
 
     @Before
     fun setUp() {
+        Shadows.shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         UserData.resetForTest()
         DownloadWorkerConfig.reset()
         context.deleteDatabase("keyboard_user.db")
@@ -54,6 +59,7 @@ class DownloadWorkerTest {
 
     @After
     fun tearDown() {
+        Shadows.shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         DownloadWorkerConfig.reset()
         UserData.resetForTest()
     }
@@ -388,7 +394,7 @@ class DownloadWorkerTest {
     }
 
     @Test
-    fun downloadSchedulerAppliesWifiOnlyConstraintAndUniquePolicy() {
+    fun downloadSchedulerAppliesWifiOnlyConstraintAndReplacePolicy() {
         val config = Configuration.Builder()
             .setMinimumLoggingLevel(Log.DEBUG)
             .setExecutor(SynchronousExecutor())
@@ -398,15 +404,21 @@ class DownloadWorkerTest {
         val scheduler = DownloadScheduler(context)
         val wm = WorkManager.getInstance(context)
 
-        val wifiId = scheduler.enqueueMediaItem(itemId = 7L, baseUrl = "https://store.example.vn", wifiOnly = true)
+        val wifiId = assertNotNull(
+            scheduler.enqueueMediaItem(itemId = 7L, baseUrl = "https://store.example.vn", wifiOnly = true),
+        )
         val wifiInfo = wm.getWorkInfoById(wifiId).get()
         assertNotNull(wifiInfo)
         assertEquals(NetworkType.UNMETERED, wifiInfo.constraints.requiredNetworkType)
 
-        // Gọi lại với cùng itemId: chính sách KEEP không tạo công việc thứ hai song song.
-        scheduler.enqueueMediaItem(itemId = 7L, baseUrl = "https://store.example.vn", wifiOnly = true)
+        // Gọi lại với cùng itemId nhưng tắt chỉ-Wi-Fi: chính sách REPLACE thay thế yêu cầu cũ bằng ràng buộc CONNECTED.
+        val replacedId = assertNotNull(
+            scheduler.enqueueMediaItem(itemId = 7L, baseUrl = "https://store.example.vn", wifiOnly = false),
+        )
+        val replacedInfo = assertNotNull(wm.getWorkInfoById(replacedId).get())
+        assertEquals(NetworkType.CONNECTED, replacedInfo.constraints.requiredNetworkType)
         val uniqueMedia = wm.getWorkInfosForUniqueWork(DownloadScheduler.uniqueMediaWorkName(7L)).get()
-        assertEquals(1, uniqueMedia.size)
+        assertTrue(uniqueMedia.any { it.id == replacedId && it.constraints.requiredNetworkType == NetworkType.CONNECTED })
 
         val packIds = scheduler.enqueuePackItems(listOf(8L, 8L, 9L), "https://store.example.vn", wifiOnly = false)
         assertEquals(2, packIds.size)
@@ -414,15 +426,220 @@ class DownloadWorkerTest {
         assertNotNull(anyNetInfo)
         assertEquals(NetworkType.CONNECTED, anyNetInfo.constraints.requiredNetworkType)
 
-        val themeId = scheduler.enqueueTheme(
-            slug = "sakura",
-            packageUrl = "/files/sakura.kbtheme",
-            sha256 = FileVerifier.sha256Hex("x".toByteArray()),
-            baseUrl = "https://store.example.vn",
-            wifiOnly = true,
+        val themeId = assertNotNull(
+            scheduler.enqueueTheme(
+                slug = "sakura",
+                packageUrl = "/files/sakura.kbtheme",
+                sha256 = FileVerifier.sha256Hex("x".toByteArray()),
+                baseUrl = "https://store.example.vn",
+                wifiOnly = true,
+            ),
         )
         val themeInfo = wm.getWorkInfoById(themeId).get()
         assertNotNull(themeInfo)
         assertEquals(NetworkType.UNMETERED, themeInfo.constraints.requiredNetworkType)
+    }
+
+    @Test
+    fun directBootLockedGuardsDownloadSchedulerAndWorkers() = runTest {
+        Shadows.shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(false)
+
+        val scheduler = DownloadScheduler(context)
+        assertNull(scheduler.enqueueMediaItem(itemId = 1L, baseUrl = "https://store.example.vn", wifiOnly = true))
+        assertTrue(scheduler.enqueuePackItems(listOf(1L, 2L), "https://store.example.vn", wifiOnly = false).isEmpty())
+        assertNull(
+            scheduler.enqueueTheme(
+                slug = "sakura",
+                packageUrl = "/files/sakura.kbtheme",
+                sha256 = FileVerifier.sha256Hex("x".toByteArray()),
+                baseUrl = "https://store.example.vn",
+                wifiOnly = true,
+            ),
+        )
+
+        val mediaWorker = TestListenableWorkerBuilder<MediaDownloadWorker>(context)
+            .setInputData(workDataOf(MediaDownloadWorker.KEY_ITEM_ID to 1L))
+            .build()
+        assertIs<ListenableWorker.Result.Retry>(mediaWorker.doWork())
+
+        val themeWorker = TestListenableWorkerBuilder<ThemeDownloadWorker>(context)
+            .setInputData(
+                workDataOf(
+                    ThemeDownloadWorker.KEY_SLUG to "sakura",
+                    ThemeDownloadWorker.KEY_PACKAGE_URL to "/files/sakura.kbtheme",
+                    ThemeDownloadWorker.KEY_SHA256 to FileVerifier.sha256Hex("x".toByteArray()),
+                ),
+            )
+            .build()
+        assertIs<ListenableWorker.Result.Retry>(themeWorker.doWork())
+    }
+
+    @Test
+    fun mediaDownloadWorkerRejectsMissingOrInvalidSha256WithoutCallingNetwork() = runTest {
+        val mediaRepo = UserData.get(context).media
+        val missingShaId = mediaRepo.upsertOnlineBookmark(
+            MediaItem(
+                kind = MediaKind.STICKER,
+                source = MediaSource.SERVER,
+                mime = "image/webp",
+                width = 512,
+                height = 512,
+                sizeBytes = 100,
+                sha256 = null,
+                addedAt = 100L,
+                remoteId = "srv-no-sha",
+                fullUrl = "https://store.example.vn/files/no-sha.webp",
+            ),
+        )
+        val invalidShaId = mediaRepo.upsertOnlineBookmark(
+            MediaItem(
+                kind = MediaKind.STICKER,
+                source = MediaSource.SERVER,
+                mime = "image/webp",
+                width = 512,
+                height = 512,
+                sizeBytes = 100,
+                sha256 = "not-a-valid-sha256",
+                addedAt = 101L,
+                remoteId = "srv-bad-sha",
+                fullUrl = "https://store.example.vn/files/bad-sha.webp",
+            ),
+        )
+
+        var networkCalled = false
+        DownloadWorkerConfig.clientFactory = {
+            KeyboardApiClient(
+                engine = MockEngine {
+                    networkCalled = true
+                    respond(content = byteArrayOf(1), status = HttpStatusCode.OK)
+                },
+            )
+        }
+
+        for (itemId in listOf(missingShaId, invalidShaId)) {
+            val worker = TestListenableWorkerBuilder<MediaDownloadWorker>(context)
+                .setInputData(workDataOf(MediaDownloadWorker.KEY_ITEM_ID to itemId))
+                .build()
+            val failure = assertIs<ListenableWorker.Result.Failure>(worker.doWork())
+            assertEquals("Thiếu mã kiểm tra SHA-256", failure.outputData.getString(MediaDownloadWorker.KEY_ERROR))
+        }
+        assertFalse(networkCalled)
+    }
+
+    @Test
+    fun mediaDownloadWorkerCleansUpOrphanFileWhenItemDeletedMidDownload() = runTest {
+        val payload = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(10, 0, 10, 0, 0, 0, 0, 0x3B)
+        val sha = FileVerifier.sha256Hex(payload)
+        val mediaRepo = UserData.get(context).media
+        val itemId = mediaRepo.upsertOnlineBookmark(
+            MediaItem(
+                kind = MediaKind.GIF,
+                source = MediaSource.SERVER,
+                mime = "image/gif",
+                width = 10,
+                height = 10,
+                sizeBytes = payload.size.toLong(),
+                sha256 = sha,
+                addedAt = 100L,
+                remoteId = "srv-deleted-mid",
+                fullUrl = "/files/deleted.gif",
+            ),
+        )
+
+        DownloadWorkerConfig.clientFactory = {
+            KeyboardApiClient(
+                engine = MockEngine {
+                    // Giả lập người dùng xoá mục khỏi kho ngay trong lúc tệp đang tải.
+                    runBlocking {
+                        mediaRepo.findById(itemId)?.let { mediaRepo.delete(it) }
+                    }
+                    respond(
+                        content = payload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "image/gif"),
+                    )
+                },
+            )
+        }
+
+        val worker = TestListenableWorkerBuilder<MediaDownloadWorker>(context)
+            .setInputData(
+                workDataOf(
+                    MediaDownloadWorker.KEY_ITEM_ID to itemId,
+                    MediaDownloadWorker.KEY_BASE_URL to "https://store.example.vn",
+                ),
+            )
+            .build()
+
+        assertIs<ListenableWorker.Result.Success>(worker.doWork())
+        assertNull(mediaRepo.findById(itemId))
+        assertTrue(mediaRepo.dir.listFiles().orEmpty().isEmpty(), "Phải dọn tệp mồ côi khi mục bị xoá giữa chừng")
+    }
+
+    @Test
+    fun mediaDownloadWorkerKeepsFileWhenDeletedItemIsReplacedBySameShaImport() = runTest {
+        val payload = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(8, 0, 8, 0, 0, 0, 0, 0x3B)
+        val sha = FileVerifier.sha256Hex(payload)
+        val mediaRepo = UserData.get(context).media
+        val itemId = mediaRepo.upsertOnlineBookmark(
+            MediaItem(
+                kind = MediaKind.GIF,
+                source = MediaSource.SERVER,
+                mime = "image/gif",
+                width = 8,
+                height = 8,
+                sizeBytes = payload.size.toLong(),
+                sha256 = sha,
+                addedAt = 100L,
+                remoteId = "srv-race-import",
+                fullUrl = "/files/race.gif",
+            ),
+        )
+
+        DownloadWorkerConfig.clientFactory = {
+            KeyboardApiClient(
+                engine = MockEngine {
+                    // Xoá bản ghi server và thay bằng một mục LOCAL_IMPORT cùng SHA-256 trong lúc tải.
+                    runBlocking {
+                        mediaRepo.findById(itemId)?.let { mediaRepo.delete(it) }
+                        mediaRepo.dir.mkdirs()
+                        File(mediaRepo.dir, "$sha.gif").writeBytes(payload)
+                        mediaRepo.add(
+                            MediaItem(
+                                kind = MediaKind.GIF,
+                                source = MediaSource.LOCAL_IMPORT,
+                                localPath = "$sha.gif",
+                                mime = "image/gif",
+                                width = 8,
+                                height = 8,
+                                sizeBytes = payload.size.toLong(),
+                                sha256 = sha,
+                                addedAt = 101L,
+                            ),
+                        )
+                    }
+                    respond(
+                        content = payload,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "image/gif"),
+                    )
+                },
+            )
+        }
+
+        val worker = TestListenableWorkerBuilder<MediaDownloadWorker>(context)
+            .setInputData(
+                workDataOf(
+                    MediaDownloadWorker.KEY_ITEM_ID to itemId,
+                    MediaDownloadWorker.KEY_BASE_URL to "https://store.example.vn",
+                ),
+            )
+            .build()
+
+        assertIs<ListenableWorker.Result.Success>(worker.doWork())
+        val surviving = assertNotNull(mediaRepo.findBySha(sha))
+        assertEquals(MediaSource.LOCAL_IMPORT, surviving.source)
+        val file = assertNotNull(mediaRepo.fileOrNull(surviving))
+        assertTrue(file.isFile, "Không được xoá tệp đang được mục khác cùng SHA-256 sử dụng")
     }
 }

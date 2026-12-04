@@ -14,6 +14,7 @@ data class PackStorageUsage(
     val totalItems: Int,
     val downloadedItems: Int,
     val bytes: Long,
+    val downloadedServerItems: Int = 0,
 )
 
 data class StorageSummary(
@@ -37,21 +38,27 @@ class StorageStatsRepository(
     private val previewCacheDir: File get() = File(cacheRootDir, CACHE_PREVIEW)
     private val sendCacheDir: File get() = File(cacheRootDir, CACHE_SEND)
     private val catalogCacheDir: File get() = File(cacheRootDir, CACHE_CATALOG)
+    private val themeDownloadsCacheDir: File get() = File(cacheRootDir, CACHE_THEME_DOWNLOADS)
 
     suspend fun computeSummary(): StorageSummary = withContext(io) {
         val mediaBytes = directorySizeBytes(media.dir)
         val themesBytes = directorySizeBytes(themesDir)
         val cacheBytes = directorySizeBytes(previewCacheDir) +
             directorySizeBytes(sendCacheDir) +
-            directorySizeBytes(catalogCacheDir)
+            directorySizeBytes(catalogCacheDir) +
+            directorySizeBytes(themeDownloadsCacheDir)
 
         val packUsages = packs.listPacks().map { pack ->
             val items = packs.listPackItems(pack.id)
             var downloadedCount = 0
+            var downloadedServerCount = 0
             var bytes = 0L
             for (item in items) {
                 if (item.isDownloaded) {
                     downloadedCount++
+                    if (item.source == MediaSource.SERVER && !item.fullUrl.isNullOrEmpty()) {
+                        downloadedServerCount++
+                    }
                     val file = media.fileOrNull(item)
                     if (file != null && file.isFile) {
                         bytes += file.length()
@@ -65,6 +72,7 @@ class StorageStatsRepository(
                 totalItems = items.size,
                 downloadedItems = downloadedCount,
                 bytes = bytes,
+                downloadedServerItems = downloadedServerCount,
             )
         }
 
@@ -80,6 +88,7 @@ class StorageStatsRepository(
         previewCacheDir.deleteRecursively()
         sendCacheDir.deleteRecursively()
         catalogCacheDir.deleteRecursively()
+        themeDownloadsCacheDir.deleteRecursively()
     }
 
     suspend fun removeDownloadedServerFilesInPack(packId: Long): Int = withContext(io) {
@@ -126,5 +135,6 @@ class StorageStatsRepository(
         const val CACHE_PREVIEW = "preview"
         const val CACHE_SEND = "send"
         const val CACHE_CATALOG = "catalog"
+        const val CACHE_THEME_DOWNLOADS = "theme-downloads"
     }
 }

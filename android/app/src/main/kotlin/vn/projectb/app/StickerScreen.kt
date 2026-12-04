@@ -1,5 +1,6 @@
 package vn.projectb.app
 
+import android.content.ActivityNotFoundException
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -70,7 +71,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import java.io.IOException
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import vn.projectb.data.DownloadScheduler
 import vn.projectb.data.KeyboardSettings
@@ -146,16 +148,21 @@ fun StickerScreen(
         }
     }
 
-    val searchFlow = remember(userData, searchQuery) {
-        if (searchQuery.isBlank()) null else userData.media.search(searchQuery)
+    // Chỉ đăng ký collector tìm kiếm/bộ khi đang lọc để tránh cấp phát flowOf mới mỗi lần recompose.
+    val baseItems = if (searchQuery.isBlank()) {
+        allItems
+    } else {
+        val searchFlow = remember(userData, searchQuery) { userData.media.search(searchQuery) }
+        val searchedItems by searchFlow.collectAsState(initial = allItems)
+        searchedItems
     }
-    val searchedItems by (searchFlow ?: flowOf(allItems)).collectAsState(initial = allItems)
-    val baseItems = if (searchQuery.isBlank()) allItems else searchedItems
 
-    val packItemsFlow = remember(userData, selectedPackId) {
-        if (selectedPackId != null) userData.packs.observePackItems(selectedPackId) else flowOf(emptyList())
+    val packItems = if (selectedPackId != null) {
+        val packItemsFlow = remember(userData, selectedPackId) { userData.packs.observePackItems(selectedPackId) }
+        packItemsFlow.collectAsState(initial = emptyList()).value
+    } else {
+        emptyList()
     }
-    val packItems by packItemsFlow.collectAsState(initial = emptyList())
 
     val visibleItems = remember(baseItems, packItems, activeFilter, searchQuery) {
         when {
@@ -175,10 +182,45 @@ fun StickerScreen(
         }
     }
 
+    // Bỏ chọn các mục không còn hiển thị dưới bộ lọc hiện tại để tránh thao tác hàng loạt lên mục đang ẩn.
+    LaunchedEffect(visibleItems) {
+        if (selectedIds.isNotEmpty()) {
+            val visibleIdSet = visibleItems.mapTo(HashSet()) { it.id }
+            val pruned = selectedIds.filterTo(HashSet()) { it in visibleIdSet }
+            if (pruned.size != selectedIds.size) {
+                selectedIds = pruned
+            }
+        }
+    }
+
+    val attributionText = remember(visibleItems) {
+        val hasGiphy = visibleItems.any { it.source == MediaSource.GIPHY }
+        val hasKlipy = visibleItems.any { it.source == MediaSource.KLIPY }
+        when {
+            hasGiphy && hasKlipy -> "Powered by GIPHY · KLIPY"
+            hasGiphy -> "Powered by GIPHY"
+            hasKlipy -> "Powered by KLIPY"
+            else -> null
+        }
+    }
+
     fun showMessage(message: String) {
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(message)
+        }
+    }
+
+    fun launchWrite(errorMessage: String, block: suspend () -> Unit) {
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, errorMessage, e)
+                showMessage(errorMessage)
+            }
         }
     }
 
@@ -188,9 +230,14 @@ fun StickerScreen(
         scope.launch {
             try {
                 result = SettingsSummaries.importResult(importer.import(uris))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IOException) {
                 Log.w(TAG, "Không nhập được sticker/GIF", e)
                 result = "Không nhập được: bộ nhớ máy đầy hoặc lỗi ghi file"
+            } catch (e: Exception) {
+                Log.w(TAG, "Không nhập được sticker/GIF", e)
+                result = "Không nhập được ảnh đã chọn"
             } finally {
                 importing = false
             }
@@ -214,7 +261,7 @@ fun StickerScreen(
             if (multiSelectMode) {
                 MultiSelectActionBar(
                     selectedCount = selectedIds.size,
-                    onMoveToPack = { bulkPackDialogOpen = true },
+                    onAddToPack = { bulkPackDialogOpen = true },
                     onAddTags = { bulkTagDialogOpen = true },
                     onDeleteSelected = { bulkDeleteConfirmOpen = true },
                     onCancel = {
@@ -231,7 +278,13 @@ fun StickerScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Button(
-                onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onClick = {
+                    try {
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    } catch (_: ActivityNotFoundException) {
+                        result = "Không tìm thấy trình chọn ảnh trên thiết bị"
+                    }
+                },
                 enabled = !importing,
             ) { Text("Nhập từ máy") }
             if (importing) CircularProgressIndicator(Modifier.size(24.dp))
@@ -334,7 +387,7 @@ fun StickerScreen(
                             val id = removeAt(packIndex)
                             add(packIndex - 1, id)
                         }
-                        scope.launch { userData.packs.reorderPacks(reordered) }
+                        launchWrite("Không thể đổi thứ tự bộ") { userData.packs.reorderPacks(reordered) }
                     }
                 },
                 onMoveDown = {
@@ -343,7 +396,7 @@ fun StickerScreen(
                             val id = removeAt(packIndex)
                             add(packIndex + 1, id)
                         }
-                        scope.launch { userData.packs.reorderPacks(reordered) }
+                        launchWrite("Không thể đổi thứ tự bộ") { userData.packs.reorderPacks(reordered) }
                     }
                 },
                 onToggleReorderItems = {
@@ -372,7 +425,9 @@ fun StickerScreen(
                                 add(itemIdx - 1, id)
                             }
                             focusedReorderItemId = activeId
-                            scope.launch { userData.packs.reorderPackItems(selectedPack.id, reordered) }
+                            launchWrite("Không thể đổi thứ tự mục") {
+                                userData.packs.reorderPackItems(selectedPack.id, reordered)
+                            }
                         }
                     },
                     onMoveRight = {
@@ -382,7 +437,9 @@ fun StickerScreen(
                                 add(itemIdx + 1, id)
                             }
                             focusedReorderItemId = activeId
-                            scope.launch { userData.packs.reorderPackItems(selectedPack.id, reordered) }
+                            launchWrite("Không thể đổi thứ tự mục") {
+                                userData.packs.reorderPackItems(selectedPack.id, reordered)
+                            }
                         }
                     },
                 )
@@ -435,6 +492,14 @@ fun StickerScreen(
                     )
                 }
             }
+            if (attributionText != null) {
+                Text(
+                    attributionText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 
@@ -445,7 +510,7 @@ fun StickerScreen(
             confirmButton = {
                 TextButton(onClick = {
                     pendingDelete = null
-                    scope.launch { userData.media.delete(item) }
+                    launchWrite("Không thể xoá ảnh khỏi kho") { userData.media.delete(item) }
                 }) { Text("Xoá") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Huỷ") } },
@@ -466,10 +531,12 @@ fun StickerScreen(
             itemPackIds = itemPackIds,
             userData = userData,
             onToggleFavorite = {
-                scope.launch { userData.media.setFavorite(detailItem.id, !detailItem.isFavorite) }
+                launchWrite("Không thể cập nhật trạng thái yêu thích") {
+                    userData.media.setFavorite(detailItem.id, !detailItem.isFavorite)
+                }
             },
             onTogglePack = { packId, currentlyInPack ->
-                scope.launch {
+                launchWrite("Không thể cập nhật bộ của mục") {
                     if (currentlyInPack) {
                         userData.packs.removeItemsFromPack(packId, listOf(detailItem.id))
                     } else {
@@ -478,20 +545,29 @@ fun StickerScreen(
                 }
             },
             onSaveMeta = { newName, tags ->
-                scope.launch {
+                launchWrite("Không lưu được thông tin mục") {
                     userData.media.rename(detailItem.id, newName)
-                    userData.tags.setTagsForItem(detailItem.id, tags)
+                    if (tags != null) {
+                        userData.tags.setTagsForItem(detailItem.id, tags)
+                    }
                     detailItemId = null
                     showMessage("Đã lưu thông tin mục")
                 }
             },
             onDownloadOffline = {
-                downloadScheduler.enqueueMediaItem(detailItem.id, settings.serverBaseUrl, settings.wifiOnlyDownload)
-                detailItemId = null
-                showMessage("Đã xếp hàng tải mục về máy")
+                try {
+                    downloadScheduler.enqueueMediaItem(detailItem.id, settings.serverBaseUrl, settings.wifiOnlyDownload)
+                    detailItemId = null
+                    showMessage("Đã xếp hàng tải mục về máy")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Không xếp hàng tải được mục ${detailItem.id}", e)
+                    showMessage("Không xếp hàng tải được mục về máy")
+                }
             },
             onRemoveLocalFile = {
-                scope.launch {
+                launchWrite("Không thể xoá tệp khỏi máy") {
                     val removed = userData.media.removeLocalFileKeepBookmark(detailItem)
                     detailItemId = null
                     if (removed) showMessage("Đã xoá file, giữ đánh dấu online")
@@ -499,7 +575,7 @@ fun StickerScreen(
             },
             onDelete = {
                 detailItemId = null
-                scope.launch { userData.media.delete(detailItem) }
+                launchWrite("Không thể xoá mục khỏi kho") { userData.media.delete(detailItem) }
             },
             onDismiss = { detailItemId = null },
         )
@@ -513,7 +589,7 @@ fun StickerScreen(
             onDismiss = { createPackOpen = false },
             onConfirm = { name ->
                 createPackOpen = false
-                scope.launch {
+                launchWrite("Không thể tạo bộ mới") {
                     val newId = userData.packs.createUserPack(name)
                     activeFilter = packFilterKey(newId)
                     showMessage("Đã tạo bộ «$name»")
@@ -530,7 +606,7 @@ fun StickerScreen(
             onDismiss = { renamingPack = null },
             onConfirm = { newName ->
                 renamingPack = null
-                scope.launch {
+                launchWrite("Không thể đổi tên bộ") {
                     userData.packs.renamePack(pack.id, newName)
                     showMessage("Đã đổi tên bộ")
                 }
@@ -549,7 +625,7 @@ fun StickerScreen(
                     deletingPack = null
                     activeFilter = FILTER_ALL
                     reorderItemsMode = false
-                    scope.launch {
+                    launchWrite("Không thể xoá bộ") {
                         userData.packs.deletePack(pack.id)
                         showMessage("Đã xoá bộ «${pack.name}»")
                     }
@@ -567,7 +643,7 @@ fun StickerScreen(
                 val ids = selectedIds.toList()
                 multiSelectMode = false
                 selectedIds = emptySet()
-                scope.launch {
+                launchWrite("Không thể thêm vào bộ") {
                     userData.packs.addItemsToPack(targetPack.id, ids)
                     showMessage("Đã thêm ${ids.size} mục vào bộ «${targetPack.name}»")
                 }
@@ -583,7 +659,7 @@ fun StickerScreen(
                 val ids = selectedIds.toList()
                 multiSelectMode = false
                 selectedIds = emptySet()
-                scope.launch {
+                launchWrite("Không thể gắn tag") {
                     userData.tags.addTagsToItems(ids, tags)
                     showMessage("Đã gắn tag cho ${ids.size} mục")
                 }
@@ -604,7 +680,7 @@ fun StickerScreen(
                     val ids = selectedIds.toList()
                     multiSelectMode = false
                     selectedIds = emptySet()
-                    scope.launch {
+                    launchWrite("Không thể xoá các mục đã chọn") {
                         userData.media.deleteMany(ids)
                         showMessage("Đã xoá $count mục")
                     }
@@ -694,7 +770,7 @@ private fun PackItemReorderBar(
 @Composable
 private fun MultiSelectActionBar(
     selectedCount: Int,
-    onMoveToPack: () -> Unit,
+    onAddToPack: () -> Unit,
     onAddTags: () -> Unit,
     onDeleteSelected: () -> Unit,
     onCancel: () -> Unit,
@@ -708,7 +784,7 @@ private fun MultiSelectActionBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onMoveToPack, enabled = selectedCount > 0) { Text("Chuyển bộ") }
+            TextButton(onClick = onAddToPack, enabled = selectedCount > 0) { Text("Thêm vào bộ") }
             TextButton(onClick = onAddTags, enabled = selectedCount > 0) { Text("Gắn tag") }
             TextButton(onClick = onDeleteSelected, enabled = selectedCount > 0) { Text("Xoá ($selectedCount)") }
             TextButton(onClick = onCancel) { Text("Huỷ") }
@@ -803,23 +879,36 @@ private fun MediaItemDetailDialog(
     userData: UserData,
     onToggleFavorite: () -> Unit,
     onTogglePack: (packId: Long, currentlyInPack: Boolean) -> Unit,
-    onSaveMeta: (name: String, tags: List<String>) -> Unit,
+    onSaveMeta: (name: String, tags: List<String>?) -> Unit,
     onDownloadOffline: () -> Unit,
     onRemoveLocalFile: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val observedTags by remember(item.id) { userData.tags.observeTagsForItem(item.id) }.collectAsState(initial = null)
     var nameDraft by remember(item.id) { mutableStateOf(item.name) }
     var tagsDraft by remember(item.id) { mutableStateOf("") }
-    var tagsInitialized by remember(item.id) { mutableStateOf(false) }
+    var tagsLoaded by remember(item.id) { mutableStateOf(false) }
+    var tagsDirty by remember(item.id) { mutableStateOf(false) }
 
-    LaunchedEffect(observedTags) {
-        val loaded = observedTags
-        if (loaded != null && !tagsInitialized) {
-            tagsDraft = loaded.joinToString(", ") { it.name }
-            tagsInitialized = true
+    // Tải tag ban đầu một lần và chỉ mở ô tag sau khi tải xong để thao tác bấm Lưu nhanh không xoá nhầm tag cũ.
+    LaunchedEffect(item.id) {
+        try {
+            val initial = userData.tags.observeTagsForItem(item.id).first()
+            if (!tagsDirty) {
+                tagsDraft = initial.joinToString(", ") { it.name }
+            }
+            tagsLoaded = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Không tải được tag của mục ${item.id}", e)
         }
+    }
+
+    val sourceAttribution = when (item.source) {
+        MediaSource.GIPHY -> "Nguồn: Powered by GIPHY"
+        MediaSource.KLIPY -> "Nguồn: Powered by KLIPY"
+        else -> null
     }
 
     AlertDialog(
@@ -858,6 +947,13 @@ private fun MediaItemDetailDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (sourceAttribution != null) {
+                            Text(
+                                sourceAttribution,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         OutlinedButton(onClick = onToggleFavorite) {
                             Text(if (item.isFavorite) "★ Bỏ yêu thích" else "☆ Yêu thích")
                         }
@@ -874,7 +970,11 @@ private fun MediaItemDetailDialog(
 
                 OutlinedTextField(
                     value = tagsDraft,
-                    onValueChange = { tagsDraft = it },
+                    onValueChange = {
+                        tagsDraft = it
+                        tagsDirty = true
+                    },
+                    enabled = tagsLoaded,
                     label = { Text("Tag (ngăn cách bằng dấu phẩy)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -922,7 +1022,10 @@ private fun MediaItemDetailDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Đóng") } },
         confirmButton = {
-            TextButton(onClick = { onSaveMeta(nameDraft, parseCommaTags(tagsDraft)) }) { Text("Lưu") }
+            TextButton(onClick = {
+                val updatedTags = if (tagsLoaded && tagsDirty) parseCommaTags(tagsDraft) else null
+                onSaveMeta(nameDraft, updatedTags)
+            }) { Text("Lưu") }
         },
     )
 }
@@ -967,7 +1070,7 @@ private fun BulkPackPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Chọn bộ để chuyển") },
+        title = { Text("Chọn bộ để thêm") },
         text = {
             if (packs.isEmpty()) {
                 Text("Chưa có bộ nào. Hãy tạo bộ mới trước.")

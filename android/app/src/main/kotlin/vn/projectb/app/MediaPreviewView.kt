@@ -1,5 +1,6 @@
 package vn.projectb.app
 
+import android.content.Context
 import android.content.res.Resources
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
@@ -30,7 +31,28 @@ private sealed interface PreviewLoadState {
     data object Missing : PreviewLoadState
 }
 
-// Dùng ImageView thay vì Image của Compose để AnimatedImageDrawable (GIF/WebP động) tự phát mượt và dừng khi rời khung nhìn.
+private class LifecycleAwareImageView(context: Context) : ImageView(context) {
+    // Mặc định đang hiển thị để ảnh động khởi chạy ngay khi gắn vào giao diện; hệ thống sẽ gọi onVisibilityAggregated(false) nếu ẩn/xuống nền.
+    private var visibleToUser = true
+
+    // Dừng AnimatedImageDrawable khi view bị ẩn hoặc ứng dụng xuống nền để tránh tốn CPU/pin.
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        visibleToUser = isVisible
+        syncAnimation()
+    }
+
+    fun syncAnimation() {
+        val anim = drawable as? Animatable ?: return
+        if (visibleToUser) {
+            if (!anim.isRunning) anim.start()
+        } else if (anim.isRunning) {
+            anim.stop()
+        }
+    }
+}
+
+// Dùng ImageView thay vì Image của Compose để AnimatedImageDrawable (GIF/WebP động) tự phát mượt và dừng khi ẩn hoặc rời khung nhìn.
 @Composable
 internal fun MediaDrawableImage(
     drawable: Drawable,
@@ -39,7 +61,7 @@ internal fun MediaDrawableImage(
 ) {
     AndroidView(
         factory = { ctx ->
-            ImageView(ctx).apply {
+            LifecycleAwareImageView(ctx).apply {
                 this.scaleType = scaleType
                 // Nhường toàn bộ cử chỉ chạm và nhấn giữ cho thành phần Compose bao ngoài.
                 isClickable = false
@@ -54,8 +76,7 @@ internal fun MediaDrawableImage(
                 (previous as? Animatable)?.stop()
                 view.setImageDrawable(drawable)
             }
-            val anim = drawable as? Animatable
-            if (anim != null && !anim.isRunning) anim.start()
+            view.syncAnimation()
         },
         onRelease = { view ->
             (view.drawable as? Animatable)?.stop()

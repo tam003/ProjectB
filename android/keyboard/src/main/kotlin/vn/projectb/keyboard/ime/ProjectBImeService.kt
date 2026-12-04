@@ -25,7 +25,6 @@ import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.core.os.UserManagerCompat
 import androidx.core.view.inputmethod.EditorInfoCompat
-import java.io.File
 import java.io.IOException
 import java.util.Locale
 import kotlin.math.abs
@@ -48,7 +47,6 @@ import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
 import vn.projectb.data.MediaSource
-import vn.projectb.data.MediaStorage
 import vn.projectb.data.OneHanded
 import vn.projectb.data.PackEntity
 import vn.projectb.data.SettingsRepository
@@ -208,6 +206,7 @@ class ProjectBImeService :
     private var stickerJob: Job? = null
     private var packListJob: Job? = null
     private var remoteGifJob: Job? = null
+    private var mediaSendJob: Job? = null
     private var mediaSearchStatusJob: Job? = null
     private var activeStickerTab: StickerTab = StickerTab.Recent
     private var activeVaultSearchQuery: String = ""
@@ -272,6 +271,8 @@ class ProjectBImeService :
         clipboardWatcher.stop()
         headphones.stop()
         stopAwaitingUnlock()
+        mediaSendJob?.cancel()
+        mediaSendJob = null
         remoteGifJob?.cancel()
         remoteGifJob = null
         packListJob?.cancel()
@@ -280,15 +281,16 @@ class ProjectBImeService :
         mediaSearchStatusJob = null
         stickerJob?.cancel()
         stickerJob = null
+        themeResolveJob = null
+        themePanelJob = null
+        // Huỷ toàn bộ coroutine trước khi đóng HTTP client để tránh tác vụ đang tải chạm vào client đã đóng.
+        scope.cancel()
         apiClient?.close()
         apiClient = null
         onlinePreviewCache = null
         downloadScheduler = null
         thumbnails?.clear()
         backgroundCache?.clear()
-        themeResolveJob = null
-        themePanelJob = null
-        scope.cancel()
         super.onDestroy()
     }
 
@@ -311,6 +313,8 @@ class ProjectBImeService :
         packListJob = null
         remoteGifJob?.cancel()
         remoteGifJob = null
+        mediaSendJob?.cancel()
+        mediaSendJob = null
         mediaSearchStatusJob?.cancel()
         mediaSearchStatusJob = null
         themePanelJob?.cancel()
@@ -492,6 +496,8 @@ class ProjectBImeService :
         packListJob = null
         remoteGifJob?.cancel()
         remoteGifJob = null
+        mediaSendJob?.cancel()
+        mediaSendJob = null
         mediaSearchStatusJob?.cancel()
         mediaSearchStatusJob = null
         themePanelJob?.cancel()
@@ -979,9 +985,7 @@ class ProjectBImeService :
             val view = stickerPanel ?: StickerPanelView(
                 context = this,
                 thumbnails = cache,
-                fileOf = { item ->
-                    userData?.media?.fileOrNull(item) ?: item.localPath?.let { File(MediaStorage.dir(this), it) }
-                },
+                fileOf = { item -> userData?.media?.fileOrNull(item) },
                 previewCache = null,
                 baseUrlProvider = { settings.serverBaseUrl },
             ).also {
@@ -1236,6 +1240,8 @@ class ProjectBImeService :
     }
 
     override fun onOpenSearch(gifMode: Boolean) {
+        // Máy chưa mở khoá thì chưa có kho dữ liệu cục bộ và không được mở tìm kiếm.
+        if (userData == null) return
         searching = false
         mediaSearching = true
         val mode = if (gifMode) MediaSearchMode.GIF else MediaSearchMode.VAULT
@@ -1293,19 +1299,25 @@ class ProjectBImeService :
         val info = currentInputEditorInfo ?: return
         val session = fieldSession
         val accepted = EditorInfoCompat.getContentMimeTypes(info).toList()
+        mediaSendJob?.cancel()
         if (item.isDownloaded) {
             val file = data.media.fileOf(item)
-            scope.launch {
+            mediaSendJob = scope.launch {
                 val prepared = mediaSender.prepare(item, file, accepted)
-                finishSendPrepared(prepared, session, info) { data.media.markUsed(item.id) }
+                finishSendPrepared(prepared, session, info) {
+                    // Ô ẩn danh/mật khẩu không được ghi nhận lịch sử sử dụng sticker.
+                    if (!isPrivateField()) data.media.markUsed(item.id)
+                }
             }
         } else {
             Toast.makeText(this, "Đang tải…", Toast.LENGTH_SHORT).show()
             val baseUrl = settings.serverBaseUrl
             val client = requireApiClient()
-            scope.launch {
+            mediaSendJob = scope.launch {
                 val prepared = mediaSender.prepareOnline(item, baseUrl, client, accepted)
-                finishSendPrepared(prepared, session, info) { data.media.markUsed(item.id) }
+                finishSendPrepared(prepared, session, info) {
+                    if (!isPrivateField()) data.media.markUsed(item.id)
+                }
             }
         }
     }
@@ -1317,7 +1329,8 @@ class ProjectBImeService :
         val baseUrl = settings.serverBaseUrl
         val client = requireApiClient()
         Toast.makeText(this, "Đang tải…", Toast.LENGTH_SHORT).show()
-        scope.launch {
+        mediaSendJob?.cancel()
+        mediaSendJob = scope.launch {
             val prepared = mediaSender.prepareRemoteGif(gif, baseUrl, client, accepted)
             finishSendPrepared(prepared, session, info) {}
         }
@@ -1385,8 +1398,14 @@ class ProjectBImeService :
 
     override fun onMissingMedia(item: MediaItem) {
         val data = userData ?: return
-        scope.launch { data.media.delete(item) }
-        Toast.makeText(this, "Ảnh không còn, đã xoá khỏi kho", Toast.LENGTH_SHORT).show()
+        if (item.canDownloadOffline) {
+            // Mục từ máy chủ còn fullUrl: chỉ xoá localPath để giữ nguyên yêu thích, bộ và tag thay vì xoá cả bản ghi.
+            scope.launch { data.media.clearLocalPath(item.id) }
+            Toast.makeText(this, "Tệp ngoại tuyến bị thiếu, đã chuyển về đánh dấu trực tuyến", Toast.LENGTH_SHORT).show()
+        } else {
+            scope.launch { data.media.delete(item) }
+            Toast.makeText(this, "Ảnh không còn, đã xoá khỏi kho", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onOpenStickerSettings() = openAppRoute(

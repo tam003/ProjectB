@@ -22,7 +22,9 @@ import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -69,9 +71,11 @@ class ProjectBImeServiceStickerTest {
     private lateinit var serviceController: ServiceController<ProjectBImeService>
     private lateinit var service: ProjectBImeService
     private lateinit var root: View
+    private var destroyed = false
 
     @Before
     fun setUp() {
+        destroyed = false
         SettingsRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
         UserData::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
         val app = ApplicationProvider.getApplicationContext<Application>()
@@ -85,7 +89,10 @@ class ProjectBImeServiceStickerTest {
 
     @After
     fun tearDown() {
-        serviceController.destroy()
+        if (!destroyed) {
+            serviceController.destroy()
+            destroyed = true
+        }
         idle()
     }
 
@@ -109,12 +116,14 @@ class ProjectBImeServiceStickerTest {
     @Suppress("DEPRECATION")
     private fun start(
         inputType: Int = InputType.TYPE_CLASS_TEXT,
+        imeOptions: Int = 0,
         mimeTypes: Array<String> = emptyArray(),
         packageName: String? = null,
         connection: InputConnection? = null,
     ) {
         val info = EditorInfo().apply {
             this.inputType = inputType
+            this.imeOptions = imeOptions
             this.packageName = packageName
             if (mimeTypes.isNotEmpty()) EditorInfoCompat.setContentMimeTypes(this, mimeTypes)
         }
@@ -515,5 +524,132 @@ class ProjectBImeServiceStickerTest {
 
         stickerListener().onToggleFavorite(bookmarked)
         waitUntil { runBlocking { data.media.findById(bookmarked.id) }?.isFavorite == true }
+    }
+
+    @Test
+    fun missingMediaOnServerItemWithFullUrlClearsLocalPathInsteadOfDeletingRow() {
+        start()
+        val data = awaitUserData()
+        val packId = runBlocking { data.packs.createUserPack("Bộ yêu thích") }
+        val serverWithUrl = MediaItem(
+            kind = MediaKind.STICKER,
+            source = MediaSource.SERVER,
+            localPath = "srv-missing.webp",
+            mime = "image/webp",
+            width = 512,
+            height = 512,
+            sizeBytes = 1024L,
+            sha256 = "sha-srv-missing",
+            addedAt = 100L,
+            remoteId = "srv-100",
+            previewUrl = "/p/srv-100.webp",
+            fullUrl = "/f/srv-100.webp",
+            isFavorite = true,
+        )
+        val serverWithoutUrl = MediaItem(
+            kind = MediaKind.STICKER,
+            source = MediaSource.SERVER,
+            localPath = "srv-nourl.webp",
+            mime = "image/webp",
+            width = 512,
+            height = 512,
+            sizeBytes = 512L,
+            sha256 = "sha-srv-nourl",
+            addedAt = 101L,
+            remoteId = "srv-101",
+            previewUrl = "/p/srv-101.webp",
+            fullUrl = null,
+        )
+        val seededWithUrl = runBlocking {
+            data.media.add(serverWithUrl)
+            val saved = data.media.findBySha("sha-srv-missing")!!
+            data.packs.addItemsToPack(packId, listOf(saved.id))
+            saved
+        }
+        val seededWithoutUrl = runBlocking {
+            data.media.add(serverWithoutUrl)
+            data.media.findBySha("sha-srv-nourl")!!
+        }
+
+        stickerListener().onMissingMedia(seededWithUrl)
+
+        assertEquals("Tệp ngoại tuyến bị thiếu, đã chuyển về đánh dấu trực tuyến", ShadowToast.getTextOfLatestToast())
+        waitUntil { runBlocking { data.media.findById(seededWithUrl.id) }?.localPath == null }
+        val updated = assertNotNull(runBlocking { data.media.findById(seededWithUrl.id) })
+        assertNull(updated.localPath)
+        assertTrue(updated.isFavorite)
+        assertEquals("/f/srv-100.webp", updated.fullUrl)
+        assertTrue(runBlocking { data.packs.observePackItems(packId).first() }.any { it.id == seededWithUrl.id })
+
+        // Mục SERVER không còn fullUrl thì vẫn phải xoá khỏi kho như cục bộ.
+        stickerListener().onMissingMedia(seededWithoutUrl)
+        assertEquals("Ảnh không còn, đã xoá khỏi kho", ShadowToast.getTextOfLatestToast())
+        waitUntil { runBlocking { data.media.findById(seededWithoutUrl.id) } == null }
+    }
+
+    @Test
+    fun directBootDisablesSearchAndIgnoresOnOpenSearch() {
+        val userManager = service.getSystemService(UserManager::class.java)!!
+        shadowOf(userManager).setUserUnlocked(false)
+        start()
+
+        service.onToolbarButton(ToolbarButton.STICKER)
+        idle()
+        val panel = assertNotNull(find(StickerPanelView::class.java))
+        waitUntil { panel.message.text.toString() == "Mở khoá máy để dùng sticker" }
+        assertFalse(panel.searchButton.isEnabled)
+        assertEquals(View.INVISIBLE, panel.searchButton.visibility)
+
+        stickerListener().onOpenSearch(gifMode = false)
+        stickerListener().onOpenSearch(gifMode = true)
+        idle()
+
+        val searchBar = assertNotNull(find(MediaSearchBar::class.java))
+        assertEquals(View.GONE, searchBar.visibility)
+        assertEquals(View.VISIBLE, panel.visibility)
+    }
+
+    @Test
+    fun incognitoFieldCommitsStickerWithoutIncrementingUseCount() {
+        val connection = RecordingConnection(View(service), accept = true)
+        start(
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+            mimeTypes = arrayOf("image/gif"),
+            connection = connection,
+        )
+        val data = awaitUserData()
+        val item = seedGif(data, name = "incognito.gif", sha = "sha-incognito")
+
+        stickerListener().onSendMedia(item)
+
+        waitUntil { connection.commitCount == 1 }
+        repeat(10) {
+            idle()
+            Thread.sleep(10)
+        }
+        assertEquals(0, runBlocking { data.media.findById(item.id)!! }.useCount)
+    }
+
+    @Test
+    fun onDestroyCancelsActiveCoroutinesAndClosesApiClientCleanly() {
+        val connection = RecordingConnection(View(service), accept = true)
+        start(mimeTypes = arrayOf("image/gif"), connection = connection)
+        val data = awaitUserData()
+        val item = seedGif(data, name = "destroy.gif", sha = "sha-destroy")
+        // Mở bảng sticker sau khi đã mở khoá để khởi tạo apiClient/onlinePreviewCache.
+        service.onToolbarButton(ToolbarButton.STICKER)
+        idle()
+        stickerListener().onSendMedia(item)
+
+        serviceController.destroy()
+        destroyed = true
+        idle()
+
+        val scopeField = ProjectBImeService::class.java.getDeclaredField("scope").apply { isAccessible = true }
+        val apiField = ProjectBImeService::class.java.getDeclaredField("apiClient").apply { isAccessible = true }
+        val sendJobField = ProjectBImeService::class.java.getDeclaredField("mediaSendJob").apply { isAccessible = true }
+        assertFalse((scopeField.get(service) as CoroutineScope).isActive)
+        assertNull(apiField.get(service))
+        assertNull(sendJobField.get(service))
     }
 }

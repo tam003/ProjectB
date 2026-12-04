@@ -24,6 +24,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
@@ -51,6 +53,11 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
     private val app = context.applicationContext
     private val authority = "${app.packageName}.media"
     private val sendDir = File(app.cacheDir, "send")
+    // Khoá theo 64 dải cố định để nhiều lần chạm cùng một mục online không tải trùng vào cùng tệp đích.
+    private val downloadLocks = Array(DOWNLOAD_LOCK_STRIPES) { Mutex() }
+
+    private fun lockFor(cacheKey: String): Mutex =
+        downloadLocks[(cacheKey.hashCode() and Int.MAX_VALUE) % downloadLocks.size]
 
     /** Đọc/đổi file ngoài luồng chính. */
     suspend fun prepare(item: MediaItem, file: File, accepted: List<String>): Prepared = withContext(io) {
@@ -90,22 +97,27 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
             item.sha256?.takeIf { it.isNotBlank() } ?: FileVerifier.sha256Hex("${item.id}:$fullUrl".toByteArray()),
         )
         val ext = extensionForMime(item.mime, fullUrl)
-        val cachedFile = File(sendDir, "online_${key}.$ext")
-        if (!cachedFile.isFile || cachedFile.length() <= 0L) {
-            if (!ensureSendDir()) return@withContext Prepared.Missing
-            val result = client.downloadVerifiedFile(
-                baseUrl = baseUrl,
-                rawUrl = fullUrl,
-                target = cachedFile,
-                expectedSha256 = item.sha256?.takeIf { it.isNotBlank() },
-            )
-            if (result !is DownloadResult.Success) {
-                Log.w(TAG, "Không tải được mục online id=${item.id}: $result")
-                return@withContext Prepared.Missing
+        val cacheKey = "online_${key}.$ext"
+        val cachedFile = File(sendDir, cacheKey)
+        val ready = lockFor(cacheKey).withLock {
+            if (!cachedFile.isFile || cachedFile.length() <= 0L) {
+                if (!ensureSendDir()) return@withLock false
+                val result = client.downloadVerifiedFile(
+                    baseUrl = baseUrl,
+                    rawUrl = fullUrl,
+                    target = cachedFile,
+                    expectedSha256 = item.sha256?.takeIf { it.isNotBlank() },
+                )
+                if (result !is DownloadResult.Success) {
+                    Log.w(TAG, "Không tải được mục online id=${item.id}: $result")
+                    return@withLock false
+                }
+            } else {
+                cachedFile.setLastModified(System.currentTimeMillis())
             }
-        } else {
-            cachedFile.setLastModified(System.currentTimeMillis())
+            true
         }
+        if (!ready) return@withContext Prepared.Missing
         prepare(item, cachedFile, accepted)
     }
 
@@ -121,22 +133,27 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
         val sha = FileVerifier.sha256Hex(resolved.toByteArray())
         val mime = gif.mime.ifBlank { "image/gif" }
         val ext = extensionForMime(mime, resolved)
-        val cachedFile = File(sendDir, "gif_${sha}.$ext")
-        if (!cachedFile.isFile || cachedFile.length() <= 0L) {
-            if (!ensureSendDir()) return@withContext Prepared.Missing
-            val result = client.downloadVerifiedFile(
-                baseUrl = baseUrl,
-                rawUrl = fullUrl,
-                target = cachedFile,
-                expectedSha256 = null,
-            )
-            if (result !is DownloadResult.Success) {
-                Log.w(TAG, "Không tải được GIF trực tuyến remoteId=${gif.remoteId}: $result")
-                return@withContext Prepared.Missing
+        val cacheKey = "gif_${sha}.$ext"
+        val cachedFile = File(sendDir, cacheKey)
+        val ready = lockFor(cacheKey).withLock {
+            if (!cachedFile.isFile || cachedFile.length() <= 0L) {
+                if (!ensureSendDir()) return@withLock false
+                val result = client.downloadVerifiedFile(
+                    baseUrl = baseUrl,
+                    rawUrl = fullUrl,
+                    target = cachedFile,
+                    expectedSha256 = null,
+                )
+                if (result !is DownloadResult.Success) {
+                    Log.w(TAG, "Không tải được GIF trực tuyến remoteId=${gif.remoteId}: $result")
+                    return@withLock false
+                }
+            } else {
+                cachedFile.setLastModified(System.currentTimeMillis())
             }
-        } else {
-            cachedFile.setLastModified(System.currentTimeMillis())
+            true
         }
+        if (!ready) return@withContext Prepared.Missing
         val transientItem = MediaItem(
             id = 0L,
             kind = MediaKind.GIF,
@@ -219,7 +236,16 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
         if (out.isFile && out.length() > 0L) return out
         if (!ensureSendDir()) return null
 
-        val source = BitmapFactory.decodeFile(file.path) ?: return null
+        // Giảm mẫu theo luỹ thừa 2 trước khi giải mã để ảnh máy chủ kích thước lớn không gây OOM trong tiến trình IME.
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        var sample = 1
+        while (longest / 2 / sample >= WA_STICKER_SIZE) {
+            sample *= 2
+        }
+        val source = BitmapFactory.decodeFile(
+            file.path,
+            BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: return null
         var canvasBitmap: Bitmap? = null
         var temp: File? = null
         return try {
@@ -243,7 +269,8 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
                 @Suppress("DEPRECATION")
                 Bitmap.CompressFormat.WEBP
             }
-            temp = File.createTempFile("${key}_wa512-", ".tmp", sendDir)
+            // Tiền tố luôn dài hơn 3 ký tự kể cả khi key chỉ có 1 chữ số (sha256 == null, id < 10).
+            temp = File.createTempFile("wa512_${key}-", ".tmp", sendDir)
             val compressed = temp.outputStream().use { canvasBitmap.compress(format, WEBP_QUALITY, it) }
             if (!compressed) return null
             if (temp.renameTo(out) || out.isFile) out else null
@@ -267,8 +294,8 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
         val bitmap = BitmapFactory.decodeFile(file.path) ?: return null
         var temp: File? = null
         return try {
-            // Dùng file tạm riêng mỗi lần gọi để nhiều lần chạm cùng sticker không ghi đè lẫn nhau.
-            temp = File.createTempFile("$key-", ".tmp", sendDir)
+            // Dùng file tạm riêng có tiền tố đủ dài để nhiều lần chạm cùng sticker không ghi đè nhau hay lỗi tiền tố ngắn.
+            temp = File.createTempFile("png_${key}-", ".tmp", sendDir)
             val compressed = temp.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, PNG_QUALITY, it) }
             if (!compressed) return null
             if (temp.renameTo(out) || out.isFile) out else null
@@ -307,7 +334,9 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
         private const val CLIP_LABEL = "Sticker"
         private const val PNG_QUALITY = 100
         private const val WEBP_QUALITY = 90
-        private val SAFE_KEY_DISALLOWED = Regex("[^a-zA-Z0-9._-]")
+        private const val DOWNLOAD_LOCK_STRIPES = 64
+        // Không cho phép dấu chấm để khoá cache không bao giờ tạo thành "." hoặc "..".
+        private val SAFE_KEY_DISALLOWED = Regex("[^A-Za-z0-9_-]")
         private val KNOWN_EXTENSIONS = setOf("gif", "webp", "png", "jpg", "jpeg")
     }
 }
