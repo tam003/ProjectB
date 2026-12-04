@@ -8790,7 +8790,7 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "
 **Files:**
 - Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/ProjectBImeService.kt` (thay toàn bộ)
 - Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/DictionaryCache.kt`, `RetryGate.kt`, `ShortcutSync.kt`
-- Create: `android/keyboard/src/main/res/values/dimens.xml`, `android/keyboard/src/main/res/values-land/dimens.xml`
+- Create: `android/keyboard/src/main/res/values/dimens.xml`, `values-land/dimens.xml`, `values-h480dp-land/dimens.xml`
 - Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt`, `SuggestionStripView.kt` (chiều cao lấy từ dimens)
 - Modify: `android/core/data/src/main/kotlin/vn/projectb/data/SettingsRepository.kt` (lambda `produceFile` chỉ giữ application context)
 - Modify: `android/keyboard/build.gradle.kts` (Robolectric cho test)
@@ -8804,9 +8804,9 @@ Hành vi gõ của `InputMethodService` chỉ kiểm được trên emulator (sp
 - View của IME là `LinearLayout` dọc: thanh gợi ý ở trên, bàn phím ở dưới (bàn phím vẫn tự chừa chỗ thanh điều hướng).
 - Từ điển nạp lười ở lần đầu hiện bàn phím, đọc file trên `Dispatchers.IO`, và giữ chung cho cả tiến trình (`DictionaryCache.shared`, chỉ giữ AssetManager của Application): service tạo lại thì dùng lại, không đọc lại vài MB. Mỗi file nạp riêng, bắt mọi `Throwable` (trừ huỷ coroutine) nên `OutOfMemoryError` khi nạp từ điển Việt không chặn từ điển Anh. File lỗi thì không có gợi ý từ từ điển đó, thử lại thêm đúng một lần ở ô nhập sau.
 - Không object sống suốt tiến trình nào được giữ service: `SettingsRepository.get` lấy `applicationContext` *ngoài* lambda `produceFile` (DataStore giữ lambda đó mãi), không thì service đầu tiên (cùng view, bộ gợi ý, từ điển) hay Activity gọi trước bị rò.
-- Nạp dữ liệu học lỗi thì thử lại ở ô nhập sau nhưng tối đa một lần mỗi 30 giây (`RetryGate`), trừ khi vừa nhận tin mở khoá. Gõ tắt từ Room đọc lỗi hay áp lỗi thì quay về danh sách mặc định (`syncShortcuts`). Trước khi mở khoá, tự sửa chạy với dữ liệu học rỗng: chấp nhận.
-- Xoay ngang: hàng phím 40dp (dọc 54dp), thanh gợi ý 32dp (dọc 40dp), đặt trong `values-land/dimens.xml`.
-- `InputController` (sửa kèm): `…` là dấu câu như `.` (`SEPARATORS` thêm `\u2026`); chọn gợi ý ngay trước `.,!?;:…`, dấu đóng ngoặc/nháy hay xuống dòng (`LINE_BREAKS` = `\n\r\u2028\u2029`) thì không thêm/bước qua dấu cách. Trước nháy thẳng `"` vẫn thêm vì có thể là nháy mở.
+- Nạp dữ liệu học lỗi thì thử lại ở ô nhập sau nhưng tối đa một lần mỗi 30 giây (`RetryGate`), trừ khi vừa nhận tin mở khoá. Gõ tắt từ Room đọc lỗi hay áp lỗi thì quay về danh sách mặc định (`syncShortcuts`); đọc lỗi thì theo dõi lại đúng một lần sau 5 giây. Trước khi mở khoá, tự sửa chạy với dữ liệu học rỗng: chấp nhận.
+- Xoay ngang: hàng phím 40dp (dọc 54dp), thanh gợi ý 32dp (dọc 40dp), đặt trong `values-land/dimens.xml`. Cửa sổ nằm ngang cao từ 480dp (máy tính bảng, máy gập mở ra) vẫn dùng cỡ thường (`values-h480dp-land`): xét chiều cao chứ không theo `sw600dp` vì thứ thiếu khi xoay ngang là chiều cao.
+- `InputController` (sửa kèm): `…` là dấu câu như `.` (`SEPARATORS` thêm `\u2026`); chọn gợi ý ngay trước `.,!?;:…` hay dấu đóng ngoặc/nháy thì không thêm/bước qua dấu cách. Trước nháy thẳng `"` vẫn thêm vì có thể là nháy mở. Trước xuống dòng vẫn thêm dấu cách tự thêm như ở cuối ô nhập: không có nó thì chữ gõ tiếp mở lại từ vừa chọn và dính vào đó; Enter ngay sau đã tự bỏ dấu cách này.
 - Dữ liệu học (Room) chỉ mở sau khi người dùng đã mở khoá máy (`UserManagerCompat.isUserUnlocked`): CSDL nằm ở vùng credential-protected. Trước đó (Direct Boot) học từ tắt, gõ tắt dùng danh sách mặc định, và IME đăng ký nhận `ACTION_USER_UNLOCKED` để nạp ngay khi mở khoá. Danh sách gõ tắt từ Room chỉ theo dõi sau khi dữ liệu học nạp xong.
 - `Suggester.newToneStyle` theo `KeyboardSettings.newToneStyle`, cập nhật mỗi lần đổi cài đặt.
 - `SuggestionFlags` = cài đặt ∧ `FieldPolicy` ∧ (học từ: dữ liệu học đã nạp). Tính lại mỗi khi sang ô nhập mới, đổi cài đặt, hay dữ liệu học nạp xong.
@@ -9441,33 +9441,45 @@ internal class RetryGate(private val clock: () -> Long, private val intervalMs: 
 ```kotlin
 package vn.projectb.keyboard.ime
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import vn.projectb.suggest.ShortcutExpander
 
 /**
- * Áp danh sách gõ tắt từ [source] mỗi khi nó đổi. Đọc lỗi (dừng luồng) hay áp lỗi thì quay về danh sách mặc định chứ
- * không giữ mãi bản cũ, và lỗi áp một bản không làm dừng việc theo dõi.
+ * Áp danh sách gõ tắt từ [source] mỗi khi nó đổi. Áp lỗi một bản thì dùng danh sách mặc định và theo dõi tiếp.
+ * Đọc lỗi thì luồng dừng: dùng danh sách mặc định, chờ [retryDelayMs] rồi theo dõi lại đúng một lần (lỗi thoáng qua
+ * như CSDL bận); lỗi nữa thì giữ danh sách mặc định tới khi service được tạo lại.
  */
 internal suspend fun syncShortcuts(
     source: Flow<Map<String, String>>,
     apply: (Map<String, String>) -> Unit,
+    retryDelayMs: Long = SHORTCUT_RETRY_MS,
     onError: (String, Throwable) -> Unit,
 ) {
-    source
-        .catch { e ->
-            onError("Không đọc được danh sách gõ tắt, dùng mặc định", e)
-            emit(ShortcutExpander.DEFAULTS)
-        }
-        .collect { shortcuts ->
-            try {
-                apply(shortcuts)
-            } catch (e: RuntimeException) {
-                onError("Không áp được danh sách gõ tắt, dùng mặc định", e)
-                apply(ShortcutExpander.DEFAULTS)
+    repeat(READ_ATTEMPTS) { attempt ->
+        var failed = false
+        source
+            .catch { e ->
+                failed = true
+                onError("Không đọc được danh sách gõ tắt, dùng mặc định", e)
+                emit(ShortcutExpander.DEFAULTS)
             }
-        }
+            .collect { shortcuts ->
+                try {
+                    apply(shortcuts)
+                } catch (e: RuntimeException) {
+                    onError("Không áp được danh sách gõ tắt, dùng mặc định", e)
+                    apply(ShortcutExpander.DEFAULTS)
+                }
+            }
+        if (!failed) return
+        if (attempt < READ_ATTEMPTS - 1) delay(retryDelayMs)
+    }
 }
+
+private const val READ_ATTEMPTS = 2
+private const val SHORTCUT_RETRY_MS = 5_000L
 ```
 
 `android/keyboard/src/main/res/values/dimens.xml`:
@@ -9488,6 +9500,19 @@ internal suspend fun syncShortcuts(
 <resources>
     <dimen name="key_row_height">40dp</dimen>
     <dimen name="suggestion_strip_height">32dp</dimen>
+</resources>
+```
+
+`android/keyboard/src/main/res/values-h480dp-land/dimens.xml`:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Xét theo chiều cao cửa sổ chứ không theo sw600dp: thứ thiếu khi xoay ngang là chiều cao. Điện thoại nằm ngang chỉ
+     cao khoảng 330-430dp, còn máy tính bảng, máy gập mở ra (và cửa sổ đủ cao khi chia màn hình) từ 480dp trở lên vẫn
+     dùng phím cỡ thường. -->
+<resources>
+    <dimen name="key_row_height">54dp</dimen>
+    <dimen name="suggestion_strip_height">40dp</dimen>
 </resources>
 ```
 

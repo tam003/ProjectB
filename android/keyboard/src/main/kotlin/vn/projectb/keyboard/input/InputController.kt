@@ -195,9 +195,10 @@ class InputController(
         val glued = fragment
         // Đọc trước khi sửa: thay từ đang soạn không đổi chữ sau con trỏ, còn đọc giữa batchEdit thì có ô nhập trả chữ cũ.
         val next = editor.textAfterCursor(1)?.firstOrNull()
-        // Ngay sau là dấu câu, dấu đóng ngoặc/nháy: dấu cách sẽ tách từ khỏi dấu câu của nó (chào , bạn); ngay sau là
-        // xuống dòng thì dấu cách thành thừa ở cuối dòng. Nháy thẳng (") có thể là nháy mở nên vẫn thêm dấu cách.
-        val spaced = next == null || (next !in SEPARATORS && next !in CLOSERS && next !in LINE_BREAKS)
+        // Ngay sau là dấu câu, dấu đóng ngoặc/nháy: dấu cách sẽ tách từ khỏi dấu câu của nó (chào , bạn). Nháy thẳng (")
+        // có thể là nháy mở nên vẫn thêm dấu cách. Xuống dòng coi như cuối ô nhập: vẫn thêm dấu cách tự thêm, vì không có
+        // nó thì chữ gõ tiếp sẽ mở lại từ vừa chọn và dính vào đó; Enter ngay sau đó đã tự bỏ dấu cách này.
+        val spaced = next == null || (next !in SEPARATORS && next !in CLOSERS)
         editor.batchEdit {
             if (isComposing) {
                 editor.setComposing(suggestion.text)
@@ -548,8 +549,6 @@ class InputController(
 
     private companion object {
         const val SEPARATORS = ".,!?;:\u2026"
-
-        const val LINE_BREAKS = "\n\r\u2028\u2029"
 
         // Dấu đóng ngoặc, đóng nháy: gõ ngay sau gợi ý thì dính vào từ như dấu câu. Dấu mở thì giữ dấu cách trước nó.
         const val CLOSERS = ")]}\u201D\u2019\u00BB"

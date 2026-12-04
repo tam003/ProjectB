@@ -13,13 +13,26 @@ class ShortcutSyncTest {
     private var errors = 0
 
     @Test
-    fun readFailureFallsBackToDefaults() = runBlocking<Unit> {
-        syncShortcuts(flow {
-            emit(mapOf("xyz" to "xin chào"))
-            throw IOException("CSDL hỏng")
-        }, { applied += it }) { _, _ -> errors++ }
-        assertEquals(listOf(mapOf("xyz" to "xin chào"), ShortcutExpander.DEFAULTS), applied)
+    fun readFailureFallsBackToDefaultsThenRetriesOnce() = runBlocking<Unit> {
+        var collections = 0
+        val source = flow {
+            collections++
+            if (collections == 1) {
+                emit(mapOf("xyz" to "xin chào"))
+                throw IOException("CSDL bận")
+            }
+            emit(mapOf("abc" to "anh biết chưa"))
+        }
+        syncShortcuts(source, { applied += it }, retryDelayMs = 0) { _, _ -> errors++ }
+        assertEquals(listOf(mapOf("xyz" to "xin chào"), ShortcutExpander.DEFAULTS, mapOf("abc" to "anh biết chưa")), applied)
         assertEquals(1, errors)
+    }
+
+    @Test
+    fun repeatedReadFailureStopsOnDefaults() = runBlocking<Unit> {
+        syncShortcuts(flow<Map<String, String>> { throw IOException("CSDL hỏng") }, { applied += it }, retryDelayMs = 0) { _, _ -> errors++ }
+        assertEquals(listOf(ShortcutExpander.DEFAULTS, ShortcutExpander.DEFAULTS), applied)
+        assertEquals(2, errors)
     }
 
     @Test
@@ -28,7 +41,7 @@ class ShortcutSyncTest {
         syncShortcuts(flowOf(mapOf("a" to "b"), bad, mapOf("c" to "d")), {
             if (it == bad) throw IllegalStateException("hỏng")
             applied += it
-        }) { _, _ -> errors++ }
+        }, retryDelayMs = 0) { _, _ -> errors++ }
         assertEquals(listOf(mapOf("a" to "b"), ShortcutExpander.DEFAULTS, mapOf("c" to "d")), applied)
         assertEquals(1, errors)
     }

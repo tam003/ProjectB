@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Xét theo chiều cao cửa sổ chứ không theo sw600dp: thứ thiếu khi xoay ngang là chiều cao. Điện thoại nằm ngang chỉ
+     cao khoảng 330-430dp, còn máy tính bảng, máy gập mở ra (và cửa sổ đủ cao khi chia màn hình) từ 480dp trở lên vẫn
+     dùng phím cỡ thường. -->
+<resources>
+    <dimen name="key_row_height">54dp</dimen>
+    <dimen name="suggestion_strip_height">40dp</dimen>
+</resources>

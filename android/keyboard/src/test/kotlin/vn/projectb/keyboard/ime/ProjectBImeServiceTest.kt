@@ -6,11 +6,13 @@ import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import java.lang.ref.WeakReference
 import kotlin.math.roundToInt
+import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import vn.projectb.data.SettingsRepository
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.SuggestionStripView
 import kotlin.test.Test
@@ -21,6 +23,12 @@ import kotlin.test.assertNull
 @Config(sdk = [34])
 class ProjectBImeServiceTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    // Singleton của cả tiến trình: test khác trong cùng sandbox có thể đã tạo nó, khi đó test rò rỉ không kiểm gì.
+    @Before
+    fun clearSettingsSingleton() {
+        SettingsRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+    }
 
     // Service bị huỷ (đổi bàn phím, hệ thống thu hồi) phải được giải phóng cùng view và bộ gợi ý của nó.
     @Test
@@ -57,6 +65,14 @@ class ProjectBImeServiceTest {
     fun landscapeIsShorter() {
         assertEquals(dp(4 * 40), measuredHeight(KeyboardView(context)))
         assertEquals(dp(32), measuredHeight(SuggestionStripView(context)))
+    }
+
+    // Máy tính bảng, máy gập mở ra khi xoay ngang vẫn đủ cao cho phím cỡ thường.
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land")
+    fun tallLandscapeKeepsPortraitHeights() {
+        assertEquals(dp(4 * 54), measuredHeight(KeyboardView(context)))
+        assertEquals(dp(40), measuredHeight(SuggestionStripView(context)))
     }
 
     private fun measuredHeight(view: View): Int {
