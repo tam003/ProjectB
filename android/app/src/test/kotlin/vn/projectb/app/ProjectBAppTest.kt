@@ -58,7 +58,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.DownloadScheduler
 import vn.projectb.data.KbThemeArchive
 import vn.projectb.data.KeyEffectType
 import vn.projectb.data.KeyboardSettings
@@ -67,6 +71,7 @@ import vn.projectb.data.MediaImporter
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
 import vn.projectb.data.MediaRepository
+import vn.projectb.data.MediaSearchRow
 import vn.projectb.data.MediaSource
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.SoundPack
@@ -74,6 +79,8 @@ import vn.projectb.data.ThemeBackgroundSpec
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeSlot
 import vn.projectb.data.UserData
+import vn.projectb.keyboard.media.OnlinePreviewCache
+import vn.projectb.network.KeyboardApiClient
 import vn.projectb.vietnamese.InputMethod
 
 // Màn hình cao để danh sách trang chủ (LazyColumn) dựng đủ các mục cần kiểm.
@@ -217,13 +224,29 @@ class ProjectBAppTest {
         val sources = File(context.cacheDir, "sticker-screen-cancel-src").apply { deleteRecursively(); mkdirs() }
         val cancellingDao = object : MediaDao {
             override fun observeAll() = flowOf(emptyList<MediaItem>())
+            override fun observeFavorites() = flowOf(emptyList<MediaItem>())
             override fun observeCount() = flowOf(0)
+            override suspend fun listAll() = emptyList<MediaItem>()
+            override suspend fun findById(id: Long): MediaItem? = null
+            override suspend fun findByIds(ids: List<Long>) = emptyList<MediaItem>()
             override suspend fun findBySha(sha256: String): MediaItem? = throw CancellationException("huỷ thử")
+            override suspend fun findByRemoteId(source: MediaSource, remoteId: String): MediaItem? = null
             override suspend fun insert(item: MediaItem) = -1L
             override suspend fun markUsed(id: Long, now: Long) = Unit
+            override suspend fun setFavorite(id: Long, favorite: Boolean) = Unit
+            override suspend fun rename(id: Long, name: String) = Unit
+            override suspend fun markDownloaded(id: Long, localPath: String, sha256: String, sizeBytes: Long, mime: String) = Unit
+            override suspend fun clearLocalPath(id: Long) = Unit
             override suspend fun delete(id: Long) = Unit
+            override suspend fun deleteMany(ids: List<Long>) = Unit
+            override fun search(query: String) = flowOf(emptyList<MediaItem>())
+            override fun observeSearchRows() = flowOf(emptyList<MediaSearchRow>())
         }
         val media = MediaRepository(cancellingDao, dir)
+        val userData = UserData.get(context)
+        val client = KeyboardApiClient(MockEngine { respond("", HttpStatusCode.NotFound) })
+        val previewCache = OnlinePreviewCache(context, client)
+        val downloadScheduler = DownloadScheduler(context)
         val gifFile = File(sources, "sample.gif").apply {
             writeBytes("GIF89a".toByteArray() + byteArrayOf(10, 0, 10, 0) + ByteArray(20))
         }
@@ -242,16 +265,28 @@ class ProjectBAppTest {
                 }
             }
         }
-        compose.setContent {
-            MaterialTheme {
-                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
-                    StickerScreen(media, importer, onBack = {})
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                        StickerScreen(
+                            userData = userData,
+                            importer = importer,
+                            settings = KeyboardSettings(),
+                            previewCache = previewCache,
+                            downloadScheduler = downloadScheduler,
+                            onOpenStorage = {},
+                            onBack = {},
+                        )
+                    }
                 }
             }
+            compose.onNodeWithText("Nhập từ máy").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Nhập từ máy").assertIsEnabled()
+        } finally {
+            client.close()
         }
-        compose.onNodeWithText("Nhập từ máy").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("Nhập từ máy").assertIsEnabled()
     }
 
     @Test

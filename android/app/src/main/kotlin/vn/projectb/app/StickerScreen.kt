@@ -1,75 +1,187 @@
 package vn.projectb.app
 
-import android.graphics.drawable.Animatable
-import android.graphics.drawable.Drawable
 import android.util.Log
-import android.widget.ImageView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import java.io.File
+import androidx.compose.ui.window.DialogProperties
 import java.io.IOException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import vn.projectb.data.DownloadScheduler
+import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaImporter
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
-import vn.projectb.data.MediaRepository
-import vn.projectb.keyboard.media.MediaThumbnails
+import vn.projectb.data.MediaSource
+import vn.projectb.data.PackEntity
+import vn.projectb.data.UserData
+import vn.projectb.keyboard.media.OnlinePreviewCache
 
 private const val TAG = "StickerScreen"
 private const val MAX_PICK = 30
 private val CELL = 96.dp
 
-private sealed interface CellState {
-    data object Loading : CellState
-    data class Ready(val drawable: Drawable) : CellState
-    data object Missing : CellState
-}
+private const val FILTER_ALL = "all"
+private const val FILTER_FAVORITES = "favorites"
+private const val FILTER_DOWNLOADED = "downloaded"
+private const val FILTER_ONLINE = "online"
+private const val FILTER_PACK_PREFIX = "pack:"
 
+private fun packFilterKey(packId: Long): String = "$FILTER_PACK_PREFIX$packId"
+
+private fun selectedPackIdOf(filterKey: String): Long? =
+    filterKey.removePrefix(FILTER_PACK_PREFIX).takeIf { filterKey.startsWith(FILTER_PACK_PREFIX) }?.toLongOrNull()
+
+private fun parseCommaTags(raw: String): List<String> =
+    raw.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+/** Màn hình Kho của tôi: nhập từ máy, lọc/tìm theo tên & tag, quản lý bộ, chọn nhiều và chi tiết từng mục. */
 @Composable
-fun StickerScreen(media: MediaRepository, importer: MediaImporter, onBack: () -> Unit) {
-    val items by media.items.collectAsState(initial = emptyList())
+fun StickerScreen(
+    userData: UserData,
+    importer: MediaImporter,
+    settings: KeyboardSettings,
+    previewCache: OnlinePreviewCache,
+    downloadScheduler: DownloadScheduler,
+    onOpenStorage: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val allItems by userData.media.items.collectAsState(initial = emptyList())
+    val packs by userData.packs.packs.collectAsState(initial = emptyList())
+    val memberships by userData.packs.observeAllMemberships().collectAsState(initial = emptyList())
     val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+
     var importing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var activeFilter by rememberSaveable { mutableStateOf(FILTER_ALL) }
+    var multiSelectMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var reorderItemsMode by remember { mutableStateOf(false) }
+    var focusedReorderItemId by remember { mutableStateOf<Long?>(null) }
+
     var pendingDelete by remember { mutableStateOf<MediaItem?>(null) }
+    var detailItemId by remember { mutableStateOf<Long?>(null) }
+    var createPackOpen by remember { mutableStateOf(false) }
+    var renamingPack by remember { mutableStateOf<PackEntity?>(null) }
+    var deletingPack by remember { mutableStateOf<PackEntity?>(null) }
+    var bulkPackDialogOpen by remember { mutableStateOf(false) }
+    var bulkTagDialogOpen by remember { mutableStateOf(false) }
+    var bulkDeleteConfirmOpen by remember { mutableStateOf(false) }
+
+    val selectedPackId = selectedPackIdOf(activeFilter)
+    val selectedPack = packs.firstOrNull { it.id == selectedPackId }
+
+    // Khi bộ đang chọn bị xoá từ nơi khác, tự quay về bộ lọc Tất cả.
+    LaunchedEffect(selectedPackId, packs) {
+        if (selectedPackId != null && packs.none { it.id == selectedPackId }) {
+            activeFilter = FILTER_ALL
+            reorderItemsMode = false
+        }
+    }
+
+    val searchFlow = remember(userData, searchQuery) {
+        if (searchQuery.isBlank()) null else userData.media.search(searchQuery)
+    }
+    val searchedItems by (searchFlow ?: flowOf(allItems)).collectAsState(initial = allItems)
+    val baseItems = if (searchQuery.isBlank()) allItems else searchedItems
+
+    val packItemsFlow = remember(userData, selectedPackId) {
+        if (selectedPackId != null) userData.packs.observePackItems(selectedPackId) else flowOf(emptyList())
+    }
+    val packItems by packItemsFlow.collectAsState(initial = emptyList())
+
+    val visibleItems = remember(baseItems, packItems, activeFilter, searchQuery) {
+        when {
+            activeFilter == FILTER_ALL -> baseItems
+            activeFilter == FILTER_FAVORITES -> baseItems.filter { it.isFavorite }
+            activeFilter == FILTER_DOWNLOADED -> baseItems.filter { it.isDownloaded }
+            activeFilter == FILTER_ONLINE -> baseItems.filter { !it.isDownloaded }
+            selectedPackId != null -> {
+                if (searchQuery.isBlank()) {
+                    packItems
+                } else {
+                    val matchedIds = baseItems.mapTo(HashSet()) { it.id }
+                    packItems.filter { it.id in matchedIds }
+                }
+            }
+            else -> baseItems
+        }
+    }
+
+    fun showMessage(message: String) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(message)
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK)) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         importing = true
@@ -85,26 +197,242 @@ fun StickerScreen(media: MediaRepository, importer: MediaImporter, onBack: () ->
         }
     }
 
-    SubScreen("Sticker và GIF", onBack, scrollable = false) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    SubScreen(
+        title = "Kho của tôi",
+        onBack = onBack,
+        scrollable = false,
+        snackbarHost = snackbar,
+        actions = {
+            TextButton(onClick = {
+                multiSelectMode = !multiSelectMode
+                if (!multiSelectMode) selectedIds = emptySet() else reorderItemsMode = false
+            }) { Text(if (multiSelectMode) "Xong" else "Chọn nhiều") }
+            TextButton(onClick = onOpenStorage) { Text("Dung lượng") }
+        },
+        bottomBar = {
+            // Đặt thanh thao tác chọn nhiều vào bottomBar của Scaffold để snackbar tự đẩy lên trên, không che nút.
+            if (multiSelectMode) {
+                MultiSelectActionBar(
+                    selectedCount = selectedIds.size,
+                    onMoveToPack = { bulkPackDialogOpen = true },
+                    onAddTags = { bulkTagDialogOpen = true },
+                    onDeleteSelected = { bulkDeleteConfirmOpen = true },
+                    onCancel = {
+                        multiSelectMode = false
+                        selectedIds = emptySet()
+                    },
+                )
+            }
+        },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Button(
                 onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 enabled = !importing,
             ) { Text("Nhập từ máy") }
             if (importing) CircularProgressIndicator(Modifier.size(24.dp))
         }
-        result?.let { Text(it, Modifier.padding(horizontal = 16.dp)) }
-        Note("Ảnh chỉ nằm trên máy này, gỡ app là mất. Ảnh động tối đa 8 MB. Nhấn giữ một ảnh để xoá. Trên bàn phím, bấm nút GIF để gửi.")
-        if (items.isEmpty()) {
+        result?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall) }
+
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Tìm theo tên hoặc tag…") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+            trailingIcon = if (searchQuery.isNotEmpty()) {
+                {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Xoá từ khoá")
+                    }
+                }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = FILTER_ALL) {
+                FilterChip(
+                    selected = activeFilter == FILTER_ALL,
+                    onClick = {
+                        activeFilter = FILTER_ALL
+                        reorderItemsMode = false
+                    },
+                    label = { Text("Tất cả") },
+                )
+            }
+            item(key = FILTER_FAVORITES) {
+                FilterChip(
+                    selected = activeFilter == FILTER_FAVORITES,
+                    onClick = {
+                        activeFilter = FILTER_FAVORITES
+                        reorderItemsMode = false
+                    },
+                    label = { Text("Yêu thích") },
+                )
+            }
+            item(key = FILTER_DOWNLOADED) {
+                FilterChip(
+                    selected = activeFilter == FILTER_DOWNLOADED,
+                    onClick = {
+                        activeFilter = FILTER_DOWNLOADED
+                        reorderItemsMode = false
+                    },
+                    label = { Text("Đã tải") },
+                )
+            }
+            item(key = FILTER_ONLINE) {
+                FilterChip(
+                    selected = activeFilter == FILTER_ONLINE,
+                    onClick = {
+                        activeFilter = FILTER_ONLINE
+                        reorderItemsMode = false
+                    },
+                    label = { Text("Online") },
+                )
+            }
+            items(packs, key = { "pack-${it.id}" }) { pack ->
+                val key = packFilterKey(pack.id)
+                FilterChip(
+                    selected = activeFilter == key,
+                    onClick = {
+                        activeFilter = key
+                        reorderItemsMode = false
+                        focusedReorderItemId = null
+                    },
+                    label = { Text(pack.name) },
+                )
+            }
+            item(key = "create-pack") {
+                AssistChip(
+                    onClick = { createPackOpen = true },
+                    label = { Text("+ Tạo bộ") },
+                )
+            }
+        }
+
+        if (selectedPack != null) {
+            val packIndex = packs.indexOfFirst { it.id == selectedPack.id }
+            PackActionBar(
+                pack = selectedPack,
+                canMoveUp = packIndex > 0,
+                canMoveDown = packIndex in 0 until packs.lastIndex,
+                reorderItemsMode = reorderItemsMode,
+                onRename = { renamingPack = selectedPack },
+                onMoveUp = {
+                    if (packIndex > 0) {
+                        val reordered = packs.map { it.id }.toMutableList().apply {
+                            val id = removeAt(packIndex)
+                            add(packIndex - 1, id)
+                        }
+                        scope.launch { userData.packs.reorderPacks(reordered) }
+                    }
+                },
+                onMoveDown = {
+                    if (packIndex in 0 until packs.lastIndex) {
+                        val reordered = packs.map { it.id }.toMutableList().apply {
+                            val id = removeAt(packIndex)
+                            add(packIndex + 1, id)
+                        }
+                        scope.launch { userData.packs.reorderPacks(reordered) }
+                    }
+                },
+                onToggleReorderItems = {
+                    reorderItemsMode = !reorderItemsMode
+                    if (reorderItemsMode) {
+                        multiSelectMode = false
+                        selectedIds = emptySet()
+                        focusedReorderItemId = packItems.firstOrNull()?.id
+                    } else {
+                        focusedReorderItemId = null
+                    }
+                },
+                onDeletePack = { deletingPack = selectedPack },
+            )
+
+            if (reorderItemsMode && packItems.isNotEmpty()) {
+                val activeId = focusedReorderItemId?.takeIf { id -> packItems.any { it.id == id } } ?: packItems.first().id
+                val itemIdx = packItems.indexOfFirst { it.id == activeId }
+                PackItemReorderBar(
+                    canMoveLeft = itemIdx > 0,
+                    canMoveRight = itemIdx in 0 until packItems.lastIndex,
+                    onMoveLeft = {
+                        if (itemIdx > 0) {
+                            val reordered = packItems.map { it.id }.toMutableList().apply {
+                                val id = removeAt(itemIdx)
+                                add(itemIdx - 1, id)
+                            }
+                            focusedReorderItemId = activeId
+                            scope.launch { userData.packs.reorderPackItems(selectedPack.id, reordered) }
+                        }
+                    },
+                    onMoveRight = {
+                        if (itemIdx in 0 until packItems.lastIndex) {
+                            val reordered = packItems.map { it.id }.toMutableList().apply {
+                                val id = removeAt(itemIdx)
+                                add(itemIdx + 1, id)
+                            }
+                            focusedReorderItemId = activeId
+                            scope.launch { userData.packs.reorderPackItems(selectedPack.id, reordered) }
+                        }
+                    },
+                )
+            }
+        }
+
+        if (allItems.isEmpty()) {
             Text("Chưa có mục nào.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+        } else if (visibleItems.isEmpty()) {
+            Text("Không có mục nào khớp bộ lọc.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(CELL),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(8.dp),
             ) {
-                items(items, key = { it.id }) { item ->
-                    MediaCell(media.fileOf(item), item) { pendingDelete = item }
+                items(visibleItems, key = { it.id }) { item ->
+                    val isSelected = item.id in selectedIds
+                    val isReorderFocused = reorderItemsMode && focusedReorderItemId == item.id
+                    VaultMediaCell(
+                        localFile = userData.media.fileOrNull(item),
+                        baseUrl = settings.serverBaseUrl,
+                        previewCache = previewCache,
+                        item = item,
+                        multiSelectMode = multiSelectMode,
+                        selected = isSelected,
+                        focusedForReorder = isReorderFocused,
+                        onClick = {
+                            when {
+                                multiSelectMode -> {
+                                    selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                                }
+                                reorderItemsMode && selectedPack != null -> {
+                                    focusedReorderItemId = item.id
+                                }
+                                else -> {
+                                    detailItemId = item.id
+                                }
+                            }
+                        },
+                        onLongClick = {
+                            if (multiSelectMode) {
+                                selectedIds = if (isSelected) selectedIds - item.id else selectedIds + item.id
+                            } else {
+                                pendingDelete = item
+                            }
+                        },
+                    )
                 }
             }
         }
@@ -117,64 +445,579 @@ fun StickerScreen(media: MediaRepository, importer: MediaImporter, onBack: () ->
             confirmButton = {
                 TextButton(onClick = {
                     pendingDelete = null
-                    scope.launch { media.delete(item) }
+                    scope.launch { userData.media.delete(item) }
                 }) { Text("Xoá") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Huỷ") } },
         )
     }
+
+    val detailItem = detailItemId?.let { id -> allItems.firstOrNull { it.id == id } }
+    if (detailItem != null) {
+        val itemPackIds = remember(memberships, detailItem.id) {
+            memberships.filter { it.itemId == detailItem.id }.mapTo(HashSet()) { it.packId }
+        }
+        MediaItemDetailDialog(
+            item = detailItem,
+            localFile = userData.media.fileOrNull(detailItem),
+            baseUrl = settings.serverBaseUrl,
+            previewCache = previewCache,
+            packs = packs,
+            itemPackIds = itemPackIds,
+            userData = userData,
+            onToggleFavorite = {
+                scope.launch { userData.media.setFavorite(detailItem.id, !detailItem.isFavorite) }
+            },
+            onTogglePack = { packId, currentlyInPack ->
+                scope.launch {
+                    if (currentlyInPack) {
+                        userData.packs.removeItemsFromPack(packId, listOf(detailItem.id))
+                    } else {
+                        userData.packs.addItemsToPack(packId, listOf(detailItem.id))
+                    }
+                }
+            },
+            onSaveMeta = { newName, tags ->
+                scope.launch {
+                    userData.media.rename(detailItem.id, newName)
+                    userData.tags.setTagsForItem(detailItem.id, tags)
+                    detailItemId = null
+                    showMessage("Đã lưu thông tin mục")
+                }
+            },
+            onDownloadOffline = {
+                downloadScheduler.enqueueMediaItem(detailItem.id, settings.serverBaseUrl, settings.wifiOnlyDownload)
+                detailItemId = null
+                showMessage("Đã xếp hàng tải mục về máy")
+            },
+            onRemoveLocalFile = {
+                scope.launch {
+                    val removed = userData.media.removeLocalFileKeepBookmark(detailItem)
+                    detailItemId = null
+                    if (removed) showMessage("Đã xoá file, giữ đánh dấu online")
+                }
+            },
+            onDelete = {
+                detailItemId = null
+                scope.launch { userData.media.delete(detailItem) }
+            },
+            onDismiss = { detailItemId = null },
+        )
+    }
+
+    if (createPackOpen) {
+        PackNameDialog(
+            title = "Tạo bộ mới",
+            initialName = "",
+            confirmLabel = "Tạo",
+            onDismiss = { createPackOpen = false },
+            onConfirm = { name ->
+                createPackOpen = false
+                scope.launch {
+                    val newId = userData.packs.createUserPack(name)
+                    activeFilter = packFilterKey(newId)
+                    showMessage("Đã tạo bộ «$name»")
+                }
+            },
+        )
+    }
+
+    renamingPack?.let { pack ->
+        PackNameDialog(
+            title = "Đổi tên bộ",
+            initialName = pack.name,
+            confirmLabel = "Lưu",
+            onDismiss = { renamingPack = null },
+            onConfirm = { newName ->
+                renamingPack = null
+                scope.launch {
+                    userData.packs.renamePack(pack.id, newName)
+                    showMessage("Đã đổi tên bộ")
+                }
+            },
+        )
+    }
+
+    deletingPack?.let { pack ->
+        AlertDialog(
+            onDismissRequest = { deletingPack = null },
+            title = { Text("Xoá bộ «${pack.name}»?") },
+            text = { Text("Các sticker và GIF trong bộ vẫn được giữ lại trong kho của bạn.") },
+            dismissButton = { TextButton(onClick = { deletingPack = null }) { Text("Huỷ") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingPack = null
+                    activeFilter = FILTER_ALL
+                    reorderItemsMode = false
+                    scope.launch {
+                        userData.packs.deletePack(pack.id)
+                        showMessage("Đã xoá bộ «${pack.name}»")
+                    }
+                }) { Text("Xoá bộ") }
+            },
+        )
+    }
+
+    if (bulkPackDialogOpen) {
+        BulkPackPickerDialog(
+            packs = packs,
+            onDismiss = { bulkPackDialogOpen = false },
+            onPickPack = { targetPack ->
+                bulkPackDialogOpen = false
+                val ids = selectedIds.toList()
+                multiSelectMode = false
+                selectedIds = emptySet()
+                scope.launch {
+                    userData.packs.addItemsToPack(targetPack.id, ids)
+                    showMessage("Đã thêm ${ids.size} mục vào bộ «${targetPack.name}»")
+                }
+            },
+        )
+    }
+
+    if (bulkTagDialogOpen) {
+        BulkTagDialog(
+            onDismiss = { bulkTagDialogOpen = false },
+            onConfirm = { tags ->
+                bulkTagDialogOpen = false
+                val ids = selectedIds.toList()
+                multiSelectMode = false
+                selectedIds = emptySet()
+                scope.launch {
+                    userData.tags.addTagsToItems(ids, tags)
+                    showMessage("Đã gắn tag cho ${ids.size} mục")
+                }
+            },
+        )
+    }
+
+    if (bulkDeleteConfirmOpen) {
+        val count = selectedIds.size
+        AlertDialog(
+            onDismissRequest = { bulkDeleteConfirmOpen = false },
+            title = { Text("Xoá $count mục đã chọn?") },
+            text = { Text("Các mục và tệp offline tương ứng sẽ bị xoá khỏi kho.") },
+            dismissButton = { TextButton(onClick = { bulkDeleteConfirmOpen = false }) { Text("Huỷ") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    bulkDeleteConfirmOpen = false
+                    val ids = selectedIds.toList()
+                    multiSelectMode = false
+                    selectedIds = emptySet()
+                    scope.launch {
+                        userData.media.deleteMany(ids)
+                        showMessage("Đã xoá $count mục")
+                    }
+                }) { Text("Xoá") }
+            },
+        )
+    }
 }
 
-// ImageView thay vì Image của Compose: AnimatedImageDrawable chạy được ngay trong ImageView, không phải tự vẽ lại từng khung.
+@Composable
+private fun PackActionBar(
+    pack: PackEntity,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    reorderItemsMode: Boolean,
+    onRename: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onToggleReorderItems: () -> Unit,
+    onDeletePack: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onRename) { Text("Đổi tên") }
+        TextButton(
+            onClick = onMoveUp,
+            enabled = canMoveUp,
+            modifier = Modifier.semantics { contentDescription = "Đưa bộ ${pack.name} lên" },
+        ) { Text("↑") }
+        TextButton(
+            onClick = onMoveDown,
+            enabled = canMoveDown,
+            modifier = Modifier.semantics { contentDescription = "Đưa bộ ${pack.name} xuống" },
+        ) { Text("↓") }
+        FilterChip(
+            selected = reorderItemsMode,
+            onClick = onToggleReorderItems,
+            label = { Text("Sắp xếp mục") },
+        )
+        TextButton(onClick = onDeletePack) { Text("Xoá bộ") }
+    }
+}
+
+@Composable
+private fun PackItemReorderBar(
+    canMoveLeft: Boolean,
+    canMoveRight: Boolean,
+    onMoveLeft: () -> Unit,
+    onMoveRight: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Chọn mục rồi bấm ← / →",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onMoveLeft,
+                enabled = canMoveLeft,
+                modifier = Modifier.semantics { contentDescription = "Di chuyển sang trái" },
+            ) { Text("←") }
+            TextButton(
+                onClick = onMoveRight,
+                enabled = canMoveRight,
+                modifier = Modifier.semantics { contentDescription = "Di chuyển sang phải" },
+            ) { Text("→") }
+        }
+    }
+}
+
+@Composable
+private fun MultiSelectActionBar(
+    selectedCount: Int,
+    onMoveToPack: () -> Unit,
+    onAddTags: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onMoveToPack, enabled = selectedCount > 0) { Text("Chuyển bộ") }
+            TextButton(onClick = onAddTags, enabled = selectedCount > 0) { Text("Gắn tag") }
+            TextButton(onClick = onDeleteSelected, enabled = selectedCount > 0) { Text("Xoá ($selectedCount)") }
+            TextButton(onClick = onCancel) { Text("Huỷ") }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaCell(file: File, item: MediaItem, onLongClick: () -> Unit) {
-    val context = LocalContext.current
-    val sizePx = with(LocalDensity.current) { CELL.roundToPx() }
-    val state by produceState<CellState>(CellState.Loading, file, sizePx) {
-        val decoded = withContext(Dispatchers.IO) { MediaThumbnails.decode(context.resources, file, sizePx) }
-        value = if (decoded != null) CellState.Ready(decoded) else CellState.Missing
-    }
+private fun VaultMediaCell(
+    localFile: java.io.File?,
+    baseUrl: String,
+    previewCache: OnlinePreviewCache,
+    item: MediaItem,
+    multiSelectMode: Boolean,
+    selected: Boolean,
+    focusedForReorder: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val label = item.name.ifBlank { if (item.kind == MediaKind.GIF) "Ảnh GIF" else "Sticker" }
+    val highlighted = selected || focusedForReorder
+    val borderColor = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
     Box(
         Modifier
             .aspectRatio(1f)
             .padding(4.dp)
-            .combinedClickable(onClick = {}, onLongClick = onLongClick, onLongClickLabel = "Xoá")
-            .semantics { contentDescription = if (item.kind == MediaKind.GIF) "Ảnh GIF" else "Sticker" },
+            .clip(RoundedCornerShape(8.dp))
+            .border(if (highlighted) 2.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = "Xoá",
+            )
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        when (val current = state) {
-            CellState.Loading -> Unit
-            CellState.Missing -> Text(
-                "⚠",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        LocalOrOnlineMediaPreview(
+            localFile = localFile,
+            baseUrl = baseUrl,
+            remoteUrl = item.previewUrl ?: item.fullUrl,
+            previewCache = previewCache,
+            sizeDp = CELL,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (!item.isDownloaded) {
+            BadgePill("☁", Modifier.align(Alignment.TopStart).padding(4.dp))
+        }
+        if (multiSelectMode) {
+            BadgePill(
+                text = if (selected) "✓" else "○",
+                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                highlighted = selected,
             )
-            is CellState.Ready -> AndroidView(
-                factory = {
-                    ImageView(it).apply {
-                        scaleType = ImageView.ScaleType.FIT_CENTER
-                        // Không để ImageView nuốt chạm, nhường cử chỉ nhấn giữ cho Box bao ngoài mở hộp xoá.
-                        isClickable = false
-                        isLongClickable = false
-                        isFocusable = false
-                    }
-                },
-                update = { view ->
-                    val previous = view.drawable
-                    if (previous !== current.drawable) {
-                        (previous as? Animatable)?.stop()
-                        view.setImageDrawable(current.drawable)
-                    }
-                    val anim = current.drawable as? Animatable
-                    if (anim != null && !anim.isRunning) anim.start()
-                },
-                onRelease = { view ->
-                    (view.drawable as? Animatable)?.stop()
-                    view.setImageDrawable(null)
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+        } else if (item.isFavorite) {
+            BadgePill("★", Modifier.align(Alignment.TopEnd).padding(4.dp))
         }
     }
+}
+
+@Composable
+private fun BadgePill(text: String, modifier: Modifier = Modifier, highlighted: Boolean = false) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(
+                if (highlighted) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                },
+            )
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MediaItemDetailDialog(
+    item: MediaItem,
+    localFile: java.io.File?,
+    baseUrl: String,
+    previewCache: OnlinePreviewCache,
+    packs: List<PackEntity>,
+    itemPackIds: Set<Long>,
+    userData: UserData,
+    onToggleFavorite: () -> Unit,
+    onTogglePack: (packId: Long, currentlyInPack: Boolean) -> Unit,
+    onSaveMeta: (name: String, tags: List<String>) -> Unit,
+    onDownloadOffline: () -> Unit,
+    onRemoveLocalFile: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val observedTags by remember(item.id) { userData.tags.observeTagsForItem(item.id) }.collectAsState(initial = null)
+    var nameDraft by remember(item.id) { mutableStateOf(item.name) }
+    var tagsDraft by remember(item.id) { mutableStateOf("") }
+    var tagsInitialized by remember(item.id) { mutableStateOf(false) }
+
+    LaunchedEffect(observedTags) {
+        val loaded = observedTags
+        if (loaded != null && !tagsInitialized) {
+            tagsDraft = loaded.joinToString(", ") { it.name }
+            tagsInitialized = true
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        // Tắt bề rộng mặc định của nền tảng để tránh vòng lặp đo kích thước với OutlinedTextField trong Compose/Robolectric.
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 420.dp),
+        title = { Text("Chi tiết mục") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LocalOrOnlineMediaPreview(
+                        localFile = localFile,
+                        baseUrl = baseUrl,
+                        remoteUrl = item.previewUrl ?: item.fullUrl,
+                        previewCache = previewCache,
+                        sizeDp = 72.dp,
+                        modifier = Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            if (item.isDownloaded) "Đã tải về máy" else "Đánh dấu online",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (item.sizeBytes > 0L) {
+                            Text(
+                                SettingsSummaries.formatBytes(item.sizeBytes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(onClick = onToggleFavorite) {
+                            Text(if (item.isFavorite) "★ Bỏ yêu thích" else "☆ Yêu thích")
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = nameDraft,
+                    onValueChange = { nameDraft = it },
+                    label = { Text("Tên mục") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = tagsDraft,
+                    onValueChange = { tagsDraft = it },
+                    label = { Text("Tag (ngăn cách bằng dấu phẩy)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text("Thuộc bộ", style = MaterialTheme.typography.labelLarge)
+                if (packs.isEmpty()) {
+                    Text(
+                        "Chưa có bộ nào. Dùng nút «+ Tạo bộ» để tạo bộ mới.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        packs.forEach { pack ->
+                            val inPack = pack.id in itemPackIds
+                            FilterChip(
+                                selected = inPack,
+                                onClick = { onTogglePack(pack.id, inPack) },
+                                label = { Text(pack.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                if (!item.isDownloaded && item.canDownloadOffline) {
+                    Button(onClick = onDownloadOffline, modifier = Modifier.fillMaxWidth()) {
+                        Text("Tải về máy")
+                    }
+                }
+                if (item.isDownloaded && item.source == MediaSource.SERVER && !item.fullUrl.isNullOrEmpty()) {
+                    OutlinedButton(onClick = onRemoveLocalFile, modifier = Modifier.fillMaxWidth()) {
+                        Text("Xoá file (giữ đánh dấu)")
+                    }
+                }
+                TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth()) {
+                    Text("Xoá", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Đóng") } },
+        confirmButton = {
+            TextButton(onClick = { onSaveMeta(nameDraft, parseCommaTags(tagsDraft)) }) { Text("Lưu") }
+        },
+    )
+}
+
+@Composable
+private fun PackNameDialog(
+    title: String,
+    initialName: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    val clean = name.trim()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 420.dp),
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Tên bộ") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } },
+        confirmButton = {
+            TextButton(enabled = clean.isNotEmpty(), onClick = { onConfirm(clean) }) { Text(confirmLabel) }
+        },
+    )
+}
+
+@Composable
+private fun BulkPackPickerDialog(
+    packs: List<PackEntity>,
+    onDismiss: () -> Unit,
+    onPickPack: (PackEntity) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Chọn bộ để chuyển") },
+        text = {
+            if (packs.isEmpty()) {
+                Text("Chưa có bộ nào. Hãy tạo bộ mới trước.")
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    packs.forEach { pack ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Button) { onPickPack(pack) }
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                        ) {
+                            Text(pack.name, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Đóng") } },
+    )
+}
+
+@Composable
+private fun BulkTagDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (List<String>) -> Unit,
+) {
+    var rawTags by remember { mutableStateOf("") }
+    val parsed = parseCommaTags(rawTags)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 420.dp),
+        title = { Text("Gắn tag cho các mục đã chọn") },
+        text = {
+            OutlinedTextField(
+                value = rawTags,
+                onValueChange = { rawTags = it },
+                label = { Text("Tag (ngăn cách bằng dấu phẩy)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Huỷ") } },
+        confirmButton = {
+            TextButton(enabled = parsed.isNotEmpty(), onClick = { onConfirm(parsed) }) { Text("Gắn tag") }
+        },
+    )
 }

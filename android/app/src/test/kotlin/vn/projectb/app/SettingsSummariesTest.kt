@@ -75,6 +75,18 @@ class SettingsSummariesTest {
     }
 
     @Test
+    fun formatBytesUsesVietnameseDecimalFormat() {
+        assertEquals("0 B", SettingsSummaries.formatBytes(0L))
+        assertEquals("0 B", SettingsSummaries.formatBytes(-50L))
+        assertEquals("512 B", SettingsSummaries.formatBytes(512L))
+        assertEquals("1 KB", SettingsSummaries.formatBytes(1024L))
+        assertEquals("1,5 KB", SettingsSummaries.formatBytes(1536L))
+        assertEquals("12 KB", SettingsSummaries.formatBytes(12L * 1024L))
+        assertEquals("2,4 MB", SettingsSummaries.formatBytes((2.4 * 1024 * 1024).toLong()))
+        assertEquals("1,5 GB", SettingsSummaries.formatBytes((1.5 * 1024 * 1024 * 1024).toLong()))
+    }
+
+    @Test
     fun importResultLine() {
         assertEquals("Đã thêm 3", SettingsSummaries.importResult(MediaImporter.Result(added = 3)))
         assertEquals(

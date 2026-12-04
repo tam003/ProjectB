@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +50,8 @@ fun SubScreen(
     onBack: () -> Unit,
     scrollable: Boolean = true,
     snackbarHost: SnackbarHostState? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
@@ -60,8 +63,10 @@ fun SubScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
                     }
                 },
+                actions = actions,
             )
         },
+        bottomBar = bottomBar,
         snackbarHost = { snackbarHost?.let { SnackbarHost(it) } },
     ) { padding ->
         // consumeWindowInsets: phần thanh điều hướng Scaffold đã chừa không bị imePadding cộng thêm lần nữa.

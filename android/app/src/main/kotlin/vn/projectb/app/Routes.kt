@@ -7,6 +7,7 @@ import vn.projectb.keyboard.media.MediaLinks
 
 object Routes {
     const val SETTINGS = "settings"
+    const val STORE = MediaLinks.STORE_ROUTE
     const val THEMES = MediaLinks.THEMES_ROUTE
     const val THEME_EDITOR = "themes/editor?id={id}&from={from}&slot={slot}"
     const val LAYOUT = "settings/layout"
@@ -17,6 +18,7 @@ object Routes {
     const val SHORTCUTS = "settings/shortcuts"
     const val CLIPBOARD = "settings/clipboard"
     const val STICKERS = MediaLinks.STICKERS_ROUTE
+    const val STORAGE = MediaLinks.STORAGE_ROUTE
     const val PRIVACY = "settings/privacy"
     const val ABOUT = "settings/about"
     const val TRY = "try"

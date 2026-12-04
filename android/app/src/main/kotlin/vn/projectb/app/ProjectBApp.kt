@@ -8,6 +8,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,14 +26,20 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import vn.projectb.data.DownloadScheduler
 import vn.projectb.data.MediaImporter
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.StorageStatsRepository
 import vn.projectb.data.ThemeSlot
 import vn.projectb.data.UserData
+import vn.projectb.keyboard.media.OnlinePreviewCache
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import vn.projectb.keyboard.theme.ThemeResolver
+import vn.projectb.network.CatalogDiskCache
+import vn.projectb.network.KeyboardApiClient
 
 class AppActions(val openImeSettings: () -> Unit, val showImePicker: () -> Unit)
 
@@ -45,6 +52,7 @@ fun ProjectBApp(
     startRoute: String? = null,
     routeRequestId: Int = 0,
     navController: NavHostController = rememberNavController(),
+    apiClient: KeyboardApiClient? = null,
 ) {
     val loaded by repository.settings.collectAsState(initial = null)
     val shortcuts by userData.shortcuts.shortcuts.collectAsState(initial = emptyMap())
@@ -54,6 +62,20 @@ fun ProjectBApp(
     val systemDark = isSystemInDarkTheme()
     val importer = remember(userData) { MediaImporter(appContext.contentResolver, userData.media) }
     val editor = rememberSettingsEditor(repository)
+    // Chỉ tạo và tự đóng client khi không được truyền từ ngoài (vd. test truyền MockEngine).
+    val ownedClient = remember(apiClient) {
+        if (apiClient == null) {
+            KeyboardApiClient(cache = CatalogDiskCache(File(appContext.cacheDir, StorageStatsRepository.CACHE_CATALOG)))
+        } else {
+            null
+        }
+    }
+    DisposableEffect(ownedClient) {
+        onDispose { ownedClient?.close() }
+    }
+    val client = apiClient ?: ownedClient!!
+    val previewCache = remember(client, appContext) { OnlinePreviewCache(appContext, client) }
+    val downloadScheduler = remember(appContext) { DownloadScheduler(appContext) }
     val back: () -> Unit = { navController.navigateUp() }
     // launchSingleTop: bấm nhanh hai lần vào một mục không mở hai màn hình chồng nhau.
     val open: (String) -> Unit = { route -> navController.navigate(route) { launchSingleTop = true } }
@@ -80,6 +102,18 @@ fun ProjectBApp(
     Column(Modifier.fillMaxSize()) {
         NavHost(navController, startDestination = Routes.SETTINGS, modifier = Modifier.weight(1f)) {
             composable(Routes.SETTINGS) { HomeScreen(setupStep, loaded, shortcuts.size, mediaCount, actions, open) }
+            composable(Routes.STORE) {
+                loaded?.let { settings ->
+                    StoreScreen(
+                        settings = settings,
+                        editor = editor,
+                        userData = userData,
+                        apiClient = client,
+                        previewCache = previewCache,
+                        downloadScheduler = downloadScheduler,
+                    )
+                }
+            }
             composable(Routes.THEMES) {
                 loaded?.let { settings ->
                     ThemesScreen(
@@ -130,10 +164,33 @@ fun ProjectBApp(
             composable(Routes.SUGGESTIONS) { loaded?.let { SuggestionsScreen(it, editor, back) } }
             composable(Routes.SHORTCUTS) { loaded?.let { ShortcutScreen(it, editor, userData.shortcuts, back) } }
             composable(Routes.CLIPBOARD) { loaded?.let { ClipboardScreen(it, editor, back) } }
-            composable(Routes.STICKERS) { StickerScreen(userData.media, importer, back) }
+            composable(Routes.STICKERS) {
+                loaded?.let { settings ->
+                    StickerScreen(
+                        userData = userData,
+                        importer = importer,
+                        settings = settings,
+                        previewCache = previewCache,
+                        downloadScheduler = downloadScheduler,
+                        onOpenStorage = { open(Routes.STORAGE) },
+                        onBack = back,
+                    )
+                }
+            }
+            composable(Routes.STORAGE) {
+                loaded?.let { settings ->
+                    StorageScreen(
+                        settings = settings,
+                        editor = editor,
+                        userData = userData,
+                        onBack = back,
+                    )
+                }
+            }
         }
         val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
-        val showBottomTabs = SHOW_THEME_TAB && (currentRoute == Routes.SETTINGS || currentRoute == Routes.THEMES)
+        val showBottomTabs = SHOW_THEME_TAB &&
+            (currentRoute == Routes.SETTINGS || currentRoute == Routes.THEMES || currentRoute == Routes.STORE)
         if (showBottomTabs) BottomTabs(navController)
     }
 
@@ -155,6 +212,17 @@ private fun BottomTabs(navController: NavHostController) {
     val route = navController.currentBackStackEntryAsState().value?.destination?.route
     NavigationBar {
         NavigationBarItem(
+            selected = route == Routes.STORE,
+            onClick = {
+                navController.navigate(Routes.STORE) {
+                    popUpTo(Routes.SETTINGS)
+                    launchSingleTop = true
+                }
+            },
+            icon = { Icon(AppIcons.store, contentDescription = null) },
+            label = { Text("Cửa hàng") },
+        )
+        NavigationBarItem(
             selected = route == Routes.THEMES,
             onClick = {
                 navController.navigate(Routes.THEMES) {
@@ -166,7 +234,7 @@ private fun BottomTabs(navController: NavHostController) {
             label = { Text("Chủ đề") },
         )
         NavigationBarItem(
-            selected = route != Routes.THEMES,
+            selected = route != Routes.THEMES && route != Routes.STORE,
             onClick = { navController.popBackStack(Routes.SETTINGS, inclusive = false) },
             icon = { Icon(AppIcons.settings, contentDescription = null) },
             label = { Text("Cài đặt") },

@@ -34,6 +34,7 @@ kotlin {
 dependencies {
     implementation(project(":core:vietnamese"))
     implementation(project(":core:data"))
+    implementation(project(":core:network"))
     implementation(project(":keyboard"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -52,4 +53,6 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.androidx.work.testing)
 }

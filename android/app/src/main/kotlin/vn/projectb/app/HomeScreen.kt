@@ -52,6 +52,7 @@ fun HomeScreen(
                 item { SectionHeader("Tiện ích") }
                 item { SettingsRow(AppIcons.clipboard, "Bộ nhớ tạm", SettingsSummaries.clipboard(settings)) { navigate(Routes.CLIPBOARD) } }
                 item { SettingsRow(AppIcons.stickers, "Sticker và GIF", SettingsSummaries.media(mediaCount)) { navigate(Routes.STICKERS) } }
+                item { SettingsRow(AppIcons.storage, "Dung lượng", "Quản lý bộ nhớ sticker, chủ đề và bộ nhớ đệm") { navigate(Routes.STORAGE) } }
             }
             item { SectionHeader("Quyền riêng tư") }
             item { SettingsRow(AppIcons.privacy, "Dữ liệu và quyền riêng tư", "Xoá dữ liệu đã học, xoá bộ nhớ tạm") { navigate(Routes.PRIVACY) } }

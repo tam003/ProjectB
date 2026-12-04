@@ -1,0 +1,405 @@
+package vn.projectb.app
+
+import android.content.ComponentName
+import android.content.Context
+import android.os.Looper
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.NetworkType
+import androidx.work.WorkManager
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import java.io.File
+import java.io.IOException
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import vn.projectb.data.DownloadScheduler
+import vn.projectb.data.KeyboardSettings
+import vn.projectb.data.MediaSource
+import vn.projectb.data.MediaStorage
+import vn.projectb.data.SettingsRepository
+import vn.projectb.data.UserData
+import vn.projectb.keyboard.media.OnlinePreviewCache
+import vn.projectb.network.CatalogDiskCache
+import vn.projectb.network.KeyboardApiClient
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h914dp")
+class StoreScreenTest {
+    // Đăng ký ComponentActivity thủ công để chạy Compose rule trên cả biến thể release không có ui-test-manifest.
+    @get:Rule(order = 0)
+    val registerActivity = object : ExternalResource() {
+        override fun before() {
+            val app = ApplicationProvider.getApplicationContext<Context>()
+            shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, ComponentActivity::class.java))
+        }
+    }
+
+    @get:Rule(order = 1)
+    val compose = createComposeRule()
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Before
+    fun setUp() {
+        // Đóng DB cũ trong @Before (sau khi Compose rule của test trước đã huỷ hoàn toàn) để tránh cắt ngang coroutine đang chạy.
+        resetTestSingletons()
+        context.deleteDatabase("keyboard_user.db")
+        MediaStorage.dir(context).deleteRecursively()
+        File(context.cacheDir, "store-test-cache").deleteRecursively()
+        File(context.cacheDir, "preview").deleteRecursively()
+        val wmConfig = Configuration.Builder()
+            .setMinimumLoggingLevel(Log.DEBUG)
+            .setExecutor(SynchronousExecutor())
+            .build()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context, wmConfig)
+    }
+
+    private fun resetTestSingletons() {
+        val userDataField = UserData::class.java.getDeclaredField("instance").apply { isAccessible = true }
+        val existing = userDataField.get(null)
+        if (existing != null) {
+            val dbField = UserData::class.java.getDeclaredField("db").apply { isAccessible = true }
+            dbField.get(existing)?.let { db -> db.javaClass.getMethod("close").invoke(db) }
+        }
+        userDataField.set(null, null)
+        SettingsRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
+    }
+
+    // Xả cả MainLooper (GlobalSnapshotManager) và TestCoroutineScheduler (LaunchedEffect) để recomposition chạy ngay sau IO.
+    private fun waitUntilReady(condition: () -> Boolean) {
+        compose.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.mainClock.advanceTimeByFrame()
+            condition()
+        }
+    }
+
+    @Test
+    fun displaysThemesEnqueuesDownloadAndShowsOfflineBannerWhenCached() {
+        var offline = false
+        val jsonHeaders = headersOf(
+            HttpHeaders.ContentType to listOf("application/json"),
+            HttpHeaders.ETag to listOf("\"t-v1\""),
+        )
+        val themesJson = """
+            {
+              "data": {
+                "items": [{
+                  "id": "th-1", "slug": "anh-dao", "name": "Anh đào",
+                  "description": "Tông hồng nhẹ dịu mắt",
+                  "previewUrl": "/files/sakura.webp",
+                  "packageUrl": "/files/sakura.kbtheme",
+                  "packageSha256": "${"a".repeat(64)}",
+                  "packageSizeBytes": 204800,
+                  "version": 1, "minAppVersion": 1, "downloadCount": 42, "tags": ["pastel", "sang"]
+                }],
+                "total": 1, "page": 1, "perPage": 50
+              },
+              "error": null
+            }
+        """.trimIndent()
+        val engine = MockEngine { request ->
+            when {
+                request.url.encodedPath == "/api/keyboard/v1/themes" -> {
+                    if (offline) throw IOException("Mất mạng")
+                    respond(themesJson, HttpStatusCode.OK, jsonHeaders)
+                }
+                else -> respond(ByteArray(0), HttpStatusCode.NotFound)
+            }
+        }
+        val cache = CatalogDiskCache(File(context.cacheDir, "store-test-cache"))
+        val client = KeyboardApiClient(engine, cache)
+        val repo = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        runBlocking { repo.update { it.copy(wifiOnlyDownload = true) } }
+
+        try {
+            compose.setContent {
+                val settings by repo.settings.collectAsState(initial = KeyboardSettings(wifiOnlyDownload = true))
+                val editor = rememberSettingsEditor(repo)
+                MaterialTheme {
+                    StoreScreen(
+                        settings = settings,
+                        editor = editor,
+                        userData = userData,
+                        apiClient = client,
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                    )
+                }
+            }
+
+            waitUntilReady { compose.onAllNodesWithText("Anh đào").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tông hồng nhẹ dịu mắt").assertExists()
+            compose.onNodeWithText("200 KB · 42 lượt tải").assertExists()
+
+            // Tải về chủ đề: kiểm tra WorkManager xếp hàng kèm ràng buộc chỉ Wi-Fi.
+            compose.onNodeWithText("Tải về").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Đã xếp hàng tải chủ đề «Anh đào»").fetchSemanticsNodes().isNotEmpty()
+            }
+            val works = WorkManager.getInstance(context)
+                .getWorkInfosForUniqueWork(DownloadScheduler.uniqueThemeWorkName("anh-dao"))
+                .get()
+            assertEquals(1, works.size)
+            assertEquals(NetworkType.UNMETERED, works.single().constraints.requiredNetworkType)
+
+            // Mô phỏng mất mạng sau khi đã có cache đĩa: đổi URL tạm hay mở lại -> thử bằng mở tab khác rồi quay lại.
+            offline = true
+            compose.onNodeWithText("Bộ sticker & GIF").performClick()
+            compose.onNodeWithText("Chủ đề").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Đang ngoại tuyến — hiển thị danh mục đã lưu").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Anh đào").assertExists()
+            compose.onNodeWithText("Thử lại").assertExists()
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun packDetailBookmarksOnlineAndDownloadsOfflineWithRecord() {
+        var packDownloadRecorded = false
+        val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+        val packsJson = """
+            {
+              "data": {
+                "items": [{
+                  "id": "p-1", "slug": "meo-vui", "name": "Mèo vui vẻ",
+                  "description": "Bộ mèo dễ thương", "kind": "sticker",
+                  "coverUrl": "/files/meo1.webp", "version": 2,
+                  "downloadCount": 15, "itemCount": 2, "tags": ["meo", "vui"]
+                }],
+                "total": 1, "page": 1, "perPage": 50
+              },
+              "error": null
+            }
+        """.trimIndent()
+        val packDetailJson = """
+            {
+              "data": {
+                "id": "p-1", "slug": "meo-vui", "name": "Mèo vui vẻ",
+                "description": "Bộ mèo dễ thương", "kind": "sticker",
+                "coverUrl": "/files/meo1.webp", "version": 2,
+                "downloadCount": 15, "itemCount": 2, "tags": ["meo"],
+                "items": [
+                  {
+                    "id": "i-1", "url": "/files/meo1.webp", "mime": "image/webp",
+                    "width": 512, "height": 512, "sizeBytes": 12000, "sha256": "${"b".repeat(64)}", "sortOrder": 0
+                  },
+                  {
+                    "id": "i-2", "url": "/files/meo2.webp", "mime": "image/webp",
+                    "width": 512, "height": 512, "sizeBytes": 14000, "sha256": "${"c".repeat(64)}", "sortOrder": 1
+                  }
+                ]
+              },
+              "error": null
+            }
+        """.trimIndent()
+        val engine = MockEngine { request ->
+            when {
+                request.url.encodedPath == "/api/keyboard/v1/themes" ->
+                    respond("""{"data":{"items":[],"total":0,"page":1,"perPage":50},"error":null}""", HttpStatusCode.OK, jsonHeaders)
+                request.url.encodedPath == "/api/keyboard/v1/packs" ->
+                    respond(packsJson, HttpStatusCode.OK, jsonHeaders)
+                request.url.encodedPath == "/api/keyboard/v1/packs/meo-vui" ->
+                    respond(packDetailJson, HttpStatusCode.OK, jsonHeaders)
+                request.url.encodedPath == "/api/keyboard/v1/packs/meo-vui/download" && request.method == HttpMethod.Post -> {
+                    packDownloadRecorded = true
+                    respond("""{"data":{"slug":"meo-vui","downloadCount":16,"counted":true},"error":null}""", HttpStatusCode.OK, jsonHeaders)
+                }
+                else -> respond(ByteArray(0), HttpStatusCode.NotFound)
+            }
+        }
+        val client = KeyboardApiClient(engine)
+        val repo = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+
+        try {
+            compose.setContent {
+                val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+                val editor = rememberSettingsEditor(repo)
+                MaterialTheme {
+                    StoreScreen(
+                        settings = settings,
+                        editor = editor,
+                        userData = userData,
+                        apiClient = client,
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                    )
+                }
+            }
+
+            compose.onNodeWithText("Bộ sticker & GIF").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Mèo vui vẻ").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("2 mục · 15 lượt tải").assertExists()
+
+            // Đánh dấu online: không tải tệp về đĩa, localPath == null.
+            compose.onNodeWithText("Mèo vui vẻ").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Đánh dấu (online)").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Đánh dấu (online)").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Đánh dấu (online)").fetchSemanticsNodes().isEmpty() &&
+                    runBlocking { userData.media.listAll().size == 2 && userData.packs.listPacks().size == 1 }
+            }
+            val bookmarkedItems = runBlocking { userData.media.listAll() }
+            assertEquals(2, bookmarkedItems.size)
+            assertTrue(bookmarkedItems.all { it.source == MediaSource.SERVER && it.localPath == null })
+            assertTrue(MediaStorage.dir(context).listFiles().orEmpty().isEmpty())
+
+            // Mở lại và bấm "Tải toàn bộ về máy": xếp hàng tải từng mục và ghi nhận lượt tải.
+            compose.onNodeWithText("Mèo vui vẻ").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Tải toàn bộ về máy").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tải toàn bộ về máy").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Tải toàn bộ về máy").fetchSemanticsNodes().isEmpty() && packDownloadRecorded
+            }
+            assertTrue(packDownloadRecorded)
+            val wm = WorkManager.getInstance(context)
+            bookmarkedItems.forEach { item ->
+                val queued = wm.getWorkInfosForUniqueWork(DownloadScheduler.uniqueMediaWorkName(item.id)).get()
+                assertEquals(1, queued.size)
+            }
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun gifTabShowsGiphyAttributionBookmarksOnlineWithoutOfflineDownloadAndEditsServerSettings() {
+        val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
+        var lastGifSearch: String? = null
+        val gifJson = """
+            {
+              "data": {
+                "provider": "giphy",
+                "attribution": { "name": "GIPHY", "text": "Powered by GIPHY", "url": "https://giphy.com" },
+                "allowOfflineDownload": false,
+                "nextCursor": "24",
+                "items": [{
+                  "remoteId": "giphy:cat-1", "title": "Mèo nhảy",
+                  "previewUrl": "https://cdn.example/cat-sm.gif",
+                  "fullUrl": "https://cdn.example/cat-full.gif",
+                  "mime": "image/gif", "width": 320, "height": 240, "sizeBytes": 42000
+                }]
+              },
+              "error": null
+            }
+        """.trimIndent()
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/keyboard/v1/themes" ->
+                    respond("""{"data":{"items":[],"total":0,"page":1,"perPage":50},"error":null}""", HttpStatusCode.OK, jsonHeaders)
+                "/api/keyboard/v1/gifs/trending" ->
+                    respond(gifJson, HttpStatusCode.OK, jsonHeaders)
+                "/api/keyboard/v1/gifs/search" -> {
+                    lastGifSearch = request.url.parameters["q"]
+                    respond(gifJson, HttpStatusCode.OK, jsonHeaders)
+                }
+                else -> respond(ByteArray(0), HttpStatusCode.NotFound)
+            }
+        }
+        val client = KeyboardApiClient(engine)
+        val repo = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        var latestSettings = KeyboardSettings()
+
+        try {
+            compose.setContent {
+                val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+                latestSettings = settings
+                val editor = rememberSettingsEditor(repo)
+                MaterialTheme {
+                    StoreScreen(
+                        settings = settings,
+                        editor = editor,
+                        userData = userData,
+                        apiClient = client,
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                    )
+                }
+            }
+
+            compose.onNodeWithText("Tìm GIF").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Powered by GIPHY").fetchSemanticsNodes().isNotEmpty() }
+            // Không bao giờ hiện nút tải offline khi allowOfflineDownload == false.
+            compose.onNodeWithText("Tải về").assertDoesNotExist()
+            compose.onNodeWithText("Tải toàn bộ về máy").assertDoesNotExist()
+
+            // Tìm kiếm theo từ khoá và chạm GIF để đánh dấu online.
+            compose.onNode(hasSetTextAction()).performTextInput("meo")
+            compose.onNodeWithText("Tìm").performClick()
+            waitUntilReady { lastGifSearch == "meo" }
+
+            compose.onNodeWithContentDescription("Mèo nhảy").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Đã đánh dấu GIF vào kho").fetchSemanticsNodes().isNotEmpty()
+            }
+            val saved = runBlocking { userData.media.listAll().single() }
+            assertEquals(MediaSource.GIPHY, saved.source)
+            assertNull(saved.localPath)
+            assertEquals("Mèo nhảy", saved.name)
+            assertEquals("giphy:cat-1", saved.remoteId)
+
+            // Mở cài đặt máy chủ, kiểm tra từ chối URL sai rồi lưu URL hợp lệ + bật chỉ tải Wi-Fi.
+            compose.onNodeWithContentDescription("Cài đặt máy chủ").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Địa chỉ máy chủ").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(KeyboardApiClient.DEFAULT_BASE_URL).performTextClearance()
+            compose.onNodeWithText("Địa chỉ máy chủ").performTextInput("ftp://bad-host")
+            compose.onNodeWithText("Lưu").assertIsNotEnabled()
+
+            compose.onNodeWithText("ftp://bad-host").performTextClearance()
+            compose.onNodeWithText("Địa chỉ máy chủ").performTextInput("https://selfhost.example.vn/")
+            compose.onNodeWithText("Chỉ tải khi có Wi-Fi").performClick()
+            compose.onNodeWithText("Lưu").assertIsEnabled().performClick()
+
+            // Quan sát qua flow đã collect thay vì gọi repo.settings.first() dồn dập khi DataStore đang ghi tệp trên Windows.
+            waitUntilReady {
+                latestSettings.serverBaseUrl == "https://selfhost.example.vn" && latestSettings.wifiOnlyDownload
+            }
+            val updated = runBlocking { repo.settings.first() }
+            assertEquals("https://selfhost.example.vn", updated.serverBaseUrl)
+            assertTrue(updated.wifiOnlyDownload)
+            assertFalse(saved.isDownloaded)
+        } finally {
+            client.close()
+        }
+    }
+}

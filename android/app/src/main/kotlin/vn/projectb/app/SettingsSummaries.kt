@@ -1,5 +1,6 @@
 package vn.projectb.app
 
+import kotlin.math.roundToLong
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaImporter
 import vn.projectb.data.OneHanded
@@ -48,6 +49,33 @@ internal object SettingsSummaries {
     }
 
     fun media(count: Int): String = if (count == 0) "Chưa có mục nào" else "$count mục"
+
+    /** Định dạng dung lượng theo thói quen dấu phẩy thập phân tiếng Việt (vd. "0 B", "12 KB", "2,4 MB"). */
+    fun formatBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        if (safe < 1024L) return "$safe B"
+        val kb = safe / 1024.0
+        if (kb < 1023.5) {
+            return if (kb < 10.0) {
+                val tenths = (kb * 10.0).roundToLong()
+                if (tenths >= 100L) "10 KB" else "${formatTenths(tenths)} KB"
+            } else {
+                "${kb.roundToLong()} KB"
+            }
+        }
+        val mb = kb / 1024.0
+        if (mb < 1023.95) {
+            return "${formatTenths((mb * 10.0).roundToLong())} MB"
+        }
+        val gb = mb / 1024.0
+        return "${formatTenths((gb * 10.0).roundToLong())} GB"
+    }
+
+    private fun formatTenths(tenths: Long): String {
+        val whole = tenths / 10L
+        val frac = tenths % 10L
+        return if (frac == 0L) "$whole" else "$whole,$frac"
+    }
 
     fun importResult(r: MediaImporter.Result): String {
         val reasons = buildList {
