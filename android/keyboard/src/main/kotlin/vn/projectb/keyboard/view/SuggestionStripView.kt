@@ -10,7 +10,7 @@ import android.text.TextUtils
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import kotlin.math.roundToInt
+import vn.projectb.keyboard.R
 import vn.projectb.suggest.Suggestion
 
 /** Thanh gợi ý 3 ô phía trên bàn phím. Không có gợi ý thì để trống (thanh công cụ thuộc M2b). */
@@ -26,7 +26,7 @@ class SuggestionStripView(context: Context) : View(context) {
     private var pressedSlot = -1
 
     private val density = resources.displayMetrics.density
-    private val stripHeight = (40f * density).roundToInt()
+    private val stripHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
     private val padding = 8f * density
     private val palette = KeyboardPalette.of(context)
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {

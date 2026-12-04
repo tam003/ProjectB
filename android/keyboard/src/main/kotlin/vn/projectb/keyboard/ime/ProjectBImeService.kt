@@ -18,7 +18,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.os.UserManagerCompat
 import java.io.IOException
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +26,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
@@ -44,7 +42,6 @@ import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.layout.LayoutRepository
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.SuggestionStripView
-import vn.projectb.suggest.Dictionary
 import vn.projectb.suggest.ShortcutExpander
 import vn.projectb.suggest.Suggester
 import vn.projectb.suggest.Suggestion
@@ -73,7 +70,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     private var keyboardView: KeyboardView? = null
     private var stripView: SuggestionStripView? = null
     private var userData: UserData? = null
-    private var dictionariesRequested = false
+    private var dictionaryJob: Job? = null
+    private val learningRetry = RetryGate(SystemClock::elapsedRealtime, LEARNING_RETRY_MS)
     private var userDataJob: Job? = null
     private var unlockReceiver: BroadcastReceiver? = null
 
@@ -270,6 +268,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         val learningReady = userData?.userStore?.isLoaded == true
         controller.flags = SuggestionFlags(
             suggestions = settings.suggestionsEnabled && FieldPolicy.allowsSuggestions(inputType),
+            // Trước khi mở khoá, tự sửa chạy với dữ liệu học rỗng (có thể sửa từ người dùng đã học): chấp nhận.
             autocorrect = settings.autocorrectEnabled && FieldPolicy.allowsAutocorrect(inputType),
             shortcuts = settings.shortcutsEnabled && FieldPolicy.allowsSuggestions(inputType),
             learning = settings.learningEnabled && learningReady && FieldPolicy.allowsLearning(inputType, imeOptions),
@@ -277,30 +276,23 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     }
 
     private fun ensureDictionaries() {
-        if (dictionariesRequested) return
-        dictionariesRequested = true
-        scope.launch {
-            suggester.vietnamese = loadDictionary("dict/vi.dict")
-            suggester.english = loadDictionary("dict/en.dict")
+        if (dictionaryJob?.isActive == true) return
+        if (suggester.vietnamese != null && suggester.english != null) return
+        val cache = DictionaryCache.shared(this)
+        dictionaryJob = scope.launch {
+            // Lấy cả hai trước khi chờ để hai file nạp song song; file đã nạp xong (service trước) thì trả ngay.
+            val vietnamese = cache.get(VI_DICT)
+            val english = cache.get(EN_DICT)
+            suggester.vietnamese = vietnamese.await()
+            suggester.english = english.await()
             controller.refreshSuggestions()
-        }
-    }
-
-    // Từ điển thiếu hay hỏng (kể cả lỗi lạ ngoài IOException) chỉ làm mất gợi ý từ từ điển đó, bàn phím vẫn gõ được.
-    private suspend fun loadDictionary(path: String): Dictionary? = withContext(Dispatchers.IO) {
-        try {
-            assets.open(path).use { Dictionary.load(it) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Không nạp được từ điển $path", e)
-            null
         }
     }
 
     /**
      * Nạp dữ liệu học và gõ tắt. CSDL nằm ở vùng chỉ mở được sau khi mở khoá máy: lúc Direct Boot thì gõ không học,
-     * gõ tắt dùng danh sách mặc định, và chờ ACTION_USER_UNLOCKED để nạp. Nạp lỗi thì thử lại ở ô nhập kế tiếp.
+     * gõ tắt dùng danh sách mặc định, và chờ ACTION_USER_UNLOCKED để nạp. Nạp lỗi thì thử lại ở ô nhập sau, nhưng
+     * không quá một lần mỗi [LEARNING_RETRY_MS]: mỗi lần thử là cắt bớt và đọc lại toàn bộ CSDL.
      */
     private fun ensureUserData() {
         if (userData != null || userDataJob?.isActive == true) return
@@ -310,24 +302,25 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
             if (!UserManagerCompat.isUserUnlocked(this)) return
         }
         stopAwaitingUnlock()
+        if (!learningRetry.allows()) return
         val data = try {
             UserData.get(this)
         } catch (e: RuntimeException) {
             Log.e(TAG, "Không mở được dữ liệu học, tắt học từ", e)
+            learningRetry.onFailure()
             return
         }
         userDataJob = scope.launch {
             if (!data.userStore.load()) {
-                Log.w(TAG, "Không nạp được dữ liệu học, tắt học từ tới ô nhập sau")
+                Log.w(TAG, "Không nạp được dữ liệu học, tắt học từ tới lần thử sau")
+                learningRetry.onFailure()
                 return@launch
             }
             userData = data
             suggester.user = data.userStore
             applyFlags(currentInputEditorInfo)
             controller.refreshSuggestions()
-            data.shortcuts.shortcuts
-                .catch { e -> Log.w(TAG, "Không đọc được danh sách gõ tắt, dùng mặc định", e) }
-                .collect { shortcutExpander.update(it) }
+            syncShortcuts(data.shortcuts.shortcuts, shortcutExpander::update) { message, e -> Log.w(TAG, message, e) }
         }
     }
 
@@ -335,6 +328,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         if (unlockReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                learningRetry.open()
                 ensureUserData()
             }
         }
@@ -513,6 +507,9 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
 
     private companion object {
         const val TAG = "ProjectBIme"
+        const val VI_DICT = "dict/vi.dict"
+        const val EN_DICT = "dict/en.dict"
+        const val LEARNING_RETRY_MS = 30_000L
 
         const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
             InputType.TYPE_TEXT_FLAG_CAP_WORDS or

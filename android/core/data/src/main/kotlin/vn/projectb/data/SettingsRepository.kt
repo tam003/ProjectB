@@ -32,12 +32,15 @@ class SettingsRepository(private val store: DataStore<Preferences>) {
          * File đặt ở vùng device-protected để bàn phím đọc được cả khi máy vừa khởi động và chưa mở khoá (Direct Boot).
          */
         fun get(context: Context): SettingsRepository = instance ?: synchronized(this) {
+            // Lấy ngoài lambda: DataStore giữ produceFile suốt đời tiến trình, bắt `context` vào đó là giữ luôn service
+            // (cùng view, từ điển) hay Activity gọi get đầu tiên sau khi chúng đã bị huỷ.
+            val app = context.applicationContext
             instance ?: SettingsRepository(
                 PreferenceDataStoreFactory.create(
                     // File hỏng thì quay về mặc định, không để ngoại lệ làm sập bàn phím.
                     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
                 ) {
-                    context.applicationContext.createDeviceProtectedStorageContext().preferencesDataStoreFile("keyboard_settings")
+                    app.createDeviceProtectedStorageContext().preferencesDataStoreFile("keyboard_settings")
                 },
             ).also { instance = it }
         }

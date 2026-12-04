@@ -1,0 +1,75 @@
+package vn.projectb.keyboard.ime
+
+import android.content.Context
+import android.os.Looper
+import android.view.View
+import androidx.test.core.app.ApplicationProvider
+import java.lang.ref.WeakReference
+import kotlin.math.roundToInt
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import vn.projectb.keyboard.view.KeyboardView
+import vn.projectb.keyboard.view.SuggestionStripView
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ProjectBImeServiceTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    // Service bị huỷ (đổi bàn phím, hệ thống thu hồi) phải được giải phóng cùng view và bộ gợi ý của nó.
+    @Test
+    fun destroyedServiceIsNotKeptAlive() {
+        val service = createAndDestroy()
+        repeat(GC_ROUNDS) {
+            if (service.get() == null) return@repeat
+            shadowOf(Looper.getMainLooper()).idle()
+            System.gc()
+            Thread.sleep(10)
+        }
+        assertNull(service.get(), "service đã huỷ vẫn còn bị giữ")
+    }
+
+    private fun createAndDestroy(): WeakReference<ProjectBImeService> {
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        service.onCreateInputView()
+        shadowOf(Looper.getMainLooper()).idle()
+        controller.destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+        return WeakReference(service)
+    }
+
+    @Test
+    fun portraitHeights() {
+        assertEquals(dp(4 * 54), measuredHeight(KeyboardView(context)))
+        assertEquals(dp(40), measuredHeight(SuggestionStripView(context)))
+    }
+
+    // Điện thoại xoay ngang chỉ cao khoảng 360dp: bàn phím cao như lúc dọc sẽ che gần hết ô nhập.
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land")
+    fun landscapeIsShorter() {
+        assertEquals(dp(4 * 40), measuredHeight(KeyboardView(context)))
+        assertEquals(dp(32), measuredHeight(SuggestionStripView(context)))
+    }
+
+    private fun measuredHeight(view: View): Int {
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        return view.measuredHeight
+    }
+
+    private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).roundToInt()
+
+    private companion object {
+        const val GC_ROUNDS = 20
+    }
+}

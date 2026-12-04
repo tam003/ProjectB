@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Điện thoại xoay ngang chỉ cao khoảng 360dp: giữ chiều cao như lúc dọc thì bàn phím che gần hết ô nhập. -->
+<resources>
+    <dimen name="key_row_height">40dp</dimen>
+    <dimen name="suggestion_strip_height">32dp</dimen>
+</resources>

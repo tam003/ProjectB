@@ -8789,14 +8789,24 @@ cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "
 
 **Files:**
 - Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/ProjectBImeService.kt` (thay toàn bộ)
+- Create: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/DictionaryCache.kt`, `RetryGate.kt`, `ShortcutSync.kt`
+- Create: `android/keyboard/src/main/res/values/dimens.xml`, `android/keyboard/src/main/res/values-land/dimens.xml`
+- Modify: `android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/KeyboardView.kt`, `SuggestionStripView.kt` (chiều cao lấy từ dimens)
+- Modify: `android/core/data/src/main/kotlin/vn/projectb/data/SettingsRepository.kt` (lambda `produceFile` chỉ giữ application context)
+- Modify: `android/keyboard/build.gradle.kts` (Robolectric cho test)
+- Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/ime/DictionaryCacheTest.kt`, `RetryGateTest.kt`, `ShortcutSyncTest.kt`, `ProjectBImeServiceTest.kt`; `android/core/data/src/test/kotlin/vn/projectb/data/SettingsRepositoryLeakTest.kt`
 
 **Phụ thuộc:** Task 12, 13, 14, 18, 19 (và Task 10 nếu muốn có gợi ý thật; thiếu `assets/dict/*.dict` thì IME vẫn chạy, chỉ không có gợi ý từ từ điển).
 
-Không có unit test: `InputMethodService` chỉ kiểm được trên emulator (spec mục 10), việc đó ở Task 22. Logic đã được test ở `InputController`, `FieldPolicy`, `CursorTracker`, `Suggester`.
+Hành vi gõ của `InputMethodService` chỉ kiểm được trên emulator (spec mục 10), việc đó ở Task 22; logic đã được test ở `InputController`, `FieldPolicy`, `CursorTracker`, `Suggester`. Phần tách ra được thì có unit test: `DictionaryCache`, `RetryGate`, `syncShortcuts`; Robolectric kiểm service đã huỷ không bị giữ lại (`ProjectBImeServiceTest`, `SettingsRepositoryLeakTest`) và chiều cao lúc xoay ngang.
 
 Điểm chính:
 - View của IME là `LinearLayout` dọc: thanh gợi ý ở trên, bàn phím ở dưới (bàn phím vẫn tự chừa chỗ thanh điều hướng).
-- Từ điển nạp lười ở lần đầu hiện bàn phím, đọc file trên `Dispatchers.IO`. Lỗi đọc thì ghi log, không có gợi ý từ từ điển đó.
+- Từ điển nạp lười ở lần đầu hiện bàn phím, đọc file trên `Dispatchers.IO`, và giữ chung cho cả tiến trình (`DictionaryCache.shared`, chỉ giữ AssetManager của Application): service tạo lại thì dùng lại, không đọc lại vài MB. Mỗi file nạp riêng, bắt mọi `Throwable` (trừ huỷ coroutine) nên `OutOfMemoryError` khi nạp từ điển Việt không chặn từ điển Anh. File lỗi thì không có gợi ý từ từ điển đó, thử lại thêm đúng một lần ở ô nhập sau.
+- Không object sống suốt tiến trình nào được giữ service: `SettingsRepository.get` lấy `applicationContext` *ngoài* lambda `produceFile` (DataStore giữ lambda đó mãi), không thì service đầu tiên (cùng view, bộ gợi ý, từ điển) hay Activity gọi trước bị rò.
+- Nạp dữ liệu học lỗi thì thử lại ở ô nhập sau nhưng tối đa một lần mỗi 30 giây (`RetryGate`), trừ khi vừa nhận tin mở khoá. Gõ tắt từ Room đọc lỗi hay áp lỗi thì quay về danh sách mặc định (`syncShortcuts`). Trước khi mở khoá, tự sửa chạy với dữ liệu học rỗng: chấp nhận.
+- Xoay ngang: hàng phím 40dp (dọc 54dp), thanh gợi ý 32dp (dọc 40dp), đặt trong `values-land/dimens.xml`.
+- `InputController` (sửa kèm): `…` là dấu câu như `.` (`SEPARATORS` thêm `\u2026`); chọn gợi ý ngay trước `.,!?;:…`, dấu đóng ngoặc/nháy hay xuống dòng (`LINE_BREAKS` = `\n\r\u2028\u2029`) thì không thêm/bước qua dấu cách. Trước nháy thẳng `"` vẫn thêm vì có thể là nháy mở.
 - Dữ liệu học (Room) chỉ mở sau khi người dùng đã mở khoá máy (`UserManagerCompat.isUserUnlocked`): CSDL nằm ở vùng credential-protected. Trước đó (Direct Boot) học từ tắt, gõ tắt dùng danh sách mặc định, và IME đăng ký nhận `ACTION_USER_UNLOCKED` để nạp ngay khi mở khoá. Danh sách gõ tắt từ Room chỉ theo dõi sau khi dữ liệu học nạp xong.
 - `Suggester.newToneStyle` theo `KeyboardSettings.newToneStyle`, cập nhật mỗi lần đổi cài đặt.
 - `SuggestionFlags` = cài đặt ∧ `FieldPolicy` ∧ (học từ: dữ liệu học đã nạp). Tính lại mỗi khi sang ô nhập mới, đổi cài đặt, hay dữ liệu học nạp xong.
@@ -8825,7 +8835,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.os.UserManagerCompat
 import java.io.IOException
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8834,7 +8843,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SettingsRepository
 import vn.projectb.data.UserData
@@ -8851,7 +8859,6 @@ import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.layout.LayoutRepository
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.SuggestionStripView
-import vn.projectb.suggest.Dictionary
 import vn.projectb.suggest.ShortcutExpander
 import vn.projectb.suggest.Suggester
 import vn.projectb.suggest.Suggestion
@@ -8880,7 +8887,8 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     private var keyboardView: KeyboardView? = null
     private var stripView: SuggestionStripView? = null
     private var userData: UserData? = null
-    private var dictionariesRequested = false
+    private var dictionaryJob: Job? = null
+    private val learningRetry = RetryGate(SystemClock::elapsedRealtime, LEARNING_RETRY_MS)
     private var userDataJob: Job? = null
     private var unlockReceiver: BroadcastReceiver? = null
 
@@ -9077,6 +9085,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         val learningReady = userData?.userStore?.isLoaded == true
         controller.flags = SuggestionFlags(
             suggestions = settings.suggestionsEnabled && FieldPolicy.allowsSuggestions(inputType),
+            // Trước khi mở khoá, tự sửa chạy với dữ liệu học rỗng (có thể sửa từ người dùng đã học): chấp nhận.
             autocorrect = settings.autocorrectEnabled && FieldPolicy.allowsAutocorrect(inputType),
             shortcuts = settings.shortcutsEnabled && FieldPolicy.allowsSuggestions(inputType),
             learning = settings.learningEnabled && learningReady && FieldPolicy.allowsLearning(inputType, imeOptions),
@@ -9084,30 +9093,23 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
     }
 
     private fun ensureDictionaries() {
-        if (dictionariesRequested) return
-        dictionariesRequested = true
-        scope.launch {
-            suggester.vietnamese = loadDictionary("dict/vi.dict")
-            suggester.english = loadDictionary("dict/en.dict")
+        if (dictionaryJob?.isActive == true) return
+        if (suggester.vietnamese != null && suggester.english != null) return
+        val cache = DictionaryCache.shared(this)
+        dictionaryJob = scope.launch {
+            // Lấy cả hai trước khi chờ để hai file nạp song song; file đã nạp xong (service trước) thì trả ngay.
+            val vietnamese = cache.get(VI_DICT)
+            val english = cache.get(EN_DICT)
+            suggester.vietnamese = vietnamese.await()
+            suggester.english = english.await()
             controller.refreshSuggestions()
-        }
-    }
-
-    // Từ điển thiếu hay hỏng (kể cả lỗi lạ ngoài IOException) chỉ làm mất gợi ý từ từ điển đó, bàn phím vẫn gõ được.
-    private suspend fun loadDictionary(path: String): Dictionary? = withContext(Dispatchers.IO) {
-        try {
-            assets.open(path).use { Dictionary.load(it) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Không nạp được từ điển $path", e)
-            null
         }
     }
 
     /**
      * Nạp dữ liệu học và gõ tắt. CSDL nằm ở vùng chỉ mở được sau khi mở khoá máy: lúc Direct Boot thì gõ không học,
-     * gõ tắt dùng danh sách mặc định, và chờ ACTION_USER_UNLOCKED để nạp. Nạp lỗi thì thử lại ở ô nhập kế tiếp.
+     * gõ tắt dùng danh sách mặc định, và chờ ACTION_USER_UNLOCKED để nạp. Nạp lỗi thì thử lại ở ô nhập sau, nhưng
+     * không quá một lần mỗi [LEARNING_RETRY_MS]: mỗi lần thử là cắt bớt và đọc lại toàn bộ CSDL.
      */
     private fun ensureUserData() {
         if (userData != null || userDataJob?.isActive == true) return
@@ -9117,24 +9119,25 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
             if (!UserManagerCompat.isUserUnlocked(this)) return
         }
         stopAwaitingUnlock()
+        if (!learningRetry.allows()) return
         val data = try {
             UserData.get(this)
         } catch (e: RuntimeException) {
             Log.e(TAG, "Không mở được dữ liệu học, tắt học từ", e)
+            learningRetry.onFailure()
             return
         }
         userDataJob = scope.launch {
             if (!data.userStore.load()) {
-                Log.w(TAG, "Không nạp được dữ liệu học, tắt học từ tới ô nhập sau")
+                Log.w(TAG, "Không nạp được dữ liệu học, tắt học từ tới lần thử sau")
+                learningRetry.onFailure()
                 return@launch
             }
             userData = data
             suggester.user = data.userStore
             applyFlags(currentInputEditorInfo)
             controller.refreshSuggestions()
-            data.shortcuts.shortcuts
-                .catch { e -> Log.w(TAG, "Không đọc được danh sách gõ tắt, dùng mặc định", e) }
-                .collect { shortcutExpander.update(it) }
+            syncShortcuts(data.shortcuts.shortcuts, shortcutExpander::update) { message, e -> Log.w(TAG, message, e) }
         }
     }
 
@@ -9142,6 +9145,7 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         if (unlockReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                learningRetry.open()
                 ensureUserData()
             }
         }
@@ -9320,6 +9324,9 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
 
     private companion object {
         const val TAG = "ProjectBIme"
+        const val VI_DICT = "dict/vi.dict"
+        const val EN_DICT = "dict/en.dict"
+        const val LEARNING_RETRY_MS = 30_000L
 
         const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
             InputType.TYPE_TEXT_FLAG_CAP_WORDS or
@@ -9328,17 +9335,193 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
 }
 ```
 
-`Dictionary.load` ném `IOException` khi file sai định dạng (Task 4), nhưng file hỏng kiểu khác vẫn có thể ném lỗi runtime, nên bắt mọi `Exception` (trừ `CancellationException`): từ điển thiếu/hỏng chỉ làm mất gợi ý. `RoomUserStore.load()` tự bắt lỗi Room (CSDL bị khoá lúc Direct Boot, lỗi I/O) và trả `false`: lúc đó học từ vẫn tắt và lần sang ô nhập kế tiếp sẽ thử lại; `load()` phải chạy trong scope `Dispatchers.Main` vì nó ghi bộ nhớ đệm sau khi quay lại.
+`Dictionary.load` ném `IOException` khi file sai định dạng (Task 4), nhưng file hỏng kiểu khác hay thiếu bộ nhớ vẫn ném lỗi khác, nên `DictionaryCache` bắt mọi `Throwable` (trừ `CancellationException`): từ điển thiếu/hỏng chỉ làm mất gợi ý. `RoomUserStore.load()` tự bắt lỗi Room (CSDL bị khoá lúc Direct Boot, lỗi I/O) và trả `false`; `load()` phải chạy trong scope `Dispatchers.Main` vì nó ghi bộ nhớ đệm sau khi quay lại.
+
+- [ ] **Step 1b: Lớp phụ, dimens, `SettingsRepository`**
+
+`android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/DictionaryCache.kt`:
+
+```kotlin
+package vn.projectb.keyboard.ime
+
+import android.content.Context
+import android.util.Log
+import java.io.InputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import vn.projectb.suggest.Dictionary
+
+/**
+ * Từ điển nạp một lần cho cả tiến trình: service bị huỷ rồi tạo lại (đổi bàn phím, hệ thống thu hồi) dùng lại bản đã
+ * nạp thay vì đọc lại vài MB từ assets. Mỗi file nạp riêng nên lỗi của file này (kể cả `OutOfMemoryError`) không chặn
+ * file kia. File thiếu hay hỏng thì không có từ điển đó, và chỉ thử lại thêm một lần.
+ */
+internal class DictionaryCache(
+    private val scope: CoroutineScope,
+    private val dispatcher: CoroutineDispatcher,
+    private val open: (String) -> InputStream,
+    private val onError: (String, Throwable) -> Unit,
+) {
+    private class Entry(val load: Deferred<Dictionary?>, val attempts: Int)
+
+    private val entries = HashMap<String, Entry>()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Synchronized
+    fun get(path: String): Deferred<Dictionary?> {
+        val entry = entries[path]
+        if (entry != null) {
+            val failed = entry.load.isCompleted && entry.load.getCompleted() == null
+            if (!failed || entry.attempts >= MAX_ATTEMPTS) return entry.load
+        }
+        val load = scope.async(dispatcher) { load(path) }
+        entries[path] = Entry(load, (entry?.attempts ?: 0) + 1)
+        return load
+    }
+
+    private fun load(path: String): Dictionary? = try {
+        open(path).use { Dictionary.load(it) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        onError(path, e)
+        null
+    }
+
+    companion object {
+        private const val TAG = "DictionaryCache"
+        private const val MAX_ATTEMPTS = 2
+
+        @Volatile
+        private var shared: DictionaryCache? = null
+
+        fun shared(context: Context): DictionaryCache = shared ?: synchronized(this) {
+            // Chỉ giữ AssetManager của Application: cache sống suốt tiến trình, giữ service là giữ luôn view của nó.
+            val assets = context.applicationContext.assets
+            shared ?: DictionaryCache(
+                CoroutineScope(SupervisorJob()),
+                Dispatchers.IO,
+                { path -> assets.open(path) },
+                { path, e -> Log.w(TAG, "Không nạp được từ điển $path", e) },
+            ).also { shared = it }
+        }
+    }
+}
+```
+
+`android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/RetryGate.kt`:
+
+```kotlin
+package vn.projectb.keyboard.ime
+
+/** Giãn các lần thử lại sau khi lỗi: tối đa một lần mỗi [intervalMs], trừ khi [open] (vd. vừa mở khoá máy). */
+internal class RetryGate(private val clock: () -> Long, private val intervalMs: Long) {
+    private var failedAt: Long? = null
+
+    fun allows(): Boolean = failedAt.let { it == null || clock() - it >= intervalMs }
+
+    fun onFailure() {
+        failedAt = clock()
+    }
+
+    fun open() {
+        failedAt = null
+    }
+}
+```
+
+`android/keyboard/src/main/kotlin/vn/projectb/keyboard/ime/ShortcutSync.kt`:
+
+```kotlin
+package vn.projectb.keyboard.ime
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import vn.projectb.suggest.ShortcutExpander
+
+/**
+ * Áp danh sách gõ tắt từ [source] mỗi khi nó đổi. Đọc lỗi (dừng luồng) hay áp lỗi thì quay về danh sách mặc định chứ
+ * không giữ mãi bản cũ, và lỗi áp một bản không làm dừng việc theo dõi.
+ */
+internal suspend fun syncShortcuts(
+    source: Flow<Map<String, String>>,
+    apply: (Map<String, String>) -> Unit,
+    onError: (String, Throwable) -> Unit,
+) {
+    source
+        .catch { e ->
+            onError("Không đọc được danh sách gõ tắt, dùng mặc định", e)
+            emit(ShortcutExpander.DEFAULTS)
+        }
+        .collect { shortcuts ->
+            try {
+                apply(shortcuts)
+            } catch (e: RuntimeException) {
+                onError("Không áp được danh sách gõ tắt, dùng mặc định", e)
+                apply(ShortcutExpander.DEFAULTS)
+            }
+        }
+}
+```
+
+`android/keyboard/src/main/res/values/dimens.xml`:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="key_row_height">54dp</dimen>
+    <dimen name="suggestion_strip_height">40dp</dimen>
+</resources>
+```
+
+`android/keyboard/src/main/res/values-land/dimens.xml`:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Điện thoại xoay ngang chỉ cao khoảng 360dp: giữ chiều cao như lúc dọc thì bàn phím che gần hết ô nhập. -->
+<resources>
+    <dimen name="key_row_height">40dp</dimen>
+    <dimen name="suggestion_strip_height">32dp</dimen>
+</resources>
+```
+
+`KeyboardView`: `private val rowHeight = resources.getDimension(R.dimen.key_row_height)`. `SuggestionStripView`: `private val stripHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)` (import `vn.projectb.keyboard.R`).
+
+`SettingsRepository.get`:
+
+```kotlin
+        fun get(context: Context): SettingsRepository = instance ?: synchronized(this) {
+            // Lấy ngoài lambda: DataStore giữ produceFile suốt đời tiến trình, bắt `context` vào đó là giữ luôn service
+            // (cùng view, từ điển) hay Activity gọi get đầu tiên sau khi chúng đã bị huỷ.
+            val app = context.applicationContext
+            instance ?: SettingsRepository(
+                PreferenceDataStoreFactory.create(
+                    // File hỏng thì quay về mặc định, không để ngoại lệ làm sập bàn phím.
+                    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+                ) {
+                    app.createDeviceProtectedStorageContext().preferencesDataStoreFile("keyboard_settings")
+                },
+            ).also { instance = it }
+        }
+```
+
+`keyboard/build.gradle.kts`: `testOptions { unitTests.isIncludeAndroidResources = true }`, `testImplementation(libs.robolectric)`, `testImplementation(libs.androidx.test.core)`. Test xem các file test liệt kê ở trên.
 
 - [ ] **Step 2: Build và chạy toàn bộ test**
 
-Run: `GW :keyboard:assembleDebug :app:assembleDebug test`
+Run: `GW :keyboard:testDebugUnitTest :keyboard:lintDebug :core:data:testDebugUnitTest :app:assembleDebug assembleDebug test`
 Expected: `BUILD SUCCESSFUL`, mọi test PASS.
 
 - [ ] **Step 3: Commit**
 
 ```bash
-cd "/e/Personal Project/ProjectB" && git add android/keyboard && git commit -m "feat(keyboard): IME có thanh gợi ý, nạp từ điển lười, học từ sau khi mở khoá máy" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+cd "/e/Personal Project/ProjectB" && git add android/keyboard android/core/data/src/main/kotlin/vn/projectb/data/SettingsRepository.kt android/core/data/src/test/kotlin/vn/projectb/data/SettingsRepositoryLeakTest.kt && git commit -m "feat(keyboard): IME có thanh gợi ý, nạp từ điển lười, học từ sau khi mở khoá máy" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---

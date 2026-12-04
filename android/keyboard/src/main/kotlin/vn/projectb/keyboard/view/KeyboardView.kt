@@ -13,6 +13,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.util.Locale
 import kotlin.math.roundToInt
+import vn.projectb.keyboard.R
 import vn.projectb.keyboard.input.KeyRepeat
 import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.KeyCode
@@ -47,7 +48,7 @@ class KeyboardView(context: Context) : View(context) {
     private var labels: Map<KeySpec, String> = emptyMap()
 
     private val density = resources.displayMetrics.density
-    private val rowHeight = 54f * density
+    private val rowHeight = resources.getDimension(R.dimen.key_row_height)
     private val gap = 3f * density
     private val radius = 6f * density
     private val palette = KeyboardPalette.of(context)
