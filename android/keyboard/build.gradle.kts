@@ -26,6 +26,8 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:suggest"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.recyclerview)
+    implementation(libs.androidx.customview)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.kotlin.test)

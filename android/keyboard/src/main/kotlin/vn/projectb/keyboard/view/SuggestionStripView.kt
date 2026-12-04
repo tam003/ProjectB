@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
@@ -11,10 +12,11 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import androidx.annotation.VisibleForTesting
+import androidx.core.view.ViewCompat
 import vn.projectb.keyboard.R
 import vn.projectb.suggest.Suggestion
 
-/** Thanh gợi ý 3 ô phía trên bàn phím. Không có gợi ý thì để trống (thanh công cụ thuộc M2b). */
+/** Thanh gợi ý 3 ô phía trên bàn phím. Không có gợi ý thì service cho thanh công cụ thay chỗ (xem [TopBarMode]). */
 class SuggestionStripView(context: Context) : View(context) {
     fun interface Listener {
         fun onSuggestionPicked(suggestion: Suggestion)
@@ -44,6 +46,25 @@ class SuggestionStripView(context: Context) : View(context) {
     internal val labelTextSize: Float get() = textPaint.textSize
     private val fillPaint = Paint()
 
+    @VisibleForTesting
+    internal val accessibility = CellAccessibility(this, ::cells) { slot -> slots.getOrNull(slot)?.let { listener?.onSuggestionPicked(it) } }
+
+    init {
+        ViewCompat.setAccessibilityDelegate(this, accessibility)
+    }
+
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean =
+        accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
+
+    private fun cells(): List<CellAccessibility.Cell> {
+        val slotWidth = width / SuggestionSlots.COUNT.toFloat()
+        return slots.mapIndexedNotNull { i, suggestion ->
+            suggestion?.let {
+                CellAccessibility.Cell(i, Rect((i * slotWidth).toInt(), 0, ((i + 1) * slotWidth).toInt(), height), it.text)
+            }
+        }
+    }
+
     fun setSuggestions(suggestions: List<Suggestion>) {
         val arranged = SuggestionSlots.arrange(suggestions)
         if (arranged == slots) return
@@ -51,6 +72,7 @@ class SuggestionStripView(context: Context) : View(context) {
         pressedSlot = -1
         updateLabels()
         invalidate()
+        accessibility.invalidateRoot()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
