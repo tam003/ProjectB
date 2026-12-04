@@ -6,7 +6,7 @@
 
 **Architecture:** Module JVM thuần mới `:core:suggest` chứa định dạng từ điển nhị phân, `Suggester` (gợi ý, đoán từ, tự sửa), `ShortcutExpander` và interface `UserStore`. Công cụ JVM `:tools:dictbuilder` dựng `vi.dict`/`en.dict` từ câu của Leipzig Corpora Collection, file dựng xong được commit vào `assets`. `:core:data` thêm Room (từ đã học, từ cá nhân, gõ tắt); IME nạp dữ liệu học vào bộ nhớ rồi ghi xuống Room ở luồng IO. `InputController` vẫn tách khỏi Android: gọi `Suggester` mỗi lần từ đang soạn đổi, áp gõ tắt và tự sửa khi chốt bằng dấu cách/dấu câu, và mở lại từ trước con trỏ qua các thao tác mới của `EditorPort`.
 
-**Tech Stack:** Kotlin 2.1.10, AGP 8.7.3, Gradle 8.12 (chạy bằng JDK 21), compileSdk 35, minSdk 26, Room 2.6.1 + KSP 2.1.10-1.0.31, Robolectric 4.14.1 (chỉ cho test Room ở `:core:data`), androidx.test core 1.6.1, kotlinx.coroutines 1.10.1, Jetpack Compose (BOM 2025.01.01), JUnit 4 + kotlin-test.
+**Tech Stack:** Kotlin 2.1.10, AGP 8.7.3, Gradle 8.12 (chạy bằng JDK 21), compileSdk 35, minSdk 26, Room 2.6.1 + KSP 2.1.10-1.0.31, Robolectric 4.14.1 (test Room và DataStore ở `:core:data`; test service, rò rỉ bộ nhớ và kích thước view ở `:keyboard`), androidx.test core 1.6.1, kotlinx.coroutines 1.10.1, Jetpack Compose (BOM 2025.01.01), JUnit 4 + kotlin-test.
 
 **Spec:** `docs/superpowers/specs/2026-12-03-vietnamese-keyboard-design.md` (mục 2.1, 4, 5.2 thanh trên cùng, 5.3, 9 Direct Boot, 10, 11-M2)
 
@@ -34,6 +34,9 @@
 | Nhấn giữ ra ký tự phụ, vuốt xoá từ, vuốt di con trỏ, emoji, clipboard, thanh công cụ (lấp chỗ trống của thanh gợi ý khi không gõ) | M2b |
 | Màn hình từ điển cá nhân (thêm, xoá từ), nhấn giữ gợi ý để xoá khỏi gợi ý, app cài đặt đầy đủ | M3 (dữ liệu và `UserStore.addPersonal/removeWord` đã có từ M2a) |
 | Tự sửa từ tiếng Việt khi bộ gõ đã khôi phục phím thô (`khoog` hiện ra phím thô nên không sửa thành `không`) | Sau M2a, cần dữ liệu thực tế |
+| Đo thời gian tính gợi ý dưới 5 ms trên máy tầm trung thật (benchmark hiện chạy trên JVM của máy dev) | Trước khi phát hành, cần máy thật |
+| Kiểm tay trên Zalo, Messenger, Chrome (vùng soạn, batch edit, NBSP, nút Gửi) | Trước khi phát hành, cần máy thật |
+| Định kỳ cắt bớt dữ liệu học trong bộ nhớ (hiện chỉ cắt lúc nạp), TalkBack cho thanh gợi ý | M2b |
 
 ### Thứ tự và làm song song
 
@@ -154,6 +157,28 @@ class VietnameseTextTest {
         listOf("hoc", "mot", "cac", "nhat", "lap", "sach", "hot", "top", "chat").forEach {
             assertFalse(VietnameseText.isSyllable(it), "word=$it")
         }
+    }
+
+    @Test
+    fun rejectsMisplacedTone() {
+        // Dấu phải nằm ở chỗ kiểu cũ hoặc kiểu mới đặt: qúy, hóan, muà là viết sai.
+        listOf("qúy", "hóan", "muà", "gía", "tóan").forEach { assertFalse(VietnameseText.isSyllable(it), "word=$it") }
+        listOf("hòa", "hoà", "khỏe", "khoẻ", "thủy", "thuỷ", "quý", "hoán", "của", "giá").forEach {
+            assertTrue(VietnameseText.isSyllable(it), "word=$it")
+        }
+    }
+
+    @Test
+    fun movesToneToRequestedStyle() {
+        assertEquals("hoà", VietnameseText.withToneStyle("hòa", newStyle = true))
+        assertEquals("hòa", VietnameseText.withToneStyle("hoà", newStyle = false))
+        assertEquals("khoẻ", VietnameseText.withToneStyle("khỏe", newStyle = true))
+        assertEquals("thủy", VietnameseText.withToneStyle("thuỷ", newStyle = false))
+        assertEquals("Hoà", VietnameseText.withToneStyle("Hòa", newStyle = true))
+        assertEquals("hoàn", VietnameseText.withToneStyle("hoàn", newStyle = true))
+        assertEquals("không", VietnameseText.withToneStyle("không", newStyle = true))
+        // Không phải âm tiết thì để nguyên, không dời dấu của chữ nước ngoài.
+        listOf("café", "qúy", "the", "", "hoa").forEach { assertEquals(it, VietnameseText.withToneStyle(it, newStyle = true)) }
     }
 
     @Test
@@ -366,27 +391,6 @@ class EngineRestoreTest {
     }
 
     @Test
-    fun restoreRefusesWordThatFinishWouldRewrite() {
-        val engine = VietnameseEngine()
-        // Chốt sẽ viết lại ươ cuối từ sau h/th/kh thành uơ: không nhận để từ mở lại không bị đổi mà không ai sửa.
-        assertFalse(engine.restore("hươ"))
-        assertFalse(engine.restore("thươ"))
-        assertEquals("", engine.composing)
-        assertTrue(engine.restore("tươ"))
-        assertEquals("tươ", engine.finishWord())
-    }
-
-    @Test
-    fun restoredPlainLetterWordKeepsRawKeyFallback() {
-        val engine = VietnameseEngine()
-        assertTrue(engine.restore("t"))
-        engine.type('w')
-        engine.type('o')
-        // Phím mã hoá lại của "t" chưa biến đổi gì, nên "two" vẫn khôi phục được về phím thô.
-        assertEquals("two", engine.finishWord())
-    }
-
-    @Test
     fun restoredForeignWordStaysAsIs() {
         val engine = VietnameseEngine()
         assertTrue(engine.restore("windows"))
@@ -408,6 +412,27 @@ class EngineRestoreTest {
         assertTrue(engine.looksForeign)
         engine.reset()
         assertFalse(engine.looksForeign)
+    }
+
+    @Test
+    fun restoreRefusesWordThatFinishWouldRewrite() {
+        val engine = VietnameseEngine()
+        // Chốt sẽ viết lại ươ cuối từ sau h/th/kh thành uơ: không nhận để từ mở lại không bị đổi mà không ai sửa.
+        assertFalse(engine.restore("hươ"))
+        assertFalse(engine.restore("thươ"))
+        assertEquals("", engine.composing)
+        assertTrue(engine.restore("tươ"))
+        assertEquals("tươ", engine.finishWord())
+    }
+
+    @Test
+    fun restoredPlainLetterWordKeepsRawKeyFallback() {
+        val engine = VietnameseEngine()
+        assertTrue(engine.restore("t"))
+        engine.type('w')
+        engine.type('o')
+        // Phím mã hoá lại của "t" chưa biến đổi gì, nên "two" vẫn khôi phục được về phím thô.
+        assertEquals("two", engine.finishWord())
     }
 }
 ```
@@ -511,17 +536,19 @@ class VietnameseEngine(config: EngineConfig = EngineConfig()) {
      * mà chốt không thành âm tiết tiếng Việt (two hiện tươ) thì trả về phím thô nếu bật [EngineConfig.restoreInvalid];
      * tắt thì giữ nguyên như đang hiện.
      */
-    fun finishWord(): String {
-        val result = Composer.compose(keys, config)
-        val final = when {
-            frozen -> composing
-            result.finished != null -> result.finished
-            config.restoreInvalid && result.transformed && !edited -> keys.joinToString("")
-            else -> composing
+    fun finishWord(): String = finalWord.also { reset() }
+
+    /** Chữ [finishWord] sẽ trả về lúc này, nhưng không chốt: từ vẫn đang soạn. Rỗng khi không soạn gì. */
+    val finalWord: String
+        get() {
+            if (frozen || keys.isEmpty()) return composing
+            val result = Composer.compose(keys, config)
+            return when {
+                result.finished != null -> result.finished
+                config.restoreInvalid && result.transformed && !edited -> keys.joinToString("")
+                else -> composing
+            }
         }
-        reset()
-        return final
-    }
 
     fun reset() {
         keys.clear()
@@ -635,6 +662,7 @@ package vn.projectb.suggest
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class TonelessTest {
     @Test
@@ -647,8 +675,26 @@ class TonelessTest {
     }
 
     @Test
+    fun stripsOnlyToneMarks() {
+        assertEquals("đươc", Toneless.stripTones("được"))
+        assertEquals("ngươi", Toneless.stripTones("người"))
+        assertEquals("viêt", Toneless.stripTones("việt"))
+        assertEquals("ĐƯƠC", Toneless.stripTones("ĐƯỢC"))
+        assertEquals("the", Toneless.stripTones("the"))
+    }
+
+    @Test
+    fun findsToneMark() {
+        assertEquals(null, Toneless.toneOf("đươc"))
+        assertEquals(null, Toneless.toneOf("khong"))
+        assertEquals(Toneless.toneOf("cái"), Toneless.toneOf("kái"))
+        assertTrue(Toneless.toneOf("cái") != Toneless.toneOf("cài"))
+        assertTrue(Toneless.toneOf("được") != null)
+    }
+
+    @Test
     fun acceptsDecomposedInput() {
-        assertEquals("viet", Toneless.key("vie\u0302\u0323t"))
+        assertEquals("viet", Toneless.key("việt"))
     }
 }
 ```
@@ -842,6 +888,33 @@ class DictionaryTest {
         assertEquals(listOf("không", "khống"), dict.tonelessMatches("khong", 5).map(dict::word))
         assertEquals(listOf("không", "khóc", "khống"), dict.tonelessMatches("kho", 5).map(dict::word))
         assertEquals(listOf("người"), dict.tonelessMatches("nguoi", 5).map(dict::word))
+    }
+
+    @Test
+    fun strippedPrefixKeepsVowelMarks() {
+        val dict = build(mapOf("được" to 900L, "đường" to 500L, "đuổi" to 300L, "dương" to 200L, "đưa" to 100L), emptyMap())
+        assertEquals(listOf("được", "đường"), dict.strippedMatches("đươ", 5).map(dict::word))
+        assertEquals(listOf("được"), dict.strippedMatches("đươc", 5).map(dict::word))
+        assertEquals(listOf("dương"), dict.strippedMatches("dươ", 5).map(dict::word))
+    }
+
+    @Test
+    fun keepTiesKeepsEveryCandidateAtTheCutoff() {
+        val dict = build(mapOf("ta" to 50L, "tb" to 50L, "tc" to 50L, "td" to 100L), emptyMap())
+        assertEquals(listOf("td", "ta"), dict.completions("t", 2).map(dict::word))
+        assertEquals(listOf("td", "ta", "tb", "tc"), dict.completions("t", 2, keepTies = true).map(dict::word))
+        assertEquals(4, dict.tonelessMatches("t", 2, keepTies = true).size)
+    }
+
+    @Test
+    fun exposesKeysAndBigramRows() {
+        val dict = sample()
+        assertEquals("khong", dict.keyOf(dict.idOf("không")))
+        val row = ArrayList<String>()
+        dict.forEachNext(dict.idOf("không")) { id, _ -> row += dict.word(id) }
+        assertEquals(setOf("có", "là"), row.toSet())
+        dict.forEachNext(-1) { _, _ -> error("không được gọi") }
+        assertEquals(setOf("không", "khống"), dict.idsWithKey("khong").map(dict::word).toSet())
     }
 
     @Test
@@ -1381,6 +1454,15 @@ class InMemoryUserStoreTest {
         assertEquals(5, store.unigramCount("hòa"))
         assertEquals(3, store.bigramCount("hoà", "bình"))
     }
+
+    @Test
+    fun curlyApostropheIsStoredAsStraight() {
+        val store = InMemoryUserStore()
+        store.record(null, "don\u2019t")
+        store.record("don't", "know")
+        assertEquals(1, store.unigramCount("don't"))
+        assertEquals(1, store.bigramCount("don\u02BCt", "know"))
+    }
 }
 ```
 
@@ -1452,13 +1534,14 @@ interface UserStore {
         const val LEARNED_MIN = 2
 
         /**
-         * NFC, chữ thường, dấu đặt kiểu cũ như từ điển (hoà → hòa): chữ dán vào ở dạng tách dấu (NFD) hay gõ theo kiểu
+         * NFC, chữ thường, dấu nháy thẳng, dấu đặt kiểu cũ như từ điển (hoà → hòa): chữ dán vào ở dạng tách dấu (NFD) hay gõ theo kiểu
          * đặt dấu khác vẫn là cùng một từ, nên đổi cài đặt kiểu dấu không làm mất từ đã học.
          */
         fun normalize(word: String): String = VietnameseText.withToneStyle(normalizePrefix(word), newStyle = false)
 
         /** Như [normalize] nhưng giữ chỗ đặt dấu: phần đầu "hoà" (kiểu mới) của "hoàn" không được thành "hòa". */
-        fun normalizePrefix(prefix: String): String = Normalizer.normalize(prefix, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+        fun normalizePrefix(prefix: String): String =
+            Apostrophes.normalize(Normalizer.normalize(prefix, Normalizer.Form.NFC)).lowercase(Locale.ROOT)
     }
 }
 
@@ -1833,6 +1916,19 @@ class SuggesterTest {
         // Tự sửa tính trên thanh gợi ý không có tiếng Anh, như khi thanh gợi ý bị ẩn.
         assertTrue(store.completionCalls > calls)
     }
+
+    // Dấu nháy cong (bàn phím iOS, chữ dán vào) là cùng dấu nháy trong từ: cùng gợi ý, cùng tự sửa như dấu nháy thẳng.
+    @Test
+    fun curlyApostropheBehavesLikeStraight() {
+        val s = Suggester().apply { english = dictOf(mapOf("don't" to 5000L, "done" to 3000L, "can't" to 90_000L)) }
+        val straight = s.suggest(null, "don'", Language.EN).map { it.text }
+        assertEquals("can't", s.autocorrect(null, "cann't", Language.EN))
+        for (a in listOf("\u2019", "\u02BC", "\u2018", "\u201B", "\u00B4", "`")) {
+            val typed = "don$a"
+            assertEquals(straight.map { if (it == "don'") typed else it }, s.suggest(null, typed, Language.EN).map { it.text }, a)
+            assertEquals("can't", s.autocorrect(null, "cann${a}t", Language.EN), a)
+        }
+    }
 }
 ```
 
@@ -1937,7 +2033,7 @@ object Toneless {
         val out = StringBuilder(decomposed.length)
         for (c in decomposed) {
             when {
-                c in '̀'..'ͯ' -> Unit
+                c in '\u0300'..'\u036F' -> Unit
                 c == 'đ' -> out.append('d')
                 else -> out.append(c)
             }
@@ -1963,7 +2059,7 @@ object Toneless {
     }
 
     // Chỉ năm dấu thanh; dấu phụ (U+0302 mũ, U+0306 trăng, U+031B móc) là một phần của chữ cái.
-    private val TONE_MARKS = charArrayOf('̀', '́', '̃', '̉', '̣')
+    private val TONE_MARKS = charArrayOf('\u0300', '\u0301', '\u0303', '\u0309', '\u0323')
 
     /** Chữ có dấu thanh → (chữ đã bỏ dấu thanh, dấu thanh). Dựng một lần cho cả dải Latin mở rộng của tiếng Việt. */
     private val TONED: Map<Char, Pair<Char, Char>> = buildMap {
@@ -2213,7 +2309,7 @@ object VietnameseText {
      * phải âm tiết thì trả nguyên: dời dấu của chữ nước ngoài (café) sẽ làm hỏng chữ.
      */
     fun withToneStyle(word: String, newStyle: Boolean): String {
-        if (word.all { it < '' }) return word
+        if (word.all { it < '\u0080' }) return word
         val (letters, tone) = parse(word) ?: return word
         return TonePlacement.render(letters, tone, newStyle)
     }
@@ -2260,23 +2356,21 @@ object VietnameseText {
 ```kotlin
 package vn.projectb.suggest
 
+import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.ln
 import vn.projectb.vietnamese.VietnameseText
 
-/** Gợi ý từ và đoán từ tiếp theo. Gọi từ luồng chính; riêng hai từ điển được gán từ luồng nền khi nạp xong. */
+/** Gợi ý từ và đoán từ tiếp theo. Mọi hàm và thuộc tính (kể cả gán từ điển khi nạp xong) chỉ dùng từ luồng chính. */
 class Suggester(var user: UserStore = InMemoryUserStore()) {
-    @Volatile
     var vietnamese: Dictionary? = null
 
-    @Volatile
     var english: Dictionary? = null
 
     /**
      * Kiểu đặt dấu của người dùng (mặc định kiểu cũ, như `KeyboardSettings.newToneStyle`). Từ điển lưu một kiểu duy
      * nhất (kiểu cũ: hòa, khỏe, thủy); gợi ý và tự sửa được viết lại theo kiểu này (hoà, khoẻ, thuỷ).
      */
-    @Volatile
     var newToneStyle: Boolean = false
 
     /**
@@ -2294,7 +2388,8 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         val learned = Learned(prev)
         val dictionaries = dictionaries(language, includeEnglish)
         if (composing.isEmpty()) return predictNext(prev, learned, dictionaries)
-        val raw = composing.lowercase(Locale.ROOT)
+        // Dấu nháy cong (don’t) tra như dấu nháy thẳng của từ điển; ô chữ đang gõ vẫn hiện đúng chữ đã gõ.
+        val raw = Apostrophes.normalize(composing).lowercase(Locale.ROOT)
         val typed = canonical(raw)
         // Kiểu cũ dời dấu khi có phụ âm cuối (hòa nhưng hoàn): "hòa" hay "hoà" đều có thể sắp thành "hoàn", nên tra cả
         // chữ gõ nguyên văn, dạng chuẩn của từ điển lẫn dạng dấu kiểu mới.
@@ -2340,6 +2435,24 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
                 }
             }
         }
+        // Tên tiếng Việt gõ không dấu khi đang ở tiếng Anh (Anh, Minh): chữ gõ đứng đầu, không nhường cho Anheuser, Minhaj.
+        // Chỉ khi viết hoa: chữ thường (goi, tra, thu) thường là phần đầu từ tiếng Anh (going, travel, thus).
+        if (language == Language.EN && composing[0].isUpperCase() && typed.length >= MIN_CORRECT_LENGTH &&
+            typed.all { it < '\u0080' } && vietnamese?.hasTonelessKey(typed) == true
+        ) {
+            pool.offer(typed, SuggestionKind.TYPED, NAME_SCORE)
+        }
+        // Chữ đang gõ đã là một từ (có hoặc không dấu) thì không cần sửa: hoc → học chứ không → hoa.
+        val capitalized = composing[0].isUpperCase()
+        if (typed.length >= MIN_CORRECT_LENGTH && dictionaries.none { it.idOf(typed) >= 0 } && !isKnownWord(typed, typedKey, language, dictionaries)) {
+            // Đang có từ bắt đầu bằng chữ gõ (wor → work, world) thì sửa một lỗi gõ (wor → for) ít khả năng hơn nhiều.
+            val factor = if (pool.hasCompletion) CORRECTION_FACTOR_WITH_COMPLETIONS else CORRECTION_FACTOR
+            for (dict in dictionaries) {
+                for (candidate in corrections(typed, prev, dict, capitalized).take(CORRECTIONS_SHOWN)) {
+                    pool.offer(candidate.word, SuggestionKind.CORRECTION, factor * dict.scaledFrequency(candidate.weight))
+                }
+            }
+        }
         // Từ học lưu kiểu dấu cũ: "hoà" (kiểu mới) khớp hòa qua dạng chuẩn, khớp hoàn qua chữ gõ nguyên văn.
         for (prefix in prefixes) {
             for (word in user.completions(prefix, CANDIDATES)) pool.offer(word, typed, USER_BASE + learned.boost(word))
@@ -2353,6 +2466,91 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
     }
 
     /**
+     * Chữ thay cho [typed] khi chốt bằng dấu cách/dấu câu, hoặc null nếu không đủ chắc. Chỉ trả đúng từ đang đứng đầu
+     * thanh gợi ý, để chữ được chèn không bao giờ là chữ người dùng chưa thấy. Chế độ tiếng Việt chỉ sửa theo từ điển
+     * tiếng Việt: sửa theo tiếng Anh ở đây sẽ phá chữ viết tắt kiểu "hok", "mik" thành "how", "mix".
+     */
+    fun autocorrect(previousWord: String?, typed: String, language: Language): String? {
+        if (typed.length !in MIN_CORRECT_LENGTH..MAX_CORRECT_LENGTH) return null
+        if (!typed.all { it.isLetter() || Apostrophes.isApostrophe(it) }) return null
+        val lower = Apostrophes.normalize(typed).lowercase(Locale.ROOT)
+        val word = canonical(lower)
+        val dict = (if (language == Language.VI) vietnamese else english) ?: return null
+        if (dict.idOf(word) >= 0 || user.isKnown(lower) || user.isKnown(word)) return null
+        val key = Toneless.key(word)
+        when (language) {
+            Language.VI -> {
+                // Bộ gõ để nguyên phím thô (link, team, hok, ntn): gõ toàn chữ không dấu khi bật Telex/VNI là cố ý.
+                if (word.all { it < '\u0080' }) return null
+                // Âm tiết đúng chính tả mà từ điển không có (từ hiếm, tên riêng) vẫn là chữ người dùng muốn gõ.
+                if (VietnameseText.isSyllable(word)) return null
+                // Chưa có dấu thanh mà các dấu phụ đã gõ là phần đầu của một từ (đươ → được): người dùng đang gõ dở,
+                // Telex/VNI gõ dấu thanh sau cùng. Sửa lúc này sẽ bỏ mất dấu đã gõ (đươ → đưa).
+                if (Toneless.toneOf(word) == null && dict.strippedMatches(word, 1).isNotEmpty()) return null
+            }
+            Language.EN -> {
+                if (lower in EN_SLANG) return null
+                // Viết hoa, thêm s vào một từ có thật: tên riêng số nhiều (Bostons, Kennedys), không phải lỗi gõ.
+                if (typed[0].isUpperCase() && lower.endsWith("s") && dict.idOf(lower.dropLast(1)) >= 0) return null
+                // Tên tiếng Việt gõ không dấu (Anh, Linh, Duc) không được thành And, Line, Due.
+                if (vietnamese?.hasTonelessKey(word) == true) return null
+            }
+        }
+        val prev = previousWord?.let(UserStore::normalize)
+        val best = if (dict.hasTonelessKey(key)) {
+            // Chỉ thiếu dấu so với một từ (hoc → học) thì thêm dấu chỉ là gợi ý; sai chỗ dấu (cuả, tòan) thì sửa sang
+            // từ cùng khoá, cùng dấu thanh, giữ dấu phụ đã gõ. Không sửa sang từ khác cách một lỗi gõ (hoc → hoa).
+            if (language != Language.VI) return null
+            sameKeyFix(word, key, dict) ?: return null
+        } else {
+            val ranked = corrections(word, prev, dict, typed[0].isUpperCase())
+            val first = ranked.firstOrNull() ?: return null
+            val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
+            if (first.weight < MIN_CORRECTION_COUNT || first.weight < DOMINANCE * runnerUp) return null
+            first
+        }
+        // Có từ bắt đầu bằng chữ đang gõ mà thông dụng ít nhất bằng từ sửa (sto → stock, story): có thể chỉ là gõ dở.
+        val bestFrequency = dict.frequency(dict.idOf(best.word))
+        if (dict.completions(word, 1).any { dict.frequency(it) >= bestFrequency }) return null
+        val shown = shownStrip(previousWord, typed, language).firstOrNull() ?: return null
+        if (shown.kind == SuggestionKind.TYPED || canonical(shown.text.lowercase(Locale.ROOT)) != best.word) return null
+        return CasePattern.apply(typed, styled(best.word))
+    }
+
+    /**
+     * Thanh gợi ý đang hiện cho [typed]: lúc chốt từ, IME vừa gọi [suggest] với đúng chữ đó nên dùng lại, không tính
+     * lại. Chỉ dùng lại khi từ điển, kho dữ liệu học và kiểu dấu vẫn là những cái đã dùng để tính.
+     */
+    private fun shownStrip(previousWord: String?, typed: String, language: Language): List<Suggestion> {
+        val last = lastStrip
+        val inputs = inputs()
+        // Thanh gợi ý có tiếng Anh (chữ không phải tiếng Việt) không dùng lại: tự sửa không được tuỳ vào thanh gợi ý có hiện
+        // hay không.
+        if (last != null && inputs.revision != null && last.previousWord == previousWord && last.composing == typed &&
+            last.language == language && !last.includeEnglish && last.inputs == inputs
+        ) {
+            return last.result
+        }
+        return suggest(previousWord, typed, language)
+    }
+
+    /** Từ cùng khoá không dấu với [word], cùng dấu thanh và đúng các dấu phụ đã gõ (cuả → của, gía → giá). */
+    private fun sameKeyFix(word: String, key: String, dict: Dictionary): Candidate? {
+        val tone = Toneless.toneOf(word)
+        val bare = Toneless.stripTones(word)
+        val ranked = dict.idsWithKey(key)
+            .map(dict::word)
+            .filter { Toneless.toneOf(it) == tone && hasMarksOf(bare, Toneless.stripTones(it)) && !isBlocked(it) }
+            .map { Candidate(it, dict.approxCount(dict.idOf(it))) }
+            .sortedByDescending { it.weight }
+        val best = ranked.firstOrNull() ?: return null
+        val runnerUp = ranked.getOrNull(1)?.weight ?: 0.0
+        // Không cần [MIN_CORRECTION_COUNT]: cùng chữ, cùng dấu phụ, cùng dấu thanh, chỉ khác chỗ đặt dấu (chữ gõ không
+        // phải âm tiết đúng), nên từ hiếm (đói, chuối) cũng chắc là từ người dùng muốn gõ.
+        return best.takeIf { it.weight >= DOMINANCE * runnerUp }
+    }
+
+    /**
      * [candidate] (đã bỏ dấu thanh) có đúng các dấu phụ của [typed]: không thêm, không bớt, không đổi (dâù → dầu chứ
      * không đầu, lôị → lội chứ không lợi). Riêng uơ → ươ: Telex/VNI dễ để sót móc của u (đuợc → được).
      */
@@ -2360,6 +2558,92 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         candidate == typed || candidate == typed.replace("uơ", "ươ")
 
     private enum class Match { TONELESS, STRIPPED, EXACT }
+
+    private class Candidate(val word: String, val weight: Double)
+
+    /**
+     * Ứng viên cách [typed] một lỗi gõ trong [dict], trọng số giảm dần. [capitalized]: chữ gõ viết hoa chữ đầu. Lúc chốt
+     * từ, [autocorrect] cần đúng danh sách [suggest] vừa tính cho chữ đó: giữ lại kết quả gần nhất thay vì sinh lại
+     * hơn nghìn phép sửa.
+     */
+    private fun corrections(typed: String, prev: String?, dict: Dictionary, capitalized: Boolean): List<Candidate> {
+        val key = CorrectionKey(typed, prev, dict, capitalized, inputs())
+        lastCorrections?.let { (oldKey, result) -> if (key.inputs.revision != null && oldKey == key) return result }
+        return computeCorrections(typed, prev, dict, capitalized).also { lastCorrections = key to it }
+    }
+
+    private fun computeCorrections(typed: String, prev: String?, dict: Dictionary, capitalized: Boolean): List<Candidate> {
+        val prevId = prev?.let(dict::idOf) ?: -1
+        // Sinh lỗi gõ từ dạng kiểu cũ như từ điển: hoàa (kiểu mới) → hòaa → hòa; xoá chữ a cuối của hoàa thì ra hoàn.
+        val source = oldStyleVariant(typed)
+        val typedKey = Toneless.key(source)
+        val typedTone = Toneless.toneOf(source)
+        val best = HashMap<String, Double>()
+        for (edit in Edits.distanceOne(source, dict.alphabet)) {
+            if (dropsMark(edit)) continue
+            // Tên riêng số nhiều (Bostons) không phải sở hữu thiếu dấu nháy (Boston's).
+            if (capitalized && edit.apostropheInsertion && edit.text.endsWith("'s") && source.endsWith("s")) continue
+            val text = if (mayBeNewStyle(edit.text)) canonical(edit.text) else edit.text
+            val id = dict.idOf(text)
+            if (id < 0 || isBlocked(text)) continue
+            // Chỉ khác dấu (khong → không) thì chỉ gợi ý, không bao giờ tự sửa.
+            if (Toneless.key(text) == typedKey) continue
+            // Dấu thanh người dùng đã gõ là chủ ý: kái → cái được, kái → khi thì không.
+            if (typedTone != null && Toneless.toneOf(text) != typedTone) continue
+            var weight = dict.approxCount(id)
+            if (edit.adjacentSubstitution) weight *= ADJACENT_BONUS
+            // Đảo hai chữ (wnat → want), thiếu dấu nháy (youre → you're) và viết k thay c (kái → cái) hay gặp hơn
+            // gõ sai hẳn một chữ.
+            if (edit.transposition) weight *= TRANSPOSE_BONUS
+            if (edit.apostropheInsertion) weight *= APOSTROPHE_BONUS
+            if (edit.sameSound && dict === vietnamese) weight *= SAME_SOUND_BONUS
+            if (prevId >= 0) weight *= 1.0 + dict.bigramScore(prevId, id) / BIGRAM_DIVISOR
+            if (weight > (best[text] ?: 0.0)) best[text] = weight
+        }
+        return best.map { Candidate(it.key, it.value) }.sortedWith(compareByDescending<Candidate> { it.weight }.thenBy { it.word })
+    }
+
+    /**
+     * Dấu phụ đã gõ (â ă ê ô ơ ư đ) là chủ ý như dấu thanh: không xoá, không thay bằng chữ khác. Chỉ cho đổi sang chữ
+     * cùng phím cùng dấu phụ khác (ô ↔ ơ, â ↔ ă) hoặc cùng chữ khác dấu thanh.
+     */
+    private fun dropsMark(edit: Edit): Boolean {
+        val removed = edit.removed?.let { Toneless.stripTones(it.toString())[0] } ?: return false
+        if (removed !in MARKED) return false
+        val added = edit.added?.let { Toneless.stripTones(it.toString())[0] } ?: return true
+        return !isSameKeyMark(removed, added)
+    }
+
+    private fun isSameKeyMark(typed: Char, other: Char): Boolean =
+        typed == other || SIBLING_MARKS.any { typed in it && other in it }
+
+    /** Có thể là dấu đặt kiểu mới: oà, oé, uỳ... Chỉ những chữ này mới cần đổi về kiểu cũ trước khi tra từ điển. */
+    private fun mayBeNewStyle(text: String): Boolean {
+        for (i in 1 until text.length) {
+            val base = NEW_STYLE_TONED[text[i]] ?: continue
+            if ((base == 'y' && text[i - 1] == 'u') || (base != 'y' && text[i - 1] == 'o')) return true
+        }
+        return false
+    }
+
+    /**
+     * [typed] gõ kiểu mới mà thừa một chữ (hoàa, khoẻe, thuỷy, tuỳy) không phải âm tiết nên không đổi kiểu được: dời
+     * dấu từ a, e (sau o) hay y (sau u) lên o, u khi sau đó là hết chữ hoặc chính chữ ấy gõ lặp. Có phụ âm cuối (hoàn)
+     * thì kiểu cũ cũng đặt dấu như thế, giữ nguyên; qu + y (quý) là âm đệm nên cũng giữ nguyên.
+     */
+    private fun oldStyleVariant(typed: String): String {
+        for (i in 1 until typed.length) {
+            val base = NEW_STYLE_TONED[typed[i]] ?: continue
+            val glide = typed[i - 1]
+            if (!(base == 'y' && glide == 'u') && !(base != 'y' && glide == 'o')) continue
+            if (i >= 2 && (typed[i - 2] in VOWELS || typed[i - 2] == 'q')) continue
+            if (i + 1 < typed.length && typed[i + 1] != base) continue
+            val tone = Toneless.toneOf(typed[i].toString()) ?: continue
+            val toned = Normalizer.normalize("$glide$tone", Normalizer.Form.NFC)
+            return typed.substring(0, i - 1) + toned + base + typed.substring(i + 1)
+        }
+        return typed
+    }
 
     private fun predictNext(prev: String?, learned: Learned, dictionaries: List<Dictionary>): List<Suggestion> {
         if (prev == null) return emptyList()
@@ -2400,6 +2684,19 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
     private fun dictionaries(language: Language, includeEnglish: Boolean): List<Dictionary> = when (language) {
         Language.VI -> listOfNotNull(vietnamese, english.takeIf { includeEnglish })
         Language.EN -> listOfNotNull(english)
+    }
+
+    /**
+     * [typed] là một từ có thật, chỉ có thể thiếu dấu: hoc (học) trong từ điển đang dùng; link, team ở tiếng Anh khi gõ
+     * tiếng Việt; Anh, Linh ở tiếng Việt khi gõ tiếng Anh. Xét chéo ngôn ngữ chỉ khi chữ gõ toàn ASCII.
+     */
+    private fun isKnownWord(typed: String, typedKey: String, language: Language, dictionaries: List<Dictionary>): Boolean {
+        if (dictionaries.any { it.hasTonelessKey(typedKey) }) return true
+        if (typed.any { it >= '\u0080' }) return false
+        return when (language) {
+            Language.VI -> (english?.idOf(typed) ?: -1) >= 0
+            Language.EN -> vietnamese?.hasTonelessKey(typedKey) == true
+        }
     }
 
     /**
@@ -2468,6 +2765,21 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
     // Thanh gợi ý tính gần nhất (luồng chính), để autocorrect lúc chốt từ không tính lại.
     private var lastStrip: LastStrip? = null
 
+    private data class CorrectionKey(
+        val typed: String,
+        val prev: String?,
+        val dict: Dictionary,
+        val capitalized: Boolean,
+        val inputs: Inputs,
+    )
+
+    private var lastCorrections: Pair<CorrectionKey, List<Candidate>>? = null
+
+    /** Dạng lưu trong từ điển: dấu đặt kiểu cũ. */
+    private fun canonical(word: String): String = VietnameseText.withToneStyle(word, newStyle = false)
+
+    private fun styled(word: String): String = if (newToneStyle) VietnameseText.withToneStyle(word, newStyle = true) else word
+
     /** Mỗi từ (dạng chuẩn) một mục, giữ điểm cao nhất trong các nguồn (từ điển VI, EN, dữ liệu người dùng). */
     private inner class Pool(private val exactBonus: Double) {
         private val best = HashMap<String, Suggestion>()
@@ -2501,9 +2813,37 @@ class Suggester(var user: UserStore = InMemoryUserStore()) {
         const val USER_BASE = 0.4
         const val EXACT_BONUS = 0.2
         const val ACCENTED_DOMINANCE = 2.0
+        const val MIN_CORRECT_LENGTH = 3
+        const val MAX_CORRECT_LENGTH = 20
+        const val MIN_CORRECTION_COUNT = 300.0
+        const val DOMINANCE = 4.0
+        const val ADJACENT_BONUS = 2.0
+        const val TRANSPOSE_BONUS = 6.0
+        const val APOSTROPHE_BONUS = 50.0
+        const val SAME_SOUND_BONUS = 4.0
+        const val BIGRAM_DIVISOR = 128.0
+        const val CORRECTIONS_SHOWN = 2
+        const val CORRECTION_FACTOR = 0.9
+        const val CORRECTION_FACTOR_WITH_COMPLETIONS = 0.5
+
+        // Cao hơn mọi điểm từ điển (tần suất + bigram + dữ liệu học đều dưới 10).
+        const val NAME_SCORE = 10.0
 
         // Lớn hơn chênh lệch tần suất (0..1): từ cùng dấu thanh với chữ gõ sai chỗ dấu đứng trước từ khác dấu thanh.
         const val SAME_TONE_BONUS = 1.0
+
+        const val MARKED = "âăêôơưđ"
+        val SIBLING_MARKS = listOf("ôơ", "âă")
+        const val VOWELS = "aăâeêioôơuưy"
+
+        /** Chữ a, e, y có dấu thanh → chữ gốc: chỗ kiểu mới đặt dấu trong oa, oe, uy. */
+        val NEW_STYLE_TONED: Map<Char, Char> = "áàảãạéèẻẽẹýỳỷỹỵ".associateWith { Toneless.key(it.toString())[0] }
+
+        // Chữ tiếng Anh thân mật hay gõ tắt: đúng ý người gõ, không phải lỗi (pls → plus, hehe → here).
+        val EN_SLANG = setOf(
+            "pls", "plz", "hehe", "haha", "hows", "lol", "lmao", "omg", "btw", "idk", "imo", "tbh", "thx", "brb",
+            "gonna", "wanna", "gotta", "kinda", "yep", "yup", "nope", "nah", "hmm", "ugh", "cuz", "tho",
+        )
     }
 }
 ```
@@ -2770,7 +3110,7 @@ internal object Edits {
             }
         }
         for (i in 0..word.length) {
-            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == '\'', added = c)
+            for (c in alphabet) out += Edit(word.substring(0, i) + c + word.substring(i), false, apostropheInsertion = c == Apostrophes.STRAIGHT, added = c)
         }
         return out
     }
@@ -3171,6 +3511,14 @@ class ShortcutExpanderTest {
         assertNull(custom.expand("hn", "hn", InputMethod.TELEX))
         assertEquals("không", custom.expand("ko", "ko", InputMethod.TELEX))
     }
+
+    // Kiểu dấu đổi sau khi đặt chữ tắt (hoà ↔ hòa, thuỷ ↔ thủy): chữ tắt vẫn bung.
+    @Test
+    fun keysMatchAcrossToneStyles() {
+        assertEquals("hoà bình", ShortcutExpander(mapOf("hoà" to "hoà bình")).expand("hòa", "hoaf", null))
+        assertEquals("hoà bình", ShortcutExpander(mapOf("hòa" to "hoà bình")).expand("hoà", "hoaf", null))
+        assertEquals("thuỷ thủ", ShortcutExpander(mapOf("thủy" to "thuỷ thủ")).expand("Thuỷ", "thuyr", null)?.lowercase())
+    }
 }
 ```
 
@@ -3203,7 +3551,7 @@ class ShortcutExpander(shortcuts: Map<String, String> = DEFAULTS) {
     }
 
     fun update(shortcuts: Map<String, String>) {
-        exact = shortcuts.mapKeys { it.key.lowercase(Locale.ROOT) }
+        exact = shortcuts.mapKeys { canonical(it.key) }
         // Chỉ bỏ qua khác biệt đ/d, không bỏ dấu khác: chữ tắt "cà" mà bung cả "ca" thì người dùng không gõ "ca" được.
         // Hai chữ tắt chỉ khác đ/d (dc, đc) thì chữ tắt viết bằng d được ưu tiên.
         stroked = buildMap {
@@ -3215,7 +3563,7 @@ class ShortcutExpander(shortcuts: Map<String, String> = DEFAULTS) {
     /** Cụm từ thay cho từ vừa chốt [visible] (gõ bằng phím [rawKeys] theo [method]; null khi không gõ tiếng Việt), hoặc null. */
     fun expand(visible: String, rawKeys: String, method: InputMethod?): String? {
         if (visible.isEmpty()) return null
-        val shown = visible.lowercase(Locale.ROOT)
+        val shown = canonical(visible)
         val raw = rawKeys.lowercase(Locale.ROOT)
         val expansion = exact[shown]
             ?: exact[raw]
@@ -3226,6 +3574,9 @@ class ShortcutExpander(shortcuts: Map<String, String> = DEFAULTS) {
     }
 
     private fun unstroke(word: String) = word.replace('đ', 'd')
+
+    // Đưa cả chữ tắt và chữ gõ về kiểu dấu cũ như từ điển: đổi kiểu dấu (hoà ↔ hòa) sau khi đặt chữ tắt vẫn khớp.
+    private fun canonical(word: String) = VietnameseText.withToneStyle(word.lowercase(Locale.ROOT), newStyle = false)
 
     private fun encodedFor(method: InputMethod): Map<String, String> = encoded.getOrPut(method) {
         exact.mapKeys { VietnameseText.encodeKeys(it.key, method).lowercase(Locale.ROOT) }
@@ -5038,6 +5389,8 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import vn.projectb.suggest.ShortcutExpander
 
 @Entity(tableName = "learned_unigram")
 data class LearnedUnigram(@PrimaryKey val word: String, val uses: Int)
@@ -5062,6 +5415,17 @@ abstract class KeyboardDatabase : RoomDatabase() {
     abstract fun learning(): LearningDao
 
     abstract fun shortcuts(): ShortcutDao
+
+    companion object {
+        /** Lần đầu tạo CSDL thì chép danh sách gõ tắt mặc định; từ đó người dùng sửa, xoá tuỳ ý. */
+        val seedDefaults = object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                ShortcutExpander.DEFAULTS.forEach { (abbreviation, expansion) ->
+                    db.execSQL("INSERT INTO shortcut(abbreviation, expansion) VALUES(?, ?)", arrayOf(abbreviation, expansion))
+                }
+            }
+        }
+    }
 }
 ```
 
@@ -6178,32 +6542,33 @@ import kotlin.test.assertTrue
 /** Các test của InputController dựa vào FakeEditor cư xử như InputConnection thật ở những chỗ dễ sai này. */
 class FakeEditorTest {
     @Test
-    fun refusedComposingRegionLeavesNothingComposing() {
-        val editor = FakeEditor("viêt").apply { acceptsComposingRegion = false }
-        assertFalse(editor.setComposingRegion(0, 4))
+    fun refusedRecomposeLeavesTextAndNothingComposing() {
+        val editor = FakeEditor("viêt").apply { acceptsRecompose = false }
+        assertFalse(editor.recomposeBeforeCursor(4, "viêt"))
         assertEquals("", editor.composing)
-        // Ô nhập không nhận vùng soạn nên setComposing chèn ở con trỏ chứ không thay từ cũ.
+        // Không có vùng soạn nên setComposing chèn ở con trỏ chứ không thay từ cũ.
         editor.setComposing("việt")
         assertEquals("viêtviệt", editor.text)
     }
 
     @Test
-    fun acceptedComposingRegionIsReplacedBySetComposing() {
-        val editor = FakeEditor("viêt")
-        assertTrue(editor.setComposingRegion(0, 4))
+    fun recomposeWorksAtRealCursorEvenWhenPositionIsStale() {
+        val editor = FakeEditor("viet nam ", positionKnown = true)
+        editor.moveCursorUnreported(4)
+        assertEquals(9, editor.cursorPosition())
+        assertTrue(editor.recomposeBeforeCursor(4, "viet"))
+        assertEquals("viet", editor.composing)
         editor.setComposing("việt")
-        assertEquals("việt", editor.text)
+        assertEquals("việt nam ", editor.text)
     }
 
     @Test
-    fun composingRegionIsNormalisedLikeBaseInputConnection() {
-        val editor = FakeEditor("xin chao")
-        editor.setComposingRegion(8, 4)
+    fun recomposeCanDropTrailingSpace() {
+        val editor = FakeEditor("xin chao ")
+        assertTrue(editor.recomposeBeforeCursor(5, "chao"))
+        assertEquals("xin chao", editor.text)
         assertEquals("chao", editor.composing)
-        editor.setComposingRegion(-3, 99)
-        assertEquals("xin chao", editor.composing)
-        editor.setComposingRegion(2, 2)
-        assertEquals("", editor.composing)
+        assertFailsWith<IllegalStateException> { editor.recomposeBeforeCursor(4, "chao") }
     }
 
     @Test
@@ -6592,6 +6957,57 @@ class InputControllerSuggestionTest {
         assertEquals("kh", editor.composing)
         assertEquals(emptyList(), shown.last())
         assertEquals(2, errors.size)
+    }
+
+    // Mẩu sau dấu nháy (t của don't) hay sau số (x của a1x) không phải từ đứng riêng: chỉ hiện chính chữ đó, không học.
+    @Test
+    fun fragmentShowsOnlyTypedChipAndIsNotLearnedOnPick() {
+        typeAll("don't")
+        assertEquals(listOf("t"), latest)
+        controller.onSuggestionPicked(shown.last().single())
+        assertEquals("don't ", editor.text)
+        assertEquals(0, user.unigramCount("t"))
+        assertEquals(0, user.unigramCount("don't"))
+
+        val digits = FakeEditor()
+        val other = InputController(VietnameseEngine(), digits, suggester).apply {
+            flags = SuggestionFlags(suggestions = true, learning = true)
+            suggestionListener = SuggestionListener { shown += it }
+        }
+        "a1x".forEach { other.onCharacter(it.toString()) }
+        assertEquals(listOf("x"), latest)
+    }
+
+    // Enter gửi tin: từ cuối vẫn được học (kèm từ đứng trước), nhưng không tự sửa, không bung gõ tắt.
+    @Test
+    fun enterLearnsLastWordWithoutChangingIt() {
+        typeAll("xin chaof")
+        controller.onEnter()
+        assertEquals("xin chào", editor.text)
+        assertEquals(1, user.unigramCount("chào"))
+        assertEquals(1, user.bigramCount("xin", "chào"))
+
+        val plain = FakeEditor()
+        val literal = InputController(VietnameseEngine(), plain, suggester).apply {
+            flags = SuggestionFlags(autocorrect = true, shortcuts = true, learning = true)
+        }
+        "ko".forEach { literal.onCharacter(it.toString()) }
+        literal.onEnter()
+        assertEquals("ko", plain.text)
+        assertEquals(1, plain.enterCount)
+    }
+
+    @Test
+    fun enterDoesNotLearnWhenLearningOffOrFragment() {
+        controller.flags = SuggestionFlags(suggestions = true)
+        typeAll("chaof")
+        controller.onEnter()
+        assertEquals(0, user.unigramCount("chào"))
+
+        controller.flags = SuggestionFlags(suggestions = true, learning = true)
+        typeAll("a1x")
+        controller.onEnter()
+        assertEquals(0, user.unigramCount("x"))
     }
 }
 ```
@@ -7954,11 +8370,148 @@ class InputControllerReopenTest {
     }
 
     @Test
+    fun emojiBeforeWordDoesNotGlueToIt() {
+        // ❤️ ☺️ ✌️ kết thúc bằng bộ chọn biến thể U+FE0F, 1️⃣ #️⃣ bằng dấu bao keycap U+20E3.
+        for (emoji in listOf("❤️", "☺️", "✌️", "1️⃣", "#️⃣")) {
+            val typed = FakeEditor(emoji, positionKnown = true)
+            controllerFor(typed, SuggestionFlags(shortcuts = true, learning = true)).typeAll("ko ")
+            assertEquals("${emoji}không ", typed.text, "sau $emoji")
+            assertEquals(1, user.unigramCount("không"), "sau $emoji")
+            user.clearLearned()
+
+            val reopened = FakeEditor("${emoji}chao", positionKnown = true)
+            controllerFor(reopened).typeAll("f")
+            assertEquals("${emoji}chào", reopened.text, "sau $emoji")
+            assertEquals("chào", reopened.composing, "sau $emoji")
+        }
+    }
+
+    @Test
+    fun variationSelectorOrEnclosingMarkAfterLetterStillGlues() {
+        for (mark in listOf("︎", "⃝")) {
+            val editor = FakeEditor("a$mark", positionKnown = true)
+            controllerFor(editor, SuggestionFlags(shortcuts = true)).typeAll("ko ")
+            assertEquals("a${mark}ko ", editor.text)
+        }
+    }
+
+    @Test
+    fun pickBeforePunctuationAddsNoSpace() {
+        for (next in listOf(".", ",", "!", "?", ";", ":", ")", "]", "}", "”", "»", "…")) {
+            val editor = FakeEditor("xin chao$next ban", positionKnown = true).apply { moveCursor(8) }
+            val controller = controllerFor(editor, SuggestionFlags(suggestions = true))
+            controller.typeAll("f")
+            assertEquals("chào", editor.composing, "trước '$next'")
+            controller.onSuggestionPicked(Suggestion("chào", SuggestionKind.TYPED, 1.0))
+            assertEquals("xin chào$next ban", editor.text, "trước '$next'")
+            // Không có dấu cách tự thêm nên dấu cách gõ sau đó không bị nuốt.
+            controller.typeAll(" ")
+            assertEquals("xin chào $next ban", editor.text, "trước '$next'")
+        }
+    }
+
+    @Test
+    fun pickBeforeLineBreakThenTypingStartsNewWord() {
+        val editor = FakeEditor("xin chao\nban", positionKnown = true).apply { moveCursor(8) }
+        val controller = controllerFor(editor, SuggestionFlags(suggestions = true))
+        controller.typeAll("f")
+        controller.onSuggestionPicked(Suggestion("chào", SuggestionKind.TYPED, 1.0))
+        controller.typeAll("ban")
+        assertEquals("xin chào ban\nban", editor.text)
+        assertEquals("ban", editor.composing)
+    }
+
+    @Test
+    fun pickBeforeLineBreakThenEnterLeavesNoTrailingSpace() {
+        val editor = FakeEditor("xin chao\nban", positionKnown = true).apply { moveCursor(8) }
+        val controller = controllerFor(editor, SuggestionFlags(suggestions = true))
+        controller.typeAll("f")
+        controller.onSuggestionPicked(Suggestion("chào", SuggestionKind.TYPED, 1.0))
+        controller.onEnter()
+        assertEquals("xin chào\nban", editor.text)
+        assertEquals(1, editor.enterCount)
+    }
+
+    @Test
+    fun pickBeforeStraightQuoteKeepsSpace() {
+        // Dấu nháy thẳng có thể là nháy mở: giữ dấu cách như trước chữ thường.
+        val editor = FakeEditor("noi chao\"", positionKnown = true).apply { moveCursor(8) }
+        val controller = controllerFor(editor, SuggestionFlags(suggestions = true))
+        controller.typeAll("f")
+        controller.onSuggestionPicked(Suggestion("chào", SuggestionKind.TYPED, 1.0))
+        assertEquals("noi chào \"", editor.text)
+    }
+
+    @Test
+    fun ellipsisAfterPickGoesBeforeTheSpace() {
+        val editor = FakeEditor(positionKnown = true)
+        val controller = controllerFor(editor, SuggestionFlags(suggestions = true))
+        controller.onSuggestionPicked(Suggestion("không", SuggestionKind.COMPLETION, 1.0))
+        controller.typeAll("…")
+        assertEquals("không… ", editor.text)
+    }
+
+    @Test
+    fun steppingOverSpaceIsOneEdit() {
+        val editor = FakeEditor("xin chao ban", positionKnown = true).apply { moveCursor(8) }
+        val controller = controllerFor(editor, SuggestionFlags(suggestions = true))
+        controller.typeAll("f")
+        editor.visible.clear()
+        controller.onSuggestionPicked(Suggestion("chào", SuggestionKind.TYPED, 1.0))
+        assertEquals("xin chào ban", editor.text)
+        assertTrue(editor.visible.none { "chàoban" in it }, "app thấy ${editor.visible}")
+    }
+
+    @Test
+    fun letterAfterWordKeepsWordWhenRecomposeStopsHalfway() {
+        val editor = FakeEditor("xin chao", positionKnown = true).apply { recomposeStopsAfterDelete = true }
+        controllerFor(editor, SuggestionFlags(learning = true)).typeAll("f ")
+        assertEquals("xin chaof ", editor.text)
+        assertEquals(0, user.unigramCount("f"))
+    }
+
+    @Test
     fun noReopenWhenTextAfterCursorUnknown() {
         val editor = FakeEditor("viêt", positionKnown = true).apply { textAfterReadable = false }
         controllerFor(editor).typeAll("j")
         assertEquals("viêtj", editor.text)
         assertEquals("j", editor.composing)
+    }
+
+    // Mọi kiểu dấu nháy trong từ học như dấu nháy thẳng; chữ trong ô nhập giữ đúng kiểu người dùng gõ.
+    @Test
+    fun anyApostropheInsideWordIsLearnedAsStraight() {
+        for (a in listOf("\u2019", "\u02BC", "\u2018", "\u201B", "\u00B4", "`")) {
+            val store = InMemoryUserStore()
+            val editor = FakeEditor(positionKnown = true)
+            val controller = InputController(VietnameseEngine(), editor, Suggester(store), ShortcutExpander()).apply {
+                flags = SuggestionFlags(learning = true)
+            }
+            controller.typeAll("don${a}t ")
+            assertEquals("don${a}t ", editor.text, a)
+            assertEquals(1, store.unigramCount("don't"), a)
+            assertEquals(0, store.unigramCount("t"), a)
+        }
+    }
+
+    // Dấu nháy đứng đầu là dấu mở ngoặc kép: chữ gõ sau nó là từ mới, vẫn bung gõ tắt và được học.
+    @Test
+    fun openingQuoteDoesNotGlueNextWord() {
+        for (quote in listOf("\u2018", "'")) {
+            val editor = FakeEditor(quote, positionKnown = true)
+            controllerFor(editor, SuggestionFlags(shortcuts = true)).typeAll("ko ")
+            assertEquals("${quote}không ", editor.text, quote)
+        }
+    }
+
+    @Test
+    fun commitWithReplacementIsOneEdit() {
+        val editor = FakeEditor(positionKnown = true)
+        val controller = controllerFor(editor, SuggestionFlags(shortcuts = true))
+        controller.typeAll("ko")
+        editor.visible.clear()
+        controller.typeAll(" ")
+        assertEquals(listOf("không "), editor.visible)
     }
 }
 ```
@@ -8019,6 +8572,12 @@ interface EditorPort {
      * chứ không phải ở con trỏ, và `CursorTracker` cũng tính phần xoá như không còn vùng soạn.
      */
     fun replaceBeforeCursor(length: Int, text: String)
+
+    /**
+     * Chạy [block] như một lần sửa: ô nhập chỉ báo (và app chỉ thấy) trạng thái cuối, không thấy bước giữa.
+     * Không đọc chữ quanh con trỏ trong [block]: có ô nhập (Chromium) trả chữ cũ khi đang gộp lệnh.
+     */
+    fun batchEdit(block: () -> Unit)
 
     companion object {
         // Đủ cho cụm emoji dài nhất hay gặp (gia đình nhiều người kèm màu da).
@@ -8110,6 +8669,11 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
     var textBeforeReadable = true
     var textAfterReadable = true
 
+    /** Các trạng thái app thấy được: sau mỗi thao tác sửa nằm ngoài [batchEdit], và một lần khi [batchEdit] kết thúc. */
+    val visible = mutableListOf<String>()
+
+    private var batchDepth = 0
+
     val text: String get() = buffer.toString()
 
     val composing: String get() = if (composeStart < 0) "" else buffer.substring(composeStart, composeEnd)
@@ -8141,6 +8705,7 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
             composeStart = start
             composeEnd = start + text.length
         }
+        publish()
     }
 
     override fun finishComposing() {
@@ -8152,6 +8717,7 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         replaceComposing(text)
         composeStart = -1
         composeEnd = -1
+        publish()
     }
 
     // Như ImeEditor: luôn hỏi vùng chọn, còn chữ trước con trỏ thì chỉ đọc khi người gọi không đưa sẵn.
@@ -8160,11 +8726,13 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         if (cursor == 0) return
         buffer.deleteCharAt(cursor - 1)
         cursor--
+        publish()
     }
 
     override fun deleteAfterCursor(length: Int) {
         check(composeStart < 0) { "deleteAfterCursor khi còn vùng soạn '$composing'" }
         buffer.delete(cursor, minOf(buffer.length, cursor + length))
+        publish()
     }
 
     override fun performEnter() {
@@ -8190,12 +8758,14 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         if (recomposeStopsAfterDelete) {
             buffer.delete(start, cursor)
             cursor = start
+            publish()
             return false
         }
         buffer.replace(start, cursor, text)
         composeStart = start
         composeEnd = start + text.length
         cursor = composeEnd
+        publish()
         return true
     }
 
@@ -8204,6 +8774,21 @@ internal class FakeEditor(initial: String = "", var positionKnown: Boolean = fal
         check(composeStart < 0) { "replaceBeforeCursor khi còn vùng soạn '$composing'" }
         buffer.replace(cursor - length, cursor, text)
         cursor = cursor - length + text.length
+        publish()
+    }
+
+    override fun batchEdit(block: () -> Unit) {
+        batchDepth++
+        try {
+            block()
+        } finally {
+            batchDepth--
+            publish()
+        }
+    }
+
+    private fun publish() {
+        if (batchDepth == 0) visible += text
     }
 
     /** Thay vùng soạn (hoặc chèn ở con trỏ), đưa con trỏ về cuối chữ mới; trả về vị trí đầu chữ mới. */
@@ -8276,6 +8861,7 @@ So với Task 17: `onCharacter` gọi `startWord` khi bắt đầu từ (mở l�
 ```kotlin
 package vn.projectb.keyboard.input
 
+import vn.projectb.suggest.Apostrophes
 import vn.projectb.suggest.Language
 import vn.projectb.suggest.ShortcutExpander
 import vn.projectb.suggest.Suggester
@@ -8408,7 +8994,7 @@ class InputController(
                 val word = commitPendingWord()
                 editor.commit(text)
                 // Bộ gõ tiếng Việt không nhận dấu nháy nên don't bị cắt làm hai: nhớ phần trước để học cả từ, không học mẩu "t".
-                joined = if (word != null && c != null && c in APOSTROPHES) Joined(prefix + word + text, prev) else null
+                joined = if (word != null && c != null && Apostrophes.isApostrophe(c)) Joined(prefix + word + text, prev) else null
                 previousWord = null
                 refreshSuggestions()
             }
@@ -8455,7 +9041,7 @@ class InputController(
         // Dấu cách tự thêm sau gợi ý thành dấu cách thừa ở cuối dòng (hoặc cuối tin nhắn vừa gửi).
         if (phantomSpace && isSpace(editor.textBeforeCursor(1)?.lastOrNull())) editor.replaceBeforeCursor(1, "")
         phantomSpace = false
-        commitPending()
+        commitLiterally()
         editor.performEnter()
         previousWord = null
         joined = null
@@ -8468,33 +9054,56 @@ class InputController(
         val prefix = joined?.prefix.orEmpty()
         val prev = joined?.previous ?: previousWord
         val reopened = reopenedWord
-        val glued = fragment
-        if (isComposing) {
-            editor.setComposing(suggestion.text)
-            editor.finishComposing()
-            endWord()
-        } else {
-            editor.commit(suggestion.text)
-            joined = null
+        // Mẩu sau dấu nháy hay dính chữ trước: thanh gợi ý chỉ có chính mẩu đó, chọn nó không học gì.
+        val glued = fragment || joined != null
+        // Đọc trước khi sửa: thay từ đang soạn không đổi chữ sau con trỏ, còn đọc giữa batchEdit thì có ô nhập trả chữ cũ.
+        val next = editor.textAfterCursor(1)?.firstOrNull()
+        // Ngay sau là dấu câu, dấu đóng ngoặc/nháy: dấu cách sẽ tách từ khỏi dấu câu của nó (chào , bạn). Nháy thẳng (")
+        // có thể là nháy mở nên vẫn thêm dấu cách. Xuống dòng coi như cuối ô nhập: vẫn thêm dấu cách tự thêm, vì không có
+        // nó thì chữ gõ tiếp sẽ mở lại từ vừa chọn và dính vào đó; Enter ngay sau đó đã tự bỏ dấu cách này.
+        val spaced = next == null || (next !in SEPARATORS && next !in CLOSERS)
+        editor.batchEdit {
+            if (isComposing) {
+                editor.setComposing(suggestion.text)
+                editor.finishComposing()
+            } else {
+                editor.commit(suggestion.text)
+            }
+            // Từ ở giữa câu đã có dấu cách ngay sau: đi qua dấu cách đó thay vì chèn thêm. Xoá nó rồi ghi dấu cách mới
+            // để con trỏ nằm sau dấu cách mà không cần vị trí tuyệt đối (vị trí của tracker có thể cũ).
+            if (spaced && isSpace(next)) editor.deleteAfterCursor(1)
+            if (spaced) editor.commit(" ")
         }
-        // Từ ở giữa câu đã có dấu cách ngay sau: đi qua dấu cách đó thay vì chèn thêm. Xoá nó rồi ghi dấu cách mới để
-        // con trỏ nằm sau dấu cách mà không cần vị trí tuyệt đối (vị trí của tracker có thể cũ).
-        if (isSpace(editor.textAfterCursor(1)?.firstOrNull())) editor.deleteAfterCursor(1)
-        editor.commit(" ")
-        phantomSpace = true
+        endWord()
+        phantomSpace = spaced
         val word = prefix + suggestion.text
         if (!glued && suggestion.text != reopened) learn(prev, word)
         // Chọn chip chữ đang gõ là muốn giữ đúng chữ đó: thêm vào từ cá nhân để lần sau không bị tự sửa.
         if (suggestion.kind == SuggestionKind.TYPED && flags.learning && !glued) {
             learnable(word)?.let { guarded(Unit) { suggester.user.addPersonal(it) } }
         }
-        previousWord = learnable(word) ?: word
+        // Dấu câu ngay sau ngắt ngữ cảnh như khi chốt bằng dấu câu.
+        previousWord = if (spaced) learnable(word) ?: word else null
         refreshSuggestions()
     }
 
     /** Chốt từ đang soạn. Chữ chốt có thể khác chữ đang hiện (two hiện tươ, chốt thành two). */
     fun commitPending() {
         commitPendingWord()
+    }
+
+    /**
+     * Chốt từ đang soạn bằng Enter: giữ đúng chữ (không gõ tắt, không tự sửa) nhưng vẫn học như chốt bằng dấu cách, để
+     * từ cuối của mỗi tin nhắn không bị bỏ qua.
+     */
+    private fun commitLiterally() {
+        if (!isComposing) return
+        val join = joined
+        val prev = join?.previous ?: previousWord
+        val reopened = reopenedWord
+        val glued = fragment
+        val final = commitPendingWord() ?: return
+        if (final != reopened && !glued) learn(prev, join?.prefix.orEmpty() + final)
     }
 
     /**
@@ -8527,6 +9136,9 @@ class InputController(
         val listener = suggestionListener ?: return
         val suggestions = if (!flags.suggestions) {
             emptyList()
+        } else if (isComposing && (joined != null || fragment)) {
+            // Mẩu sau dấu nháy (t của don't) hay dính chữ trước (x của a1x): gợi ý cho riêng mẩu đó sẽ ra từ rác (don'tôi).
+            listOf(Suggestion(committedText(), SuggestionKind.TYPED, 0.0))
         } else {
             guarded(emptyList()) {
                 val includeEnglish = isVietnameseActive && engine.looksForeign
@@ -8540,10 +9152,12 @@ class InputController(
     // Chip chữ đang gõ phải là chữ dấu cách sẽ chốt (two hiện tươ nhưng chốt two), không phải chữ đang hiện.
     private fun withTypedAsCommitted(suggestions: List<Suggestion>): List<Suggestion> {
         if (!isComposing) return suggestions
-        val committed = if (plain.isNotEmpty()) plain.toString() else engine.finalWord
+        val committed = committedText()
         if (committed == composingText) return suggestions
         return suggestions.map { if (it.kind == SuggestionKind.TYPED) it.copy(text = committed) else it }.distinctBy { it.text }
     }
+
+    private fun committedText(): String = if (plain.isNotEmpty()) plain.toString() else engine.finalWord
 
     /** Chốt từ bằng dấu cách hoặc dấu câu: chỗ duy nhất áp gõ tắt, tự sửa và học từ. */
     private fun commitWord(separator: String) {
@@ -8579,9 +9193,12 @@ class InputController(
             null
         }
         val word = expansion ?: correction ?: final
-        if (word != shown) editor.setComposing(word)
-        editor.finishComposing()
-        editor.commit(separator)
+        // Một lần sửa: app không thấy bước giữa (từ đã thay mà chưa có dấu cách).
+        editor.batchEdit {
+            if (word != shown) editor.setComposing(word)
+            editor.finishComposing()
+            editor.commit(separator)
+        }
         if (word != final) {
             pendingRevert = Revert(final, word, separator, learnOriginal = correction != null, position = editor.cursorPosition())
         }
@@ -8632,7 +9249,7 @@ class InputController(
         // Mảnh sau dấu nháy đã có joined lo.
         if (joined != null) return
         val before = editor.textBeforeCursor(REOPEN_LOOKBACK) ?: return
-        if (before.isEmpty() || !joinsWord(before.codePointBefore(before.length))) return
+        if (!joinsWordBefore(before, before.length)) return
         if (allowReopen && reopenWordBefore(before)) return
         fragment = true
         previousWord = null
@@ -8645,7 +9262,24 @@ class InputController(
         if (editor.cursorPosition() == null) return false
         val word = wordAtEnd(before) ?: return false
         if (mayBeInsideWord()) return false
-        return reopen(word, before, extra = 0) == Reopen.DONE
+        val result = reopen(word, before, extra = 0)
+        if (result == Reopen.EDITOR_FAILED) restoreWordAfterFailedReopen(word, before)
+        return result == Reopen.DONE
+    }
+
+    /**
+     * Ô nhập soạn lại không chắc thành công: có thể đã xoá [word] mà chưa đặt vùng soạn, hoặc đã đặt vùng soạn mà báo
+     * lỗi. Không xử lý thì chữ gõ tiếp sẽ thay mất từ (xin chao + f thành xin f).
+     */
+    private fun restoreWordAfterFailedReopen(word: String, before: String) {
+        // Còn vùng soạn trên từ thì chốt lại, để chữ mới chèn sau từ chứ không ghi đè lên nó.
+        editor.finishComposing()
+        val now = editor.textBeforeCursor(before.length) ?: return
+        if (now == before) return
+        val rest = before.dropLast(word.length)
+        // Đọc đủ REOPEN_LOOKBACK thì phía trước còn chữ cũ lọt vào khung đọc; ít hơn là đã tới đầu ô nhập.
+        val gone = if (before.length < REOPEN_LOOKBACK) now == rest else now.endsWith(rest)
+        if (gone) editor.commit(word)
     }
 
     /** Xoá lùi dấu cách ngay sau một từ: xoá dấu cách rồi soạn tiếp từ đó. Trả về true nếu đã xoá dấu cách. */
@@ -8691,7 +9325,7 @@ class InputController(
         val word = text.substring(start)
         if (word.isEmpty() || word.length > MAX_REOPEN_LENGTH) return null
         // Dính liền số, dấu nháy hay dấu rời (chữ NFD): phần chữ cái chỉ là mẩu cuối của một từ dài hơn.
-        if (start > 0 && joinsWord(text.codePointBefore(start))) return null
+        if (joinsWordBefore(text, start)) return null
         return word
     }
 
@@ -8705,6 +9339,24 @@ class InputController(
         return after.isNotEmpty() && joinsWord(after.codePointAt(0))
     }
 
+    /** Ký tự ngay trước vị trí [end] của [text] có dính liền với chữ gõ tiếp thành một từ không. */
+    private fun joinsWordBefore(text: String, end: Int): Boolean {
+        var i = end
+        while (i > 0) {
+            val cp = text.codePointBefore(i)
+            // Bộ chọn biến thể và dấu bao thuộc về ký tự đứng trước: sau chữ cái thì là một phần của từ, còn ❤️ ✌️ 1️⃣
+            // là emoji, chữ gõ sau chúng là từ mới.
+            // Dấu nháy đứng sau chữ cái là dấu nháy trong từ (don't); đứng đầu là dấu mở ngoặc kép, chữ sau nó là từ mới.
+            if (i == end && isApostrophe(cp)) return i > 1 && Character.isLetter(text.codePointBefore(i - 1))
+            if (!isEmojiMark(cp)) return if (i == end) joinsWord(cp) else Character.isLetter(cp)
+            i -= Character.charCount(cp)
+        }
+        return false
+    }
+
+    private fun isEmojiMark(cp: Int): Boolean =
+        cp in 0xFE00..0xFE0F || cp in 0xE0100..0xE01EF || Character.getType(cp) == Character.ENCLOSING_MARK.toInt()
+
     /** Ký tự dính liền với chữ cái thành một từ: dấu cách, dấu câu thì không. */
     private fun joinsWord(cp: Int): Boolean {
         val type = Character.getType(cp)
@@ -8715,9 +9367,10 @@ class InputController(
     }
 
     // App web (Chrome) hay đổi dấu cách cuối thành NBSP để nó không bị gộp.
-    private fun isSpace(c: Char?): Boolean = c == ' ' || c == ' '
+    private fun isSpace(c: Char?): Boolean = c == ' ' || c == '\u00A0'
 
-    private fun isApostrophe(cp: Int): Boolean = cp < Character.MIN_SUPPLEMENTARY_CODE_POINT && cp.toChar() in APOSTROPHES
+    private fun isApostrophe(cp: Int): Boolean =
+        cp < Character.MIN_SUPPLEMENTARY_CODE_POINT && Apostrophes.isApostrophe(cp.toChar())
 
     private fun commitPendingWord(): String? {
         if (!isComposing) return null
@@ -8758,7 +9411,7 @@ class InputController(
     }
 
     private fun composesPlain(c: Char): Boolean =
-        !isVietnameseActive && flags.any && (c.isLetter() || (c in APOSTROPHES && plain.isNotEmpty()))
+        !isVietnameseActive && flags.any && (c.isLetter() || (Apostrophes.isApostrophe(c) && plain.isNotEmpty()))
 
     private fun learn(prev: String?, word: String) {
         if (!flags.learning) return
@@ -8771,8 +9424,8 @@ class InputController(
      * qua: chỉ học từ đơn. Dấu nháy đầu, cuối (students') là dấu câu chứ không thuộc từ.
      */
     private fun learnable(word: String): String? {
-        val trimmed = word.trim { it in APOSTROPHES }
-        return trimmed.takeIf { it.isNotEmpty() && it.all { c -> c.isLetter() || c in APOSTROPHES } }
+        val trimmed = word.trim(Apostrophes::isApostrophe)
+        return trimmed.takeIf { it.isNotEmpty() && it.all { c -> c.isLetter() || Apostrophes.isApostrophe(c) } }
     }
 
     private fun <T> guarded(fallback: T, block: () -> T): T = try {
@@ -8783,13 +9436,10 @@ class InputController(
     }
 
     private companion object {
-        const val SEPARATORS = ".,!?;:"
+        const val SEPARATORS = ".,!?;:\u2026"
 
         // Dấu đóng ngoặc, đóng nháy: gõ ngay sau gợi ý thì dính vào từ như dấu câu. Dấu mở thì giữ dấu cách trước nó.
         const val CLOSERS = ")]}\u201D\u2019\u00BB"
-
-        // Dấu nháy thẳng, dấu nháy cong (don’t) và dấu nháy dạng chữ (ʼ): đều nằm trong từ.
-        const val APOSTROPHES = "'’ʼ"
 
         // Đủ cho từ dài nhất được mở lại cộng dấu cách và từ đứng trước nó.
         const val REOPEN_LOOKBACK = 48
@@ -9012,7 +9662,8 @@ import android.text.TextUtils
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import kotlin.math.roundToInt
+import androidx.annotation.VisibleForTesting
+import vn.projectb.keyboard.R
 import vn.projectb.suggest.Suggestion
 
 /** Thanh gợi ý 3 ô phía trên bàn phím. Không có gợi ý thì để trống (thanh công cụ thuộc M2b). */
@@ -9028,7 +9679,7 @@ class SuggestionStripView(context: Context) : View(context) {
     private var pressedSlot = -1
 
     private val density = resources.displayMetrics.density
-    private val stripHeight = (40f * density).roundToInt()
+    private val stripHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
     private val padding = 8f * density
     private val palette = KeyboardPalette.of(context)
     private val labelSize = 16f * density
@@ -9040,6 +9691,9 @@ class SuggestionStripView(context: Context) : View(context) {
         color = palette.text
     }
     private val boldPaint = TextPaint(textPaint).apply { typeface = Typeface.DEFAULT_BOLD }
+
+    @get:VisibleForTesting
+    internal val labelTextSize: Float get() = textPaint.textSize
     private val fillPaint = Paint()
 
     fun setSuggestions(suggestions: List<Suggestion>) {
@@ -9187,6 +9841,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
 import android.text.InputType
@@ -9335,6 +9990,12 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
 
     override fun onWindowShown() {
         super.onWindowShown()
+        keyboardView?.refreshInsets()
+    }
+
+    // Đổi kiểu điều hướng (cử chỉ ↔ 3 nút) đổi cấu hình qua resource overlay: đọc lại chiều cao thanh điều hướng.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
         keyboardView?.refreshInsets()
     }
 
@@ -9501,11 +10162,11 @@ class ProjectBImeService : InputMethodService(), KeyboardView.Listener, Suggesti
         }
         userDataJob = scope.launch {
             if (!data.userStore.load()) {
-                Log.i(TAG, "user data load failed, will retry")
+                Log.i(TAG, "nạp dữ liệu học lỗi, sẽ thử lại")
                 learningRetry.onFailure()
                 return@launch
             }
-            Log.i(TAG, "user data loaded")
+            Log.i(TAG, "nạp dữ liệu học xong")
             userData = data
             suggester.user = data.userStore
             applyFlags(currentInputEditorInfo)
@@ -9786,7 +10447,7 @@ internal class DictionaryCache(
                 Dispatchers.IO,
                 { path -> assets.open(path) },
                 { path, e -> Log.w(TAG, "Không nạp được từ điển $path", e) },
-                { path, ms -> Log.i(TAG, "dictionary ${path.substringAfterLast('/').substringBefore('.')} loaded in $ms ms") },
+                { path, ms -> Log.i(TAG, "nạp từ điển ${path.substringAfterLast('/').substringBefore('.')} xong trong $ms ms") },
             ).also { shared = it }
         }
     }
@@ -9894,14 +10555,12 @@ private const val SHORTCUT_RETRY_MS = 5_000L
 </resources>
 ```
 
-`KeyboardView`: `private val rowHeight = resources.getDimension(R.dimen.key_row_height)`. Khoảng đệm thanh điều hướng không còn là padding lấy một lần từ listener: lấy lại khi gắn vào cửa sổ, mỗi lần đo, và mỗi lần bàn phím hiện ra (service gọi `refreshInsets()` ở `onStartInputView` và `onWindowShown`), vì bản gửi insets có thể bị lỡ lúc bàn phím ẩn (mở khoá máy, xoay, đổi kiểu điều hướng). Phần thay khối `init` cũ và `onMeasure` (import `androidx.annotation.VisibleForTesting`):
+`KeyboardView`: `private val rowHeight = resources.getDimension(R.dimen.key_row_height)`. Khoảng đệm thanh điều hướng không còn là padding lấy một lần từ listener: lấy lại khi gắn vào cửa sổ, mỗi lần đo, và mỗi lần bàn phím hiện ra (service gọi `refreshInsets()` ở `onStartInputView` và `onWindowShown`), vì bản gửi insets có thể bị lỡ lúc bàn phím ẩn (mở khoá máy, xoay, đổi kiểu điều hướng). Từ API 30 chiều cao đọc từ `WindowMetrics` hiện tại của cửa sổ IME (`NavigationBarInset`, xem Step 1c): insets cửa sổ IME gửi tới view có thể vẫn là của kiểu điều hướng cũ qua nhiều lần hiện bàn phím. Service cũng đọc lại ở `onConfigurationChanged`. Phần thay khối `init` cũ và `onMeasure` (import `androidx.annotation.VisibleForTesting`):
 
 ```kotlin
-    /** Inset thanh điều hướng hiện tại của cửa sổ, null nếu chưa gắn vào cửa sổ. */
+    /** Inset thanh điều hướng hiện tại (xem [NavigationBarInset]), null nếu chưa biết; khi đó dùng bản insets gửi tới view. */
     @VisibleForTesting
-    internal var currentNavInset: () -> Int? = {
-        ViewCompat.getRootWindowInsets(this)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom
-    }
+    internal var currentNavInset: () -> Int? = { NavigationBarInset.current(this) }
 
     private val longPress = Runnable { onLongPressTimeout() }
     private var repeatStartedAt = 0L
@@ -9958,7 +10617,7 @@ Test: `android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/ViewMetricsTes
 
 `SuggestionStripView`: cỡ chữ gợi ý tính ngoài khối `apply` của `TextPaint` (xem Task 19), thêm `@get:VisibleForTesting internal val labelTextSize: Float get() = textPaint.textSize`.
 
-Log INFO tag `ProjectBIme` để kiểm trên máy: `dictionary vi loaded in N ms`, `dictionary en loaded in N ms`, `user data loaded`, `user data load failed, will retry`.
+Log INFO tag `ProjectBIme` để kiểm trên máy: `nạp từ điển vi xong trong N ms`, `nạp từ điển en xong trong N ms`, `nạp dữ liệu học xong`, `nạp dữ liệu học lỗi, sẽ thử lại`.
 
  `SuggestionStripView`: `private val stripHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)` (import `vn.projectb.keyboard.R`).
 
@@ -9981,6 +10640,149 @@ Log INFO tag `ProjectBIme` để kiểm trên máy: `dictionary vi loaded in N m
 ```
 
 `keyboard/build.gradle.kts`: `testOptions { unitTests.isIncludeAndroidResources = true }`, `testImplementation(libs.robolectric)`, `testImplementation(libs.androidx.test.core)`. Test xem các file test liệt kê ở trên.
+
+- [ ] **Step 1c: Sửa kèm sau review cuối nhánh**
+
+Dấu nháy dùng chung (`:core:suggest`): `UserStore.normalizePrefix`, `Suggester` (tra cứu, tự sửa), `Edits`, `InputController` (ký tự trong từ, học từ) đều đưa mọi kiểu dấu nháy về dấu nháy thẳng; chữ trong ô nhập giữ nguyên. Dấu nháy đứng đầu (không sau chữ cái) là dấu mở ngoặc kép, chữ gõ sau nó là từ mới.
+
+`android/core/suggest/src/main/kotlin/vn/projectb/suggest/Apostrophes.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+/**
+ * Dấu nháy nằm trong từ (don't, rock'n'roll). Bàn phím, app và chữ dán vào dùng nhiều ký tự cho cùng một dấu nháy:
+ * ' ’ ʼ ‘ ‛ ´ `. Từ điển và dữ liệu học chỉ dùng dấu nháy thẳng, nên mọi chỗ so khớp, tra cứu, học từ đều đưa về nó.
+ * Chữ người dùng đã gõ thì giữ nguyên.
+ */
+object Apostrophes {
+    const val STRAIGHT = '\''
+
+    private const val ALL = "'\u2019\u02BC\u2018\u201B\u00B4`"
+
+    fun isApostrophe(c: Char): Boolean = c in ALL
+
+    fun normalize(text: String): String {
+        if (text.none(::isApostrophe)) return text
+        return buildString(text.length) { for (c in text) append(if (isApostrophe(c)) STRAIGHT else c) }
+    }
+}
+```
+
+`android/core/suggest/src/test/kotlin/vn/projectb/suggest/ApostrophesTest.kt`:
+
+```kotlin
+package vn.projectb.suggest
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class ApostrophesTest {
+    // ’ ʼ ‘ ‛ ´ ` : bàn phím, app và chữ dán vào dùng đủ kiểu cho cùng một dấu nháy trong từ.
+    private val variants = listOf("\u2019", "\u02BC", "\u2018", "\u201B", "\u00B4", "`")
+
+    @Test
+    fun everyVariantBecomesStraightApostrophe() {
+        for (a in variants) {
+            assertTrue(Apostrophes.isApostrophe(a[0]), a)
+            assertEquals("don't", Apostrophes.normalize("don${a}t"), a)
+        }
+        assertTrue(Apostrophes.isApostrophe(Apostrophes.STRAIGHT))
+        assertFalse(Apostrophes.isApostrophe('"'))
+        assertEquals("không", Apostrophes.normalize("không"))
+    }
+}
+```
+
+`android/keyboard/src/main/kotlin/vn/projectb/keyboard/view/NavigationBarInset.kt`:
+
+```kotlin
+package vn.projectb.keyboard.view
+
+import android.content.Context
+import android.os.Build
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.WindowMetrics
+import androidx.annotation.RequiresApi
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+
+/** Chiều cao thanh điều hướng mà bàn phím phải chừa dưới hàng phím. */
+internal object NavigationBarInset {
+    /**
+     * Từ API 30 đọc từ WindowMetrics hiện tại của cửa sổ IME (context của service là WindowContext): sau khi đổi kiểu
+     * điều hướng lúc bàn phím ẩn, insets mà cửa sổ IME gửi tới view (và rootWindowInsets) vẫn là của kiểu cũ qua nhiều
+     * lần hiện bàn phím, còn WindowMetrics thì đúng. Dưới API 30, hoặc không đọc được, dùng insets của view.
+     */
+    fun current(view: View): Int? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fromWindowMetrics(view.context)?.let { return it }
+        return ViewCompat.getRootWindowInsets(view)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun bottomOf(metrics: WindowMetrics): Int =
+        metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom
+
+    // Context không gắn với cửa sổ nào có thể bị từ chối (UnsupportedOperationException...): khi đó dùng insets của view.
+    @RequiresApi(Build.VERSION_CODES.R)
+    private fun fromWindowMetrics(context: Context): Int? = try {
+        context.getSystemService(WindowManager::class.java)?.currentWindowMetrics?.let(::bottomOf)
+    } catch (e: RuntimeException) {
+        null
+    }
+}
+```
+
+`android/keyboard/src/test/kotlin/vn/projectb/keyboard/view/NavigationBarInsetTest.kt`:
+
+```kotlin
+package vn.projectb.keyboard.view
+
+import android.content.Context
+import android.graphics.Insets
+import android.graphics.Rect
+import android.view.WindowInsets
+import android.view.WindowMetrics
+import androidx.test.core.app.ApplicationProvider
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class NavigationBarInsetTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun readsNavigationBarFromWindowMetrics() {
+        val insets = WindowInsets.Builder()
+            .setInsetsIgnoringVisibility(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, 126))
+            .build()
+        assertEquals(126, NavigationBarInset.bottomOf(WindowMetrics(Rect(0, 0, 1080, 2400), insets, 3f)))
+    }
+
+    // Từ API 30 đọc từ WindowMetrics hiện tại của cửa sổ, không từ insets đã gửi tới view (có thể là của lần trước).
+    @Test
+    fun defaultReadDoesNotDependOnViewInsets() {
+        val keyboard = KeyboardView(context)
+        assertNotNull(keyboard.currentNavInset(), "view chưa gắn vào cửa sổ vẫn phải đọc được từ WindowMetrics")
+    }
+}
+```
+
+Cũng trong lần sửa này (code ở các khối toàn file của `InputController`, `Suggester`, `ShortcutExpander`, `UserStore` đã cập nhật):
+- Mẩu sau dấu nháy (`t` của `don't` ở chế độ tiếng Việt) hay dính chữ trước (`x` của `a1x`): thanh gợi ý chỉ có chính mẩu đó, chọn nó không học.
+- Enter học từ cuối (kèm từ đứng trước) nhưng giữ đúng chữ: không gõ tắt, không tự sửa. Nút Gửi của app đi qua `commitAsShown` thì không học.
+- Chốt từ có thay chữ (gõ tắt, tự sửa) là một `batchEdit`.
+- `ShortcutExpander` so chữ tắt và chữ gõ ở kiểu dấu cũ, nên đổi kiểu dấu không làm chữ tắt `hoà`/`hòa` mất tác dụng.
+- Ký tự vô hình trong mã (U+0080, NBSP, dấu kết hợp) viết bằng escape `\u`.
 
 - [ ] **Step 2: Build và chạy toàn bộ test**
 

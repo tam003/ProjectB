@@ -1,7 +1,7 @@
 # Bàn phím tiếng Việt cho Android + kho sticker/GIF/theme riêng — Thiết kế
 
 - Ngày: 2026-12-03
-- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím) đã cài đặt trên nhánh `feat/m1-keyboard`
+- Trạng thái: đã duyệt thiết kế; M1 (bộ gõ và bàn phím) đã cài đặt trên nhánh `feat/m1-keyboard`; M2a (gợi ý từ, tự sửa, gõ tắt, học từ) đã xong trên nhánh `feat/m2a-suggestions`; tiếp theo là M2b
 - Phạm vi: app Android (bàn phím + app cài đặt) và module `keyboard` trong tam003
 
 ## 1. Mục tiêu
@@ -55,11 +55,11 @@ Dùng `InputConnectionCompat.commitContent` với URI của FileProvider, chọn
 - **Hiển thị:** từ đang gõ là composing text. Có tuỳ chọn chế độ thay chữ trực tiếp cho các ô nhập xử lý composing kém.
 - **Đầu ra:** Unicode NFC.
 
-**Giao diện công khai:** `VietnameseEngine(config)` giữ một từ đang soạn (`composing`). `accepts(c)` cho biết phím có thuộc từ không (nếu không, IME chốt từ rồi gõ thẳng phím), `type(c)` và `backspace()` trả về chữ đang soạn, `finishWord()` trả về chữ cần ghi vào ô nhập rồi bắt đầu từ mới, `reset()` bỏ từ. `EngineConfig` gồm kiểu gõ (`method`), kiểu đặt dấu (`newToneStyle`), bật/tắt khôi phục khi sai chính tả (`restoreInvalid`) và các tuỳ chọn Telex (`telexWAsU`, `telexBrackets`).
+**Giao diện công khai:** `VietnameseEngine(config)` giữ một từ đang soạn (`composing`). `accepts(c)` cho biết phím có thuộc từ không (nếu không, IME chốt từ rồi gõ thẳng phím), `type(c)` và `backspace()` trả về chữ đang soạn, `finishWord()` trả về chữ cần ghi vào ô nhập rồi bắt đầu từ mới, `finalWord` cho biết chữ đó mà không chốt, `reset()` bỏ từ. `restore(word)` dựng lại trạng thái soạn từ một từ đã chốt (để mở lại từ trước con trỏ), `rawKeys` là các phím đã gõ của từ đang soạn (để so chữ tắt), `looksForeign` báo từ đang soạn không phải tiếng Việt (để gợi ý thêm từ tiếng Anh). `EngineConfig` gồm kiểu gõ (`method`), kiểu đặt dấu (`newToneStyle`), bật/tắt khôi phục khi sai chính tả (`restoreInvalid`) và các tuỳ chọn Telex (`telexWAsU`, `telexBrackets`).
 
 ## 4. Gợi ý từ (`:core:suggest`)
 
-- **Từ điển:** VI (âm tiết, từ ghép, tần suất, bigram) và EN (danh sách từ theo tần suất) lấy từ nguồn mở có giấy phép tương thích. Nguồn cụ thể chốt trong kế hoạch M2. Dữ liệu được dựng thành trie nhị phân lúc build và đóng gói trong `assets`.
+- **Từ điển:** VI (âm tiết, từ ghép, tần suất, bigram) và EN (danh sách từ theo tần suất) lấy từ nguồn mở có giấy phép tương thích. Nguồn cụ thể chốt trong kế hoạch M2. Dữ liệu được dựng lúc build thành file nhị phân (mảng từ đã sắp xếp kèm chỉ mục, tra tiền tố bằng tìm kiếm nhị phân) và đóng gói trong `assets`.
 - **Gợi ý:** khớp tiền tố có dấu, khớp không dấu (`khong` gợi ý `không`, `khống`), đoán từ tiếp theo bằng bigram sau dấu cách.
 - **Tự sửa:** chỉ khi gõ dấu cách và độ tin cậy cao (ví dụ khoảng cách chỉnh sửa bằng 1 và tần suất vượt trội). Bấm xoá lùi ngay sau đó thì hoàn tác.
 - **Học từ người dùng:** đếm unigram/bigram trong Room. Có nút xoá dữ liệu học và từ điển cá nhân (thêm, xoá từ).
@@ -200,7 +200,7 @@ Trả lỗi theo `ApiResponse` của tam003, thông báo bằng tiếng Việt. 
 
 - `:core:vietnamese`: viết test trước (TDD), bảng test lớn cho Telex/VNI/VIQR, cả hai kiểu đặt dấu, xoá lùi, bỏ dấu tự do, danh sách từ tiếng Anh phải được giữ nguyên.
 - `:core:suggest`: test thứ tự gợi ý, benchmark dưới 5ms.
-- `:core:data`: test Room. `:keyboard`: logic (con trỏ, xoá lùi, chính sách theo ô nhập) tách qua `EditorPort`/`CursorTracker` để test trên JVM thuần; không dùng Robolectric. `InputMethodService` kiểm trên emulator. Roborazzi chụp ảnh giao diện theo theme để sau.
+- `:core:data`: test Room. `:keyboard`: logic (con trỏ, xoá lùi, chính sách theo ô nhập) tách qua `EditorPort`/`CursorTracker` để test trên JVM thuần; Robolectric dùng cho test service (không rò service đã huỷ) và kích thước view (cỡ chữ theo dp, chiều cao khi xoay ngang, khoảng đệm thanh điều hướng). Hành vi gõ trong `InputMethodService` kiểm trên emulator. Roborazzi chụp ảnh giao diện theo theme để sau.
 - Thủ công trên emulator: Zalo, Messenger, Chrome (composing, `commitContent`).
 - Server: `tsx --test` cho hàm thuần (kiểm tra `.kbtheme`, chuyển đổi dữ liệu nhà cung cấp GIF), test controller, Playwright cho trang quản trị.
 
