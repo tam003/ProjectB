@@ -1,5 +1,6 @@
 package vn.projectb.app
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
@@ -53,6 +54,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -62,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -152,9 +155,12 @@ fun ThemesScreen(
     fun nameOf(id: String): String =
         customThemes.firstOrNull { it.id == id }?.name ?: BuiltInThemes.find(id)?.name ?: "Mặc định (theo máy)"
 
-    // Đọc latestSlot từ State tại thời điểm bấm để LazyVerticalGrid không giữ nhầm khe Sáng/Tối cũ khi tối ưu recomposition.
+    // Chụp giá trị latestSlot trên luồng chính trước khi vào lambda DataStore (chạy trên IO) để không đọc snapshot từ luồng nền.
     val onPick: (String) -> Unit = remember(editor) {
-        { id -> editor.update { it.withThemeSelection(id, latestSlot) } }
+        { id ->
+            val slot = latestSlot
+            editor.update { it.withThemeSelection(id, slot) }
+        }
     }
 
     Scaffold(
@@ -162,7 +168,13 @@ fun ThemesScreen(
             TopAppBar(
                 title = { Text("Chủ đề") },
                 actions = {
-                    TextButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) { Text("Nhập") }
+                    TextButton(onClick = {
+                        try {
+                            importLauncher.launch(arrayOf("*/*"))
+                        } catch (_: ActivityNotFoundException) {
+                            scope.launch { snackbar.showSnackbar("Thiết bị không có trình chọn tệp") }
+                        }
+                    }) { Text("Nhập") }
                     IconButton(onClick = onOpenTry) { Icon(AppIcons.keyboard, contentDescription = "Gõ thử") }
                 },
             )
@@ -194,8 +206,17 @@ fun ThemesScreen(
             if (customThemes.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SectionHeader("Của tôi") }
                 items(customThemes, key = { it.id }) { entity ->
-                    val resolved = remember(entity.id, entity.updatedAt, systemDark) {
-                        ThemeResolver.resolveById(context, entity.id, systemDark, themeRepo, customThemes)
+                    val initialResolved = remember(entity.id, entity.isDark, entity.name) {
+                        ResolvedKeyboardTheme.fromSpec(
+                            entity.id,
+                            (if (entity.isDark) BuiltInThemes.DARK_SPEC else BuiltInThemes.LIGHT_SPEC).copy(name = entity.name),
+                        )
+                    }
+                    // Đọc theme.json và kiểm tra tệp nền ngoài luồng chính để cuộn lưới không bị khựng.
+                    val resolved by produceState(initialResolved, entity.id, entity.updatedAt, systemDark) {
+                        value = withContext(Dispatchers.IO) {
+                            ThemeResolver.resolveById(context, entity.id, systemDark, themeRepo, customThemes)
+                        }
                     }
                     ThemeGridCard(
                         id = entity.id,
@@ -278,7 +299,12 @@ fun ThemesScreen(
                 TextButton(onClick = {
                     exportTarget = null
                     pendingSaveId = target.id
-                    saveFileLauncher.launch(ThemeShareHelper.suggestedFileName(target.name))
+                    try {
+                        saveFileLauncher.launch(ThemeShareHelper.suggestedFileName(target.name))
+                    } catch (_: ActivityNotFoundException) {
+                        pendingSaveId = null
+                        scope.launch { snackbar.showSnackbar("Thiết bị không có trình lưu tệp") }
+                    }
                 }) { Text("Lưu vào máy") }
             },
             confirmButton = {
@@ -410,6 +436,9 @@ private fun ThemeGridCard(
         else -> null
     }
 
+    val density = LocalDensity.current.density
+    val cardDrawable = remember(resolved, density, thumb) { ThemeCardDrawable(resolved, density, thumb) }
+
     OutlinedCard(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
         border = BorderStroke(if (badge != null) 2.dp else 1.dp, if (badge != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
@@ -418,7 +447,7 @@ private fun ThemeGridCard(
             Box(Modifier.fillMaxWidth().height(92.dp).padding(6.dp)) {
                 AndroidView(
                     factory = { ctx -> ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_XY } },
-                    update = { iv -> iv.setImageDrawable(ThemeCardDrawable(resolved, iv.resources.displayMetrics.density, thumb)) },
+                    update = { iv -> if (iv.drawable !== cardDrawable) iv.setImageDrawable(cardDrawable) },
                     // Gỡ drawable khi thẻ rời cây hiển thị để tránh giữ tham chiếu bitmap sau khi cuộn qua.
                     onRelease = { iv -> iv.setImageDrawable(null) },
                     modifier = Modifier.fillMaxSize(),

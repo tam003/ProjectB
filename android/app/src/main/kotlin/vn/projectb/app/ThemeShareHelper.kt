@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import androidx.core.content.FileProvider
 import java.io.File
@@ -37,8 +38,8 @@ object ThemeShareHelper {
         themeName: String,
         export: suspend (OutputStream) -> Boolean,
     ): Boolean {
-        // Tạo thư mục và ghi tệp tạm ngoài luồng chính để không làm khựng giao diện.
-        val file = withContext(Dispatchers.IO) {
+        // Tạo thư mục, ghi tệp tạm và lấy FileProvider URI (gồm canonical path) ngoài luồng chính.
+        val prepared = withContext(Dispatchers.IO) {
             val dir = File(context.cacheDir, "themes")
             if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return@withContext null
             val target = File(dir, suggestedFileName(themeName))
@@ -51,15 +52,16 @@ object ThemeShareHelper {
                 // Dọn tệp dở dang cả khi export trả false lẫn khi coroutine bị huỷ giữa chừng.
                 if (!ok) target.delete()
             }
-            if (ok) target else null
+            if (!ok) return@withContext null
+            val uri = try {
+                FileProvider.getUriForFile(context, "${context.packageName}.media", target)
+            } catch (_: IllegalArgumentException) {
+                target.delete()
+                return@withContext null
+            }
+            target to uri
         } ?: return false
-
-        val uri = try {
-            FileProvider.getUriForFile(context, "${context.packageName}.media", file)
-        } catch (_: IllegalArgumentException) {
-            withContext(Dispatchers.IO) { file.delete() }
-            return false
-        }
+        val (file, uri) = prepared
 
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/octet-stream"
@@ -71,8 +73,8 @@ object ThemeShareHelper {
         }
         val chooser = Intent.createChooser(send, "Chia sẻ chủ đề").apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            // Cho phép gọi từ non-Activity Context (như test) mà không văng AndroidRuntimeException.
-            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // Mở chuỗi ContextWrapper để phân biệt đúng Activity với Application/Service context trước khi gắn NEW_TASK.
+            if (findActivity(context) == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
             context.startActivity(chooser)
@@ -81,6 +83,13 @@ object ThemeShareHelper {
             withContext(Dispatchers.IO) { file.delete() }
             false
         }
+    }
+
+    private tailrec fun findActivity(context: Context?): Activity? = when (context) {
+        null -> null
+        is Activity -> context
+        is ContextWrapper -> findActivity(context.baseContext)
+        else -> null
     }
 
     fun cleanShareCache(context: Context, nowMs: Long = System.currentTimeMillis()) {

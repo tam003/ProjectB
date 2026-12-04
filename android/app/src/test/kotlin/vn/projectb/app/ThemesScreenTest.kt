@@ -1,8 +1,10 @@
 package vn.projectb.app
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.XmlResourceParser
@@ -36,6 +38,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -351,16 +354,93 @@ class ThemesScreenTest {
             assertEquals("${context.packageName}.media", streamUri.authority)
             assertTrue((inner.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
             assertNotNull(inner.clipData)
+            assertFalse(TestFileProviderShadow.lastUriOnMainThread)
+
+            // ContextWrapper bọc Activity phải nhận ra Activity gốc và không gắn FLAG_ACTIVITY_NEW_TASK.
+            val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+            val wrappedActivity = ContextWrapper(activity)
+            assertTrue(
+                ThemeShareHelper.shareKbTheme(wrappedActivity, "Gói bọc") { out ->
+                    KbThemeArchive.write(BuiltInThemes.LIGHT_SPEC.copy(name = "Gói bọc"), null, out)
+                    true
+                },
+            )
+            val fromActivity = shadowOf(context as Application).nextStartedActivity
+            assertNotNull(fromActivity)
+            assertEquals(0, fromActivity.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+
+            // ContextWrapper bọc Application không phải Activity nên vẫn gắn FLAG_ACTIVITY_NEW_TASK.
+            val wrappedApp = ContextWrapper(context)
+            assertTrue(
+                ThemeShareHelper.shareKbTheme(wrappedApp, "Gói app") { out ->
+                    KbThemeArchive.write(BuiltInThemes.LIGHT_SPEC.copy(name = "Gói app"), null, out)
+                    true
+                },
+            )
+            val fromApp = shadowOf(context as Application).nextStartedActivity
+            assertNotNull(fromApp)
+            assertTrue((fromApp.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
         }
+    }
+
+    @Test
+    fun importAndSaveLaunchersHandleActivityNotFound() {
+        val repo = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        runBlocking { userData.themes.saveNew(BuiltInThemes.LIGHT_SPEC.copy(name = "Chủ đề mẫu")) }
+
+        val registryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    throw ActivityNotFoundException("Không có trình chọn tệp")
+                }
+            }
+        }
+
+        compose.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                    val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+                    val customs by userData.themes.themes.collectAsState(initial = emptyList())
+                    val editor = rememberSettingsEditor(repo)
+                    ThemesScreen(
+                        settings = settings,
+                        customThemes = customs,
+                        themeRepo = userData.themes,
+                        editor = editor,
+                        onOpenTry = {},
+                        onOpenEditor = { _, _, _ -> },
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText("Nhập").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Thiết bị không có trình chọn tệp").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Của tôi").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Tuỳ chọn cho Chủ đề mẫu").performClick()
+        compose.onNodeWithText("Xuất .kbtheme").performClick()
+        compose.onNodeWithText("Lưu vào máy").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Thiết bị không có trình lưu tệp").fetchSemanticsNodes().isNotEmpty() }
     }
 
     // Shadow giống :keyboard để tránh lỗi belongsToRoot dấu '/' của FileProvider 1.15.0 khi chạy Robolectric trên Windows.
     @Implements(FileProvider::class)
     class TestFileProviderShadow {
         companion object {
+            @Volatile
+            var lastUriOnMainThread: Boolean = true
+
             @JvmStatic
             @Implementation
             fun getUriForFile(context: Context, authority: String, file: File): Uri {
+                lastUriOnMainThread = Looper.myLooper() == Looper.getMainLooper()
                 val info = context.packageManager.resolveContentProvider(authority, PackageManager.GET_META_DATA)
                     ?: throw IllegalArgumentException("Couldn't find meta-data for provider with authority $authority")
                 val parser = info.loadXmlMetaData(context.packageManager, "android.support.FILE_PROVIDER_PATHS")
