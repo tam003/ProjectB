@@ -1,9 +1,12 @@
 package vn.projectb.app
 
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,10 +20,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -29,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +56,7 @@ import vn.projectb.vietnamese.InputMethod
 
 private const val TAG = "SetupScreen"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SetupScreen(
     step: SetupStep,
@@ -67,12 +74,13 @@ fun SetupScreen(
     var passwordText by rememberSaveable { mutableStateOf("") }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
 
-    fun update(transform: (KeyboardSettings) -> KeyboardSettings) {
+    fun update(onFailure: () -> Unit = {}, transform: (KeyboardSettings) -> KeyboardSettings) {
         scope.launch {
             try {
                 repository.update(transform)
             } catch (e: IOException) {
                 Log.w(TAG, "Không lưu được cài đặt", e)
+                onFailure()
             }
         }
     }
@@ -135,6 +143,71 @@ fun SetupScreen(
                 SwitchRow("Gõ tắt (ko → không), chỉ khi gõ tiếng Việt", settings.shortcutsEnabled) { v -> update { it.copy(shortcutsEnabled = v) } }
                 OutlinedButton(onClick = onOpenShortcuts, modifier = Modifier.fillMaxWidth()) { Text("Sửa danh sách gõ tắt") }
                 OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Xoá dữ liệu đã học") }
+
+                // Thanh trượt đổi giá trị liên tục khi kéo: chỉ lưu khi thả tay, khỏi ghi DataStore hàng chục lần.
+                var longPressDraft by remember(settings.longPressMs) { mutableFloatStateOf(settings.longPressMs.toFloat()) }
+                Text("Phím và cử chỉ", style = MaterialTheme.typography.titleMedium)
+                Text("Thời gian nhấn giữ: ${longPressLabel(snapLongPress(longPressDraft))}")
+                Slider(
+                    value = longPressDraft,
+                    onValueChange = { longPressDraft = it },
+                    onValueChangeFinished = {
+                        update(onFailure = { longPressDraft = settings.longPressMs.toFloat() }) {
+                            it.copy(longPressMs = snapLongPress(longPressDraft))
+                        }
+                    },
+                    valueRange = KeyboardSettings.MIN_LONG_PRESS_MS.toFloat()..KeyboardSettings.MAX_LONG_PRESS_MS.toFloat(),
+                    // 200..800 bước 50 là 12 khoảng, tức 11 nấc ở giữa.
+                    steps = (KeyboardSettings.MAX_LONG_PRESS_MS - KeyboardSettings.MIN_LONG_PRESS_MS) / LONG_PRESS_STEP_MS - 1,
+                )
+                SwitchRow("Hiện số và ký hiệu ở góc phím", settings.showKeyHints) { v -> update { it.copy(showKeyHints = v) } }
+                Text(
+                    "Vuốt trên phím cách để dời con trỏ, vuốt sang trái từ phím xoá để xoá từng từ, giữ phím cách để đổi bàn phím.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+
+                Text("Bộ nhớ tạm", style = MaterialTheme.typography.titleMedium)
+                SwitchRow("Lưu chữ đã chép", settings.clipboardEnabled) { v -> update { it.copy(clipboardEnabled = v) } }
+                if (settings.clipboardEnabled) {
+                    Text("Giữ tối đa")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KeyboardSettings.CLIPBOARD_SIZES.forEach { size ->
+                            FilterChip(
+                                selected = settings.clipboardMaxItems == size,
+                                onClick = { update { it.copy(clipboardMaxItems = size) } },
+                                label = { Text("$size mục") },
+                            )
+                        }
+                    }
+                    Text("Tự xoá mục chưa ghim sau")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KeyboardSettings.CLIPBOARD_EXPIRY_MINUTES.forEach { minutes ->
+                            FilterChip(
+                                selected = settings.clipboardExpiryMinutes == minutes,
+                                onClick = { update { it.copy(clipboardExpiryMinutes = minutes) } },
+                                label = { Text(expiryLabel(minutes)) },
+                            )
+                        }
+                    }
+                    Text(
+                        "Không lưu chữ chép từ ô mật khẩu, ô ẩn danh và chữ app đánh dấu nhạy cảm (mã OTP, mật khẩu).",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            try {
+                                userData.clipboard.clearUnpinned()
+                                snackbarHost.showSnackbar("Đã xoá bộ nhớ tạm (giữ mục đã ghim)")
+                            } catch (e: SQLiteException) {
+                                Log.w(TAG, "Không xoá được bộ nhớ tạm", e)
+                                snackbarHost.showSnackbar("Không xoá được, thử lại sau")
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Xoá bộ nhớ tạm") }
             }
 
             OutlinedTextField(
