@@ -122,6 +122,23 @@ class KbThemeArchiveTest {
         assertIs<KbThemeReadResult.Error>(KbThemeArchive.read(ByteArrayInputStream(selfImgZip)))
     }
 
+    @Test
+    fun rejectsZipWithInvalidUtf8EntryName() {
+        val placeholder = "z9q7"
+        val raw = buildZip(
+            placeholder to "x".toByteArray(),
+            KbThemeArchive.THEME_JSON to ThemeSpec().encode().toByteArray(),
+        )
+        val rawText = raw.toString(Charsets.ISO_8859_1)
+        val idx = rawText.indexOf(placeholder)
+        assertTrue(idx >= 0)
+        // Byte UTF-8 không hợp lệ ở tên tệp trong header cục bộ khiến ZipInputStream ném IllegalArgumentException.
+        byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0xFD.toByte(), 0xFC.toByte()).copyInto(raw, idx)
+
+        val result = assertIs<KbThemeReadResult.Error>(KbThemeArchive.read(ByteArrayInputStream(raw)))
+        assertEquals("File không phải gói .kbtheme hợp lệ", result.reason)
+    }
+
     private fun buildDuplicateNameZip(name: String, data: ByteArray): ByteArray {
         val placeholder = "X" + name.drop(1)
         val raw = buildZip(name to data, placeholder to data)

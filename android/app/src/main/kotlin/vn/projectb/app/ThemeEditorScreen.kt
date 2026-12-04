@@ -63,6 +63,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,11 +80,16 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import vn.projectb.data.BuiltInThemes
+import vn.projectb.data.KbThemeArchive
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.ThemeBackgroundSpec
 import vn.projectb.data.ThemeBackgroundType
@@ -108,11 +115,25 @@ import vn.projectb.keyboard.view.PopupOverlayView
 
 private const val TAG = "ThemeEditorScreen"
 
+// Dọn file ảnh nháp trên IO độc lập để không bị huỷ dở khi màn hình đóng và huỷ rememberCoroutineScope.
+private val tempFileCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+private fun deleteTempFileAsync(path: String) {
+    tempFileCleanupScope.launch {
+        File(path).delete()
+    }
+}
+
 private enum class PreviewMode(val label: String) {
     ALPHABET("Chữ"),
     SYMBOLS("Ký hiệu"),
     POPUP("Popup"),
 }
+
+private val PreviewModeSaver = Saver<PreviewMode, String>(
+    save = { it.name },
+    restore = { name -> PreviewMode.entries.firstOrNull { it.name == name } ?: PreviewMode.ALPHABET },
+)
 
 private data class ColorTarget(
     val title: String,
@@ -148,7 +169,10 @@ fun ThemeEditorScreen(
         editId,
         fromId,
     ) {
-        if (editId == null && fromId == null) return@produceState
+        if (editId == null && fromId == null) {
+            value = BuiltInThemes.LIGHT_SPEC.copy(name = ThemeSpec.DEFAULT_NAME) to null
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
             when {
                 editId != null -> ThemeResolver.editableSpecFor(context, editId, systemDark, themeRepo)
@@ -214,27 +238,32 @@ private fun ThemeEditorContent(
     val systemDark = isSystemInDarkTheme()
     val editingExisting = editId != null
 
-    var draft by remember(editId, fromId, originalSpec) { mutableStateOf(originalSpec) }
-    var newBgBytes by remember(editId, fromId, originalSpec) { mutableStateOf<ByteArray?>(null) }
-    var bgRemoved by remember(editId, fromId, originalSpec) { mutableStateOf(false) }
+    var draftJson by rememberSaveable(editId, fromId, originalSpec) { mutableStateOf(originalSpec.encodeRaw()) }
+    val draft = remember(draftJson, originalSpec) { ThemeSpec.decodeRaw(draftJson) ?: originalSpec }
+    fun updateDraft(next: ThemeSpec) {
+        draftJson = next.encodeRaw()
+    }
+    var tempBgPath by rememberSaveable(editId, fromId, originalSpec) { mutableStateOf<String?>(null) }
     var cropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewBlurredBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var tabIndex by remember { mutableIntStateOf(0) }
-    var previewMode by remember { mutableStateOf(PreviewMode.ALPHABET) }
+    var tabIndex by rememberSaveable(editId, fromId) { mutableIntStateOf(0) }
+    var previewMode by rememberSaveable(editId, fromId, stateSaver = PreviewModeSaver) { mutableStateOf(PreviewMode.ALPHABET) }
     var colorTarget by remember { mutableStateOf<ColorTarget?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
 
-    val hasChanges = draft != originalSpec || newBgBytes != null || bgRemoved
+    val hasChanges = draft != originalSpec || tempBgPath != null
     val latestTargetSlot by rememberUpdatedState(slot ?: if (systemDark) ThemeSlot.DARK else ThemeSlot.LIGHT)
 
-    // Giải mã bitmap thô (từ ảnh mới cắt hoặc ảnh có sẵn của theme nguồn) ngoài luồng chính.
-    LaunchedEffect(newBgBytes, originalBgFile, bgRemoved) {
+    // Giải mã bitmap thô (từ file nháp mới cắt hoặc ảnh có sẵn của theme nguồn) ngoài luồng chính.
+    LaunchedEffect(tempBgPath, originalBgFile) {
+        val pathSnapshot = tempBgPath
+        val origSnapshot = originalBgFile
         val decoded = withContext(Dispatchers.IO) {
             when {
-                newBgBytes != null -> BitmapFactory.decodeByteArray(newBgBytes, 0, newBgBytes!!.size)
-                !bgRemoved && originalBgFile?.isFile == true -> BitmapFactory.decodeFile(originalBgFile.path)
+                pathSnapshot != null -> BitmapFactory.decodeFile(pathSnapshot)
+                origSnapshot?.isFile == true -> BitmapFactory.decodeFile(origSnapshot.path)
                 else -> null
             }
         }
@@ -244,16 +273,11 @@ private fun ThemeEditorContent(
     // Tạo bản làm mờ mỗi khi blurRadius hoặc ảnh nguồn thay đổi.
     LaunchedEffect(previewRawBitmap, draft.background.blurRadius) {
         val raw = previewRawBitmap
+        val blurRadius = draft.background.blurRadius
         previewBlurredBitmap = if (raw == null || raw.isRecycled) {
             null
         } else {
-            withContext(Dispatchers.Default) { StackBlur.blurBitmap(raw, draft.background.blurRadius) }
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            cropBitmap?.recycle()
+            withContext(Dispatchers.Default) { StackBlur.blurBitmap(raw, blurRadius) }
         }
     }
 
@@ -263,7 +287,6 @@ private fun ThemeEditorContent(
             val bmp = withContext(Dispatchers.IO) { ThemeImageCodec.decodePreviewBitmap(context.contentResolver, uri) }
             withContext(Dispatchers.Main.immediate) {
                 if (bmp != null) {
-                    cropBitmap?.recycle()
                     cropBitmap = bmp
                 } else {
                     snackbar.showSnackbar("Không đọc được ảnh đã chọn")
@@ -300,39 +323,37 @@ private fun ThemeEditorContent(
                     TextButton(
                         enabled = !saving,
                         onClick = {
-                            // Chụp trạng thái bản nháp và slot mục tiêu trên luồng chính trước khi đẩy công việc sang IO/DataStore.
+                            // Chụp trạng thái bản nháp, đường dẫn ảnh nháp và slot mục tiêu trên luồng chính trước khi vào Dispatchers.IO.
                             val specSnapshot = draft
-                            val bytesSnapshot = newBgBytes
-                            val removedSnapshot = bgRemoved
+                            val tempPathSnapshot = tempBgPath
                             val targetSlotSnapshot = latestTargetSlot
                             saving = true
                             scope.launch {
                                 try {
                                     val savedId = withContext(Dispatchers.IO) {
-                                        if (editId != null) {
+                                        val id = if (editId != null) {
                                             val bgChange = when {
-                                                specSnapshot.background.type != ThemeBackgroundType.IMAGE || removedSnapshot ->
+                                                specSnapshot.background.type != ThemeBackgroundType.IMAGE ->
                                                     ThemeRepository.BackgroundChange.Clear
-                                                bytesSnapshot != null -> ThemeRepository.BackgroundChange.Replace(bytesSnapshot)
+                                                tempPathSnapshot != null ->
+                                                    ThemeRepository.BackgroundChange.Replace(File(tempPathSnapshot).readBytes())
                                                 else -> ThemeRepository.BackgroundChange.Keep
                                             }
                                             themeRepo.update(editId, specSnapshot, bgChange)?.id
                                         } else {
                                             val bytes = when {
                                                 specSnapshot.background.type != ThemeBackgroundType.IMAGE -> null
-                                                bytesSnapshot != null -> bytesSnapshot
-                                                !removedSnapshot && originalBgFile?.isFile == true ->
-                                                    try {
-                                                        originalBgFile.readBytes()
-                                                    } catch (_: IOException) {
-                                                        null
-                                                    }
+                                                tempPathSnapshot != null -> File(tempPathSnapshot).readBytes()
+                                                originalBgFile != null -> originalBgFile.readBytes()
                                                 else -> null
                                             }
                                             themeRepo.saveNew(specSnapshot, bytes).id
                                         }
+                                        tempPathSnapshot?.let { File(it).delete() }
+                                        id
                                     }
                                     withContext(Dispatchers.Main.immediate) {
+                                        tempBgPath = null
                                         if (savedId != null) {
                                             editor.update { it.withThemeSelection(savedId, targetSlotSnapshot) }
                                         }
@@ -383,7 +404,7 @@ private fun ThemeEditorContent(
                     0 -> BackgroundTab(
                         spec = draft,
                         hasImage = previewRawBitmap != null,
-                        onUpdate = { draft = it },
+                        onUpdate = ::updateDraft,
                         onPickImage = {
                             try {
                                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -395,23 +416,23 @@ private fun ThemeEditorContent(
                             previewRawBitmap?.takeUnless { it.isRecycled }?.let { raw ->
                                 val copy = raw.copy(Bitmap.Config.ARGB_8888, false)
                                 if (copy != null) {
-                                    cropBitmap?.recycle()
                                     cropBitmap = copy
                                 }
                             }
                         },
                         onPickColor = { colorTarget = it },
                     )
-                    1 -> KeyStyleTab(spec = draft, onUpdate = { draft = it }, onPickColor = { colorTarget = it })
-                    2 -> TextFontTab(spec = draft, onUpdate = { draft = it }, onPickColor = { colorTarget = it })
+                    1 -> KeyStyleTab(spec = draft, onUpdate = ::updateDraft, onPickColor = { colorTarget = it })
+                    2 -> TextFontTab(spec = draft, onUpdate = ::updateDraft, onPickColor = { colorTarget = it })
                     3 -> GeneralTab(
                         spec = draft,
                         canReset = editingExisting,
-                        onUpdate = { draft = it },
+                        onUpdate = ::updateDraft,
                         onReset = {
-                            draft = originalSpec
-                            newBgBytes = null
-                            bgRemoved = false
+                            val pathToDelete = tempBgPath
+                            draftJson = originalSpec.encodeRaw()
+                            tempBgPath = null
+                            if (pathToDelete != null) deleteTempFileAsync(pathToDelete)
                         },
                     )
                 }
@@ -427,30 +448,54 @@ private fun ThemeEditorContent(
             contrastAgainstHex = target.contrastAgainstHex,
             onDismiss = { colorTarget = null },
             onConfirm = { hex ->
-                draft = target.apply(draft, hex)
+                updateDraft(target.apply(draft, hex))
                 colorTarget = null
             },
         )
     }
 
     cropBitmap?.let { bmp ->
+        // Chỉ recycle bitmap sau khi ImageCropDialog đã rời cây Compose để tránh Canvas vẽ phải bitmap đã giải phóng.
+        DisposableEffect(bmp) {
+            onDispose {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
         ImageCropDialog(
             bitmap = bmp,
-            onDismiss = {
-                bmp.recycle()
-                cropBitmap = null
-            },
+            onDismiss = { cropBitmap = null },
             onConfirm = { bytes ->
-                bmp.recycle()
+                val prevPath = tempBgPath
+                val cacheDir = context.applicationContext.cacheDir
                 cropBitmap = null
-                newBgBytes = bytes
-                bgRemoved = false
-                draft = draft.copy(
-                    background = draft.background.copy(
-                        type = ThemeBackgroundType.IMAGE,
-                        imageFile = "background.webp",
-                    ),
-                )
+                scope.launch {
+                    val file = File(cacheDir, "editor-draft-${UUID.randomUUID()}.webp")
+                    try {
+                        withContext(Dispatchers.IO) {
+                            file.writeBytes(bytes)
+                        }
+                    } catch (t: Throwable) {
+                        withContext(NonCancellable + Dispatchers.IO) { file.delete() }
+                        if (t is IOException) {
+                            Log.w(TAG, "Không lưu được ảnh tạm trình sửa theme", t)
+                            snackbar.showSnackbar("Không lưu được ảnh đã cắt")
+                            return@launch
+                        }
+                        throw t
+                    }
+                    tempBgPath = file.path
+                    updateDraft(
+                        draft.copy(
+                            background = draft.background.copy(
+                                type = ThemeBackgroundType.IMAGE,
+                                imageFile = KbThemeArchive.BACKGROUND_WEBP,
+                            ),
+                        ),
+                    )
+                    if (prevPath != null && prevPath != file.path) {
+                        deleteTempFileAsync(prevPath)
+                    }
+                }
             },
         )
     }
@@ -463,7 +508,10 @@ private fun ThemeEditorContent(
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Ở lại") } },
             confirmButton = {
                 TextButton(onClick = {
+                    val pathToDelete = tempBgPath
+                    tempBgPath = null
                     confirmDiscard = false
+                    if (pathToDelete != null) deleteTempFileAsync(pathToDelete)
                     onDone()
                 }) { Text("Bỏ thay đổi") }
             },

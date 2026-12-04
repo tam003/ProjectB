@@ -21,12 +21,16 @@ import vn.projectb.data.ThemeFont
 import vn.projectb.keyboard.input.ShiftState
 import vn.projectb.keyboard.layout.LayoutRepository
 import vn.projectb.keyboard.media.ThumbnailCache
+import vn.projectb.keyboard.theme.BackgroundBitmapCache
 import vn.projectb.keyboard.theme.FontCatalog
+import vn.projectb.keyboard.theme.KeyboardBackgroundDrawable
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -114,6 +118,44 @@ class KeyboardViewThemeTest {
             assertTrue(bgRatio >= 1.3, "$name: tỉ lệ tương phản với nền $bgRatio")
             val topBarRatio = ThemeColor.contrastRatio(theme.divider, theme.topBarBg)
             assertTrue(topBarRatio >= 1.3, "$name: tỉ lệ tương phản với topBarBg $topBarRatio")
+        }
+    }
+
+    @Test
+    fun setThemeDetachesPreviousBackgroundCallbackAndClearsPreviewOnNonImage() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+        val view = KeyboardView(context)
+        val layout = LayoutRepository(context.assets).get("qwerty")
+        view.setState(KeyboardView.State(layout, uppercase = false, ShiftState.Mode.OFF, "Tiếng Việt", "↵"))
+        view.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        view.layout(0, 0, 800, view.measuredHeight)
+
+        val ownBgField = KeyboardView::class.java.getDeclaredField("ownBackground").apply { isAccessible = true }
+        val loadedBmpField = KeyboardBackgroundDrawable::class.java.getDeclaredField("loadedBitmap").apply { isAccessible = true }
+        val initialBg = ownBgField.get(view) as KeyboardBackgroundDrawable
+        assertSame(view, initialBg.callback)
+
+        val preview = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
+        try {
+            val imageSpec = BuiltInThemes.DARK_SPEC.copy(
+                background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, imageFile = null),
+            )
+            val imageTheme = ResolvedKeyboardTheme.fromSpec("draft", imageSpec, hasPreviewBitmap = true)
+            view.setTheme(imageTheme, backgroundCache = cache, previewBitmap = preview)
+
+            val replacedBg = ownBgField.get(view) as KeyboardBackgroundDrawable
+            assertNull(initialBg.callback)
+            assertSame(view, replacedBg.callback)
+            assertSame(preview, loadedBmpField.get(replacedBg))
+
+            // Đổi sang nền đặc nhưng vẫn truyền previewBitmap cũ: phải xoá bitmap xem trước thay vì giữ lại.
+            val solidTheme = ResolvedKeyboardTheme.fromSpec(BuiltInThemes.ID_LIGHT, BuiltInThemes.LIGHT_SPEC)
+            view.setTheme(solidTheme, previewBitmap = preview)
+            assertNull(loadedBmpField.get(replacedBg))
+        } finally {
+            preview.recycle()
+            scope.cancel()
         }
     }
 }

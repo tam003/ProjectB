@@ -95,20 +95,26 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
-        setTheme(theme)
+        applyThemeVisuals(theme)
     }
 
     @SuppressLint("NotifyDataSetChanged")
     fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        if (newTheme == theme) return
         theme = newTheme
-        setBackgroundColor(newTheme.panelScrim)
-        titleView.setTextColor(newTheme.text)
-        message.setTextColor(newTheme.text)
-        for (btn in listOf(clearButton, alphabetButton, backspaceButton)) {
-            btn.setTextColor(newTheme.functionText)
-            btn.setBackgroundColor(newTheme.effectiveFunctionKeyFill)
-        }
+        applyThemeVisuals(newTheme)
         adapter.notifyDataSetChanged()
+    }
+
+    // Tách khỏi setTheme để init tô màu ban đầu còn setTheme bỏ qua được lần gán trùng, tránh rebind danh sách vô ích.
+    private fun applyThemeVisuals(t: ResolvedKeyboardTheme) {
+        setBackgroundColor(t.panelScrim)
+        titleView.setTextColor(t.text)
+        message.setTextColor(t.text)
+        for (btn in listOf(clearButton, alphabetButton, backspaceButton)) {
+            btn.setTextColor(t.functionText)
+            btn.setBackgroundColor(t.effectiveFunctionKeyFill)
+        }
     }
 
     fun setItems(items: List<ClipboardItem>) {

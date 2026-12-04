@@ -139,4 +139,15 @@ class ThemeSpecTest {
         ).sanitized()
         assertEquals(ThemeKeySpec.DEFAULT_BORDER_WIDTH_DP, nanBorder.key.borderWidthDp)
     }
+
+    @Test
+    fun encodeRawAndDecodeRawPreserveUnsanitizedDraftState() {
+        val draft = ThemeSpec(
+            name = "",
+            background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, imageFile = null),
+        )
+        val decoded = ThemeSpec.decodeRaw(draft.encodeRaw())
+        assertEquals(draft, decoded)
+        assertNull(ThemeSpec.decodeRaw("{invalid"))
+    }
 }

@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.view.View
 import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -249,5 +250,25 @@ class ThemePanelViewTest {
             drawable.alpha = 220
             drawable.draw(canvas)
         }
+    }
+
+    @Test
+    fun setThemeWithIdenticalThemeDoesNotNotifyAdapter() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val cache = BackgroundBitmapCache(scope, io = Dispatchers.Unconfined, main = Dispatchers.Unconfined)
+        val panel = ThemePanelView(context, cache)
+        var changedCount = 0
+        panel.grid.adapter!!.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onChanged() {
+                changedCount++
+            }
+        })
+
+        panel.setTheme(ResolvedKeyboardTheme.default(context))
+        assertEquals(0, changedCount)
+
+        panel.setTheme(ResolvedKeyboardTheme.fromSpec(BuiltInThemes.ID_DARK, BuiltInThemes.DARK_SPEC))
+        assertEquals(1, changedCount)
+        scope.cancel()
     }
 }

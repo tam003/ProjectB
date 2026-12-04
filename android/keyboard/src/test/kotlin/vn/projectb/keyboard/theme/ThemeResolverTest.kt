@@ -209,6 +209,18 @@ class ThemeResolverTest {
         assertEquals(BuiltInThemes.ID_SYSTEM, defaultTheme.id)
     }
 
+    @Test
+    fun materialYouDarkUsesHighContrastAccentBehindFunctionText() {
+        val spec = MaterialYouColors.resolveSpec(context, isSystemDark = true, sdkInt = 34)
+        assertEquals(
+            ThemeColor.formatArgb(context.getColor(android.R.color.system_accent1_600)),
+            spec.key.accentColor,
+        )
+        val textArgb = ThemeColor.parse(spec.colors.functionText)!!
+        val accentArgb = ThemeColor.parse(spec.key.accentColor)!!
+        assertTrue(ThemeColor.contrastRatio(textArgb, accentArgb) >= 3.0)
+    }
+
     private fun sampleWebpBytes(): ByteArray {
         val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF224466.toInt()) }
         return try {

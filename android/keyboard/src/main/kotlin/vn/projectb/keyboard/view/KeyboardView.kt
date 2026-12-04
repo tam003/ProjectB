@@ -23,6 +23,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.OneHanded
+import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.keyboard.R
 import vn.projectb.keyboard.input.KeyRepeat
 import vn.projectb.keyboard.input.KeyTouchHandler
@@ -256,14 +257,17 @@ class KeyboardView(context: Context) : View(context) {
         borderPaint.strokeWidth = newTheme.borderWidthDp * density
         if (backgroundCache != null && backgroundCache !== attachedCache) {
             attachedCache = backgroundCache
+            // Gỡ callback khỏi drawable cũ trước khi thay thế để tránh job nền cũ gọi invalidate lên view.
+            ownBackground.callback = null
             ownBackground = KeyboardBackgroundDrawable(backgroundCache).apply {
                 callback = this@KeyboardView
                 setBounds(0, 0, width, height)
             }
         }
         ownBackground.setTheme(newTheme)
-        if (newTheme.background.imageFile == null) {
-            ownBackground.setPreviewBitmap(previewBitmap)
+        when {
+            newTheme.background.type != ThemeBackgroundType.IMAGE -> ownBackground.setPreviewBitmap(null)
+            newTheme.background.imageFile == null -> ownBackground.setPreviewBitmap(previewBitmap)
         }
         invalidate()
     }
@@ -327,7 +331,6 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         if (drawOwnBackground) {
-            ownBackground.setBounds(0, 0, width, height)
             ownBackground.draw(canvas)
         }
         val s = state ?: return

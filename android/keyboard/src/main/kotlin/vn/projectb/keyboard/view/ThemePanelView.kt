@@ -135,22 +135,28 @@ class ThemePanelView(
             addView(customizeButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
-        setTheme(theme)
+        applyThemeVisuals(theme)
     }
 
     @SuppressLint("NotifyDataSetChanged")
     fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        if (newTheme == theme) return
         theme = newTheme
+        applyThemeVisuals(newTheme)
+        adapter.notifyDataSetChanged()
+    }
+
+    // Tách khỏi setTheme để init tô màu ban đầu còn setTheme bỏ qua khi chủ đề không đổi, tránh vẽ lại lưới thẻ vô ích.
+    private fun applyThemeVisuals(t: ResolvedKeyboardTheme) {
         // Dùng panelScrim để chữ và thẻ xem trước vẫn rõ trên nền ảnh hoặc gradient.
-        setBackgroundColor(newTheme.panelScrim)
-        titleView.setTextColor(newTheme.text)
-        lockedNotice.setTextColor(newTheme.hint)
+        setBackgroundColor(t.panelScrim)
+        titleView.setTextColor(t.text)
+        lockedNotice.setTextColor(t.hint)
         for (btn in listOf(alphabetButton, customizeButton)) {
-            btn.setTextColor(newTheme.functionText)
-            btn.setBackgroundColor(newTheme.effectiveFunctionKeyFill)
+            btn.setTextColor(t.functionText)
+            btn.setBackgroundColor(t.effectiveFunctionKeyFill)
         }
         styleSlotButtons()
-        adapter.notifyDataSetChanged()
     }
 
     /** Đặt khe mặc định mỗi khi mở mới bảng 🎨; giữ nguyên khe người dùng đang chọn khi cài đặt tự cập nhật lại. */

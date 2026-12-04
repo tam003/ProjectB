@@ -3,11 +3,14 @@ package vn.projectb.keyboard.view
 import android.content.Context
 import android.view.View
 import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.ClipboardItem
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -92,5 +95,21 @@ class ClipboardPanelViewTest {
         panel.alphabetButton.performClick()
         panel.backspaceButton.performClick()
         assertEquals(listOf("clear", "abc", "del"), events)
+    }
+
+    @Test
+    fun setThemeWithIdenticalThemeDoesNotNotifyAdapter() {
+        var changedCount = 0
+        panel.list.adapter!!.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onChanged() {
+                changedCount++
+            }
+        })
+
+        panel.setTheme(ResolvedKeyboardTheme.default(context))
+        assertEquals(0, changedCount)
+
+        panel.setTheme(ResolvedKeyboardTheme.fromSpec(BuiltInThemes.ID_DARK, BuiltInThemes.DARK_SPEC))
+        assertEquals(1, changedCount)
     }
 }

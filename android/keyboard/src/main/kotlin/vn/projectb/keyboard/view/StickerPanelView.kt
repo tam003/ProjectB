@@ -102,21 +102,27 @@ class StickerPanelView(
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
-        setTheme(theme)
+        applyThemeVisuals(theme)
         showMessage(null)
     }
 
     @SuppressLint("NotifyDataSetChanged")
     fun setTheme(newTheme: ResolvedKeyboardTheme) {
+        if (newTheme == theme) return
         theme = newTheme
-        setBackgroundColor(newTheme.panelScrim)
-        titleView.setTextColor(newTheme.text)
-        message.setTextColor(newTheme.text)
-        for (btn in listOf(openAppButton, alphabetButton, backspaceButton)) {
-            btn.setTextColor(newTheme.functionText)
-            btn.setBackgroundColor(newTheme.effectiveFunctionKeyFill)
-        }
+        applyThemeVisuals(newTheme)
         adapter.notifyDataSetChanged()
+    }
+
+    // Tách khỏi setTheme để init tô màu ban đầu còn setTheme có thể bỏ qua khi chủ đề không đổi, tránh nạp lại GIF đang chạy.
+    private fun applyThemeVisuals(t: ResolvedKeyboardTheme) {
+        setBackgroundColor(t.panelScrim)
+        titleView.setTextColor(t.text)
+        message.setTextColor(t.text)
+        for (btn in listOf(openAppButton, alphabetButton, backspaceButton)) {
+            btn.setTextColor(t.functionText)
+            btn.setBackgroundColor(t.effectiveFunctionKeyFill)
+        }
     }
 
     /** Kho trống thì hiện lời mời mở app để nhập. */

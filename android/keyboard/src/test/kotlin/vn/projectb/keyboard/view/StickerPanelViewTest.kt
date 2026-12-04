@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -21,10 +22,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaKind
 import vn.projectb.data.MediaSource
 import vn.projectb.keyboard.media.ThumbnailCache
+import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -170,5 +173,31 @@ class StickerPanelViewTest {
         assertEquals(4, StickerPanelView.columnsFor(widthPx = 411f, density = 1f))
         assertEquals(9, StickerPanelView.columnsFor(widthPx = 891f, density = 1f))
         assertEquals(4, StickerPanelView.columnsFor(widthPx = 300f, density = 1f))
+    }
+
+    @Test
+    fun setThemeWithIdenticalThemeDoesNotNotifyAdapterOrRebindImages() {
+        png("ok-1.png")
+        panel.showItems(listOf(item(1, localPath = "ok-1.png", kind = MediaKind.STICKER, mime = "image/png")))
+        layout()
+        val cell = panel.grid.findViewHolderForAdapterPosition(0)!!.itemView as ViewGroup
+        val initialDrawable = (cell.getChildAt(0) as ImageView).drawable
+        assertNotNull(initialDrawable)
+
+        var changedCount = 0
+        panel.grid.adapter!!.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+            override fun onChanged() {
+                changedCount++
+            }
+        })
+
+        panel.setTheme(ResolvedKeyboardTheme.default(context))
+        layout()
+        assertEquals(0, changedCount)
+        assertSame(initialDrawable, (cell.getChildAt(0) as ImageView).drawable)
+
+        val darkTheme = ResolvedKeyboardTheme.fromSpec(BuiltInThemes.ID_DARK, BuiltInThemes.DARK_SPEC)
+        panel.setTheme(darkTheme)
+        assertEquals(1, changedCount)
     }
 }

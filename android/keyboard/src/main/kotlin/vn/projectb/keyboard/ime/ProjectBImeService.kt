@@ -46,6 +46,7 @@ import vn.projectb.data.MediaItem
 import vn.projectb.data.MediaStorage
 import vn.projectb.data.OneHanded
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.ThemeRepository
 import vn.projectb.data.ThemeSlot
 import vn.projectb.data.UserData
 import vn.projectb.keyboard.R
@@ -153,11 +154,25 @@ class ProjectBImeService :
     private var clipboardPanel: ClipboardPanelView? = null
     private var stickerPanel: StickerPanelView? = null
     private var themePanel: ThemePanelView? = null
-    private var contentColumn: LinearLayout? = null
+    private data class ThemePanelSnapshot(
+        val dark: Boolean,
+        val themeId: String,
+        val lightThemeId: String,
+        val darkThemeId: String,
+        val pairEnabled: Boolean,
+        val unlocked: Boolean,
+        val customThemes: List<CustomThemeEntity>,
+    )
+
     private var themeBackground: KeyboardBackgroundDrawable? = null
     private var backgroundCache: BackgroundBitmapCache? = null
     private var customThemes: List<CustomThemeEntity> = emptyList()
     private var themeJob: Job? = null
+    private var themeResolveJob: Job? = null
+    private var themeResolveGen = 0
+    private var themePanelJob: Job? = null
+    private var themePanelGen = 0
+    private var lastThemePanelSnapshot: ThemePanelSnapshot? = null
     private var currentTheme: ResolvedKeyboardTheme? = null
     private var lastSystemDark: Boolean? = null
 
@@ -213,6 +228,8 @@ class ProjectBImeService :
         stopAwaitingUnlock()
         thumbnails?.clear()
         backgroundCache?.clear()
+        themeResolveJob = null
+        themePanelJob = null
         scope.cancel()
         super.onDestroy()
     }
@@ -232,6 +249,10 @@ class ProjectBImeService :
         clipboardJob = null
         stickerJob?.cancel()
         stickerJob = null
+        themePanelJob?.cancel()
+        themePanelJob = null
+        themePanelGen++
+        lastThemePanelSnapshot = null
         val popupOverlay = PopupOverlayView(this).also { overlay = it }
         val strip = SuggestionStripView(this).also {
             it.listener = this
@@ -301,7 +322,8 @@ class ProjectBImeService :
             addView(topBar, LinearLayout.LayoutParams(match, wrap))
             addView(bodyFrame, LinearLayout.LayoutParams(match, wrap))
         }
-        contentColumn = column
+        // Đặt lại currentTheme để toàn bộ view mới tạo luôn được áp chủ đề ngay cả khi cấu hình không đổi ID.
+        currentTheme = null
         applyViewSettings()
         applyTheme()
         render()
@@ -377,6 +399,10 @@ class ProjectBImeService :
         clipboardJob = null
         stickerJob?.cancel()
         stickerJob = null
+        themePanelJob?.cancel()
+        themePanelJob = null
+        themePanelGen++
+        lastThemePanelSnapshot = null
         fieldSession++
         // Không sửa chữ: ô nhập có thể đã bỏ vùng soạn, setComposing lúc này sẽ chèn lại chữ.
         controller.commitAsShown()
@@ -735,7 +761,7 @@ class ProjectBImeService :
             view.setPadding(0, 0, 0, keyboard.navigationInset)
             val dark = lastSystemDark ?: ThemeResolver.isSystemDark(this)
             view.resetSlot(if (dark) ThemeSlot.DARK else ThemeSlot.LIGHT)
-            refreshThemePanel()
+            refreshThemePanel(force = true)
         }
         // INVISIBLE chứ không GONE: bàn phím giữ chiều cao cho thân, bảng MATCH_PARENT cao đúng bằng nó.
         keyboard.visibility = if (target == Panel.KEYBOARD) View.VISIBLE else View.INVISIBLE
@@ -915,7 +941,7 @@ class ProjectBImeService :
     override fun onOpenStickerSettings() = openAppRoute(
         route = MediaLinks.STICKERS_ROUTE,
         what = "màn hình sticker",
-        // Giữ CLEAR_TASK cho tới khi MainActivity xử lý onNewIntent ở mốc sau.
+        // Giữ CLEAR_TASK để luồng mở màn hình sticker từ bàn phím luôn bắt đầu trên task sạch của ứng dụng.
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
     )
 
@@ -993,7 +1019,31 @@ class ProjectBImeService :
 
     private fun applyTheme(isSystemDarkOverride: Boolean? = null) {
         val dark = isSystemDarkOverride ?: lastSystemDark ?: ThemeResolver.isSystemDark(this).also { lastSystemDark = it }
-        val resolved = ThemeResolver.resolve(this, settings, dark, userData?.themes, customThemes)
+        val activeId = settings.activeThemeId(dark)
+        val repo = userData?.themes
+        if (activeId.startsWith(ThemeRepository.CUSTOM_PREFIX) && repo != null) {
+            val settingsSnapshot = settings
+            val entitiesSnapshot = customThemes
+            themeResolveJob?.cancel()
+            val gen = ++themeResolveGen
+            themeResolveJob = scope.launch {
+                val resolved = withContext(Dispatchers.IO) {
+                    ThemeResolver.resolve(this@ProjectBImeService, settingsSnapshot, dark, repo, entitiesSnapshot)
+                }
+                if (gen == themeResolveGen) pushTheme(resolved)
+            }
+        } else {
+            // Giữ builtin:* và Direct Boot đồng bộ để đổi Dark Mode hoặc lúc chưa mở khoá có hiệu lực tức thì.
+            themeResolveJob?.cancel()
+            themeResolveJob = null
+            ++themeResolveGen
+            pushTheme(ThemeResolver.resolve(this, settings, dark, repo, customThemes))
+        }
+        if (panel == Panel.THEME) refreshThemePanel(force = false)
+    }
+
+    private fun pushTheme(resolved: ResolvedKeyboardTheme) {
+        if (resolved == currentTheme) return
         currentTheme = resolved
         themeBackground?.setTheme(resolved)
         keyboardView?.setTheme(resolved)
@@ -1006,33 +1056,70 @@ class ProjectBImeService :
         clipboardPanel?.setTheme(resolved)
         stickerPanel?.setTheme(resolved)
         themePanel?.setTheme(resolved)
-        if (panel == Panel.THEME) refreshThemePanel()
     }
 
-    private fun refreshThemePanel() {
+    private fun refreshThemePanel(force: Boolean = false) {
         val view = themePanel ?: return
         val dark = lastSystemDark ?: ThemeResolver.isSystemDark(this)
+        val settingsSnapshot = settings
         val repo = userData?.themes
-        val customEntries = if (repo != null) {
-            customThemes.mapNotNull { entity ->
-                val spec = repo.loadSpecFromDir(entity.dirName) ?: return@mapNotNull null
-                val bg = repo.backgroundFileFor(entity.dirName, spec.background.imageFile)
-                ThemePanelEntry(entity.id, entity.name, ResolvedKeyboardTheme.fromSpec(entity.id, spec, bg, entity.updatedAt), isCustom = true)
-            }
-        } else {
-            emptyList()
-        }
+        val customSnapshot = customThemes
+        val snapshot = ThemePanelSnapshot(
+            dark = dark,
+            themeId = settingsSnapshot.themeId,
+            lightThemeId = settingsSnapshot.lightThemeId,
+            darkThemeId = settingsSnapshot.darkThemeId,
+            pairEnabled = settingsSnapshot.themePairEnabled,
+            unlocked = repo != null,
+            customThemes = customSnapshot,
+        )
+        if (!force && snapshot == lastThemePanelSnapshot) return
+        lastThemePanelSnapshot = snapshot
+
         val builtInEntries = BuiltInThemes.all(Build.VERSION.SDK_INT).map { entry ->
             ThemePanelEntry(entry.id, entry.name, ThemeResolver.resolveById(this, entry.id, dark, null), isCustom = false)
         }
-        view.setData(
-            entries = customEntries + builtInEntries,
-            singleSelectedId = settings.themeId,
-            lightSelectedId = settings.lightThemeId,
-            darkSelectedId = settings.darkThemeId,
-            pairEnabled = settings.themePairEnabled,
-            unlocked = userData != null,
-        )
+        if (repo == null) {
+            themePanelJob?.cancel()
+            themePanelJob = null
+            ++themePanelGen
+            view.setData(
+                entries = builtInEntries,
+                singleSelectedId = settingsSnapshot.themeId,
+                lightSelectedId = settingsSnapshot.lightThemeId,
+                darkSelectedId = settingsSnapshot.darkThemeId,
+                pairEnabled = settingsSnapshot.themePairEnabled,
+                unlocked = false,
+            )
+            return
+        }
+        themePanelJob?.cancel()
+        val gen = ++themePanelGen
+        themePanelJob = scope.launch {
+            val customEntries = withContext(Dispatchers.IO) {
+                customSnapshot.mapNotNull { entity ->
+                    val spec = repo.loadSpecFromDir(entity.dirName) ?: return@mapNotNull null
+                    val bg = repo.backgroundFileFor(entity.dirName, spec.background.imageFile)
+                    ThemePanelEntry(
+                        entity.id,
+                        entity.name,
+                        ResolvedKeyboardTheme.fromSpec(entity.id, spec, bg, entity.updatedAt),
+                        isCustom = true,
+                    )
+                }
+            }
+            if (gen != themePanelGen) return@launch
+            val currentView = themePanel ?: return@launch
+            if (currentView !== view) return@launch
+            currentView.setData(
+                entries = customEntries + builtInEntries,
+                singleSelectedId = settingsSnapshot.themeId,
+                lightSelectedId = settingsSnapshot.lightThemeId,
+                darkSelectedId = settingsSnapshot.darkThemeId,
+                pairEnabled = settingsSnapshot.themePairEnabled,
+                unlocked = true,
+            )
+        }
     }
 
     private fun applyViewSettings() {
@@ -1116,7 +1203,6 @@ class ProjectBImeService :
                         applyTheme()
                     }
             }
-            applyTheme()
             // syncShortcuts thu thập Flow vô hạn từ Room: chạy coroutine riêng để không chặn observeEmoji và watchClipboard.
             scope.launch {
                 syncShortcuts(data.shortcuts.shortcuts, shortcutExpander::update) { message, e -> Log.w(TAG, message, e) }

@@ -152,6 +152,9 @@ data class ThemeSpec(
 
     fun encode(): String = json.encodeToString(sanitized())
 
+    /** Mã hoá nguyên bản bản nháp đang sửa (không sanitize để giữ nguyên chuỗi đang gõ/chế độ chưa chọn ảnh). */
+    fun encodeRaw(): String = json.encodeToString(this)
+
     companion object {
         const val CURRENT_FORMAT_VERSION = 1
         const val DEFAULT_NAME = "Chủ đề mới"
@@ -163,6 +166,14 @@ data class ThemeSpec(
             encodeDefaults = true
             coerceInputValues = true
             prettyPrint = true
+        }
+
+        fun decodeRaw(raw: String): ThemeSpec? = try {
+            json.decodeFromString<ThemeSpec>(raw)
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
         }
 
         fun parse(raw: String): ThemeSpecParseResult {

@@ -72,6 +72,9 @@ object KbThemeArchive {
             }
         } catch (_: ZipException) {
             return KbThemeReadResult.Error("File không phải gói .kbtheme hợp lệ")
+        } catch (_: IllegalArgumentException) {
+            // ZipInputStream ném IllegalArgumentException("MALFORMED") khi tên tệp trong header zip không phải UTF-8 hợp lệ.
+            return KbThemeReadResult.Error("File không phải gói .kbtheme hợp lệ")
         } catch (_: IOException) {
             return KbThemeReadResult.Error("Không đọc được file .kbtheme")
         }

@@ -337,6 +337,115 @@ class ProjectBImeServiceTest {
         }
     }
 
+    @Test
+    fun pairedModeRefreshUpdatesThemePanelSelectionWhenCurrentThemeUnchanged() {
+        val repo = SettingsRepository.get(context)
+        runBlocking {
+            repo.update { it.copy(themePairEnabled = true) }
+        }
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            val root = service.onCreateInputView() as ViewGroup
+            val lightConfig = Configuration(service.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
+            }
+            service.onConfigurationChanged(lightConfig)
+            service.onToolbarButton(ToolbarButton.THEME)
+            idle()
+
+            val panel = assertNotNull(findView(ThemePanelView::class.java, root))
+            waitUntil { panel.slotBar.visibility == View.VISIBLE }
+            panel.darkSlotButton.performClick()
+            panel.clickEntry(BuiltInThemes.ID_FOREST)
+
+            // Ở chế độ sáng, đổi darkThemeId không đổi currentTheme (vẫn là ID_LIGHT), nhưng bảng 🎨 vẫn phải cập nhật dấu chọn.
+            waitUntil {
+                panel.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY))
+                panel.layout(0, 0, 900, 1200)
+                (0 until panel.grid.childCount).any { panel.grid.getChildAt(it).contentDescription == "Rừng chiều (đang chọn)" }
+            }
+            assertEquals(BuiltInThemes.ID_LIGHT, service.currentThemeForTest.id)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun switchingFromCustomToBuiltInAppliesSynchronouslyAndIgnoresStaleCustomIo() {
+        val data = UserData.get(context)
+        val saved = runBlocking {
+            data.themes.saveNew(BuiltInThemes.specFor(BuiltInThemes.ID_OCEAN, false).copy(name = "Riêng tư"))
+        }
+        runBlocking {
+            SettingsRepository.get(context).update {
+                it.copy(
+                    themePairEnabled = true,
+                    lightThemeId = saved.id,
+                    darkThemeId = BuiltInThemes.ID_AMOLED,
+                )
+            }
+        }
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            val lightConfig = Configuration(service.resources.configuration).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_NO
+            }
+            val darkConfig = Configuration(lightConfig).apply {
+                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+            }
+            service.onConfigurationChanged(lightConfig)
+            service.onCreateInputView()
+            service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+            waitUntil { service.currentThemeForTest.id == saved.id }
+
+            // Chuyển sang builtin:* phải có hiệu lực đồng bộ ngay lập tức và huỷ job custom:* đang chạy dở.
+            service.onConfigurationChanged(darkConfig)
+            assertEquals(BuiltInThemes.ID_AMOLED, service.currentThemeForTest.id)
+
+            service.onConfigurationChanged(lightConfig)
+            service.onConfigurationChanged(darkConfig)
+            assertEquals(BuiltInThemes.ID_AMOLED, service.currentThemeForTest.id)
+            repeat(20) {
+                idle()
+                Thread.sleep(15)
+            }
+            assertEquals(BuiltInThemes.ID_AMOLED, service.currentThemeForTest.id)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun themePanelLoadsCustomThemesWhenUserDataUnlocked() {
+        val data = UserData.get(context)
+        val saved = runBlocking {
+            data.themes.saveNew(BuiltInThemes.specFor(BuiltInThemes.ID_OCEAN, false).copy(name = "Mẫu riêng"))
+        }
+        val controller = Robolectric.buildService(ProjectBImeService::class.java).create()
+        val service = controller.get()
+        try {
+            val root = service.onCreateInputView() as ViewGroup
+            service.onStartInputView(EditorInfo().apply { inputType = InputType.TYPE_CLASS_TEXT }, restarting = false)
+            // Đợi userData nạp xong và customThemes được đồng bộ từ Room.
+            waitUntil {
+                val field = ProjectBImeService::class.java.getDeclaredField("customThemes").apply { isAccessible = true }
+                (field.get(service) as List<*>).any { (it as? vn.projectb.data.CustomThemeEntity)?.id == saved.id }
+            }
+
+            service.onToolbarButton(ToolbarButton.THEME)
+            val panel = assertNotNull(findView(ThemePanelView::class.java, root))
+            waitUntil {
+                panel.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY))
+                panel.layout(0, 0, 900, 1200)
+                (0 until panel.grid.childCount).any { panel.grid.getChildAt(it).contentDescription == "Mẫu riêng" }
+            }
+        } finally {
+            controller.destroy()
+        }
+    }
+
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     private fun waitUntil(condition: () -> Boolean) {

@@ -39,7 +39,8 @@ object MaterialYouColors {
                     fillColor = hex(android.R.color.system_neutral1_800),
                     functionFillColor = hex(android.R.color.system_neutral2_800),
                     pressedColor = hex(android.R.color.system_neutral1_700),
-                    accentColor = hex(android.R.color.system_accent1_200),
+                    // Dùng tông đậm 600 để chữ sáng system_neutral1_100 trên phím nhấn đạt tương phản cao.
+                    accentColor = hex(android.R.color.system_accent1_600),
                     opacity = 100,
                     cornerRadiusDp = 8,
                     shadowEnabled = false,

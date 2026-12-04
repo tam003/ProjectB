@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -60,6 +61,8 @@ import vn.projectb.data.MediaKind
 import vn.projectb.data.MediaRepository
 import vn.projectb.data.MediaSource
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.ThemeBackgroundSpec
+import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeSlot
 import vn.projectb.data.UserData
 import vn.projectb.vietnamese.InputMethod
@@ -414,5 +417,79 @@ class ProjectBAppTest {
             compose.onAllNodesWithText("Font chữ mở (SIL OFL 1.1)").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("Giấy phép SIL Open Font License 1.1").assertExists()
+    }
+
+    @Test
+    fun themeEditorPreservesNameTabAndPreviewModeAcrossStateRestoration() {
+        val restoration = StateRestorationTester(compose)
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        restoration.setContent {
+            MaterialTheme {
+                val editor = rememberSettingsEditor(repository)
+                ThemeEditorScreen(
+                    editId = null,
+                    fromId = null,
+                    slot = null,
+                    settings = KeyboardSettings(),
+                    themeRepo = userData.themes,
+                    editor = editor,
+                    onDone = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("Ký hiệu").performClick()
+        compose.onNodeWithText("Chung").performClick()
+        compose.onNode(hasSetTextAction()).performTextClearance()
+        compose.onNode(hasSetTextAction()).performTextInput("Chủ đề đã xoay")
+
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        compose.onNodeWithText("Ký hiệu").assertIsSelected()
+        compose.onNodeWithText("Chủ đề đã xoay").assertExists()
+        compose.onNodeWithContentDescription("Đóng").performClick()
+        compose.onNodeWithText("Bỏ thay đổi?").assertExists()
+    }
+
+    @Test
+    fun themeEditorDuplicatingImageThemeShowsErrorWhenOriginalImageReadFails() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        val source = runBlocking {
+            userData.themes.saveNew(
+                BuiltInThemes.DARK_SPEC.copy(
+                    name = "Nguồn ảnh",
+                    background = ThemeBackgroundSpec(type = ThemeBackgroundType.IMAGE, imageFile = "background.webp"),
+                ),
+                backgroundWebp = byteArrayOf(1, 2, 3, 4),
+            )
+        }
+        compose.setContent {
+            MaterialTheme {
+                val editor = rememberSettingsEditor(repository)
+                ThemeEditorScreen(
+                    editId = null,
+                    fromId = source.id,
+                    slot = null,
+                    settings = KeyboardSettings(),
+                    themeRepo = userData.themes,
+                    editor = editor,
+                    onDone = {},
+                )
+            }
+        }
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Chung").fetchSemanticsNodes().isNotEmpty() }
+        // Xoá file ảnh nền gốc sau khi màn hình đã mở (chờ LaunchedEffect giải mã xong trên Windows) để kích hoạt lỗi IO khi đọc lúc Lưu nhân bản.
+        val bgFile = File(File(userData.themes.rootDir, source.dirName), "background.webp")
+        compose.waitUntil(5_000) { bgFile.delete() }
+
+        compose.onNodeWithText("Lưu").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Không lưu được chủ đề vào bộ nhớ").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, runBlocking { userData.themes.themes.first() }.size)
     }
 }
