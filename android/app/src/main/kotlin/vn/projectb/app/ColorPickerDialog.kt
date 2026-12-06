@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -101,11 +102,11 @@ private val HUE_STOPS = listOf(
     Color(0xFFFF0000),
 )
 
-private val PICKER_TABS = listOf("Bảng chọn", "Màu mẫu", "HSV")
+private val PICKER_TABS = listOf("Màu mẫu", "Bảng chọn", "HSV")
 
 /**
- * Hộp chọn màu đầy đủ: bảng chọn trực quan 2D (Bão hoà × Độ sáng) + thanh sắc độ cầu vồng,
- * bảng 36 màu gợi ý, thanh kéo HSV chính xác, thanh alpha ca-rô (tuỳ chọn), ô nhập mã HEX và chỉ số tương phản WCAG.
+ * Hộp chọn màu đầy đủ: bảng 36 màu gợi ý (mặc định lên trước), bảng chọn trực quan 2D (Bão hoà × Độ sáng) + thanh sắc độ cầu vồng,
+ * thanh kéo HSV chính xác, thanh alpha ca-rô (tuỳ chọn), ô nhập mã HEX, chỉ số tương phản WCAG và tuỳ chọn áp dụng toàn bộ nhóm màu.
  */
 @Composable
 fun ColorPickerDialog(
@@ -113,8 +114,11 @@ fun ColorPickerDialog(
     initialHex: String,
     allowAlpha: Boolean = false,
     contrastAgainstHex: String? = null,
+    applyAllLabel: String? = null,
+    applyAllNote: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
+    onConfirmAll: ((String) -> Unit)? = null,
 ) {
     val startArgb = remember(initialHex) { ThemeColor.parseOrDefault(initialHex, 0xFF202124.toInt()) }
     val initHsv = remember(startArgb) { ThemeColor.rgbToHsv(startArgb) }
@@ -127,6 +131,7 @@ fun ColorPickerDialog(
     }
     var hexError by remember(startArgb, allowAlpha) { mutableStateOf(false) }
     var modeTab by remember { mutableIntStateOf(0) }
+    var applyAll by remember(title, initialHex, applyAllLabel) { mutableStateOf(false) }
 
     val currentRgb = ThemeColor.hsvToArgb(hue, sat, value, 255)
     val currentArgb = ThemeColor.hsvToArgb(hue, sat, value, if (allowAlpha) alpha else 255)
@@ -211,7 +216,7 @@ fun ColorPickerDialog(
                     PreviewColorTile(argb = currentArgb, showChecker = allowAlpha, modifier = Modifier.weight(1f))
                 }
 
-                // Thanh chuyển chế độ chọn màu: Bảng chọn 2D / Màu mẫu / HSV chi tiết.
+                // Thanh chuyển chế độ chọn màu: Màu mẫu (mặc định lên trước) / Bảng chọn 2D / HSV chi tiết.
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -238,7 +243,40 @@ fun ColorPickerDialog(
                     label = "colorPickerTabSlide",
                 ) { activeTab ->
                     when (activeTab) {
-                        0 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        0 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SWATCHES.chunked(6).forEach { row ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    row.forEach { swatch ->
+                                        val target = if (allowAlpha) ThemeColor.withAlpha(swatch, alpha) else swatch
+                                        val selected = (currentArgb and 0x00FFFFFF) == (swatch and 0x00FFFFFF)
+                                        SwatchTile(
+                                            swatch = swatch,
+                                            selected = selected,
+                                            onClick = { applyArgb(target) },
+                                            modifier = Modifier.weight(1f).height(34.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        1 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            // Hàng chọn nhanh 8 màu cơ bản đặt trước bảng chọn 2D.
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                QUICK_SWATCHES.forEach { swatch ->
+                                    val target = if (allowAlpha) ThemeColor.withAlpha(swatch, alpha) else swatch
+                                    val selected = (currentArgb and 0x00FFFFFF) == (swatch and 0x00FFFFFF)
+                                    SwatchTile(
+                                        swatch = swatch,
+                                        selected = selected,
+                                        onClick = { applyArgb(target) },
+                                        modifier = Modifier.weight(1f).aspectRatio(1f),
+                                    )
+                                }
+                            }
                             ColorPickerSvBox(
                                 hue = hue,
                                 sat = sat,
@@ -265,39 +303,6 @@ fun ColorPickerDialog(
                                         syncHexFromHsv(nextH = nextH)
                                     },
                                 )
-                            }
-                            // Hàng chọn nhanh 8 màu cơ bản ngay dưới bảng chọn 2D.
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                QUICK_SWATCHES.forEach { swatch ->
-                                    val target = if (allowAlpha) ThemeColor.withAlpha(swatch, alpha) else swatch
-                                    val selected = (currentArgb and 0x00FFFFFF) == (swatch and 0x00FFFFFF)
-                                    SwatchTile(
-                                        swatch = swatch,
-                                        selected = selected,
-                                        onClick = { applyArgb(target) },
-                                        modifier = Modifier.weight(1f).aspectRatio(1f),
-                                    )
-                                }
-                            }
-                        }
-
-                        1 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SWATCHES.chunked(6).forEach { row ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    row.forEach { swatch ->
-                                        val target = if (allowAlpha) ThemeColor.withAlpha(swatch, alpha) else swatch
-                                        val selected = (currentArgb and 0x00FFFFFF) == (swatch and 0x00FFFFFF)
-                                        SwatchTile(
-                                            swatch = swatch,
-                                            selected = selected,
-                                            onClick = { applyArgb(target) },
-                                            modifier = Modifier.weight(1f).height(34.dp),
-                                        )
-                                    }
-                                }
                             }
                         }
 
@@ -372,15 +377,56 @@ fun ColorPickerDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+
+                if (applyAllLabel != null && onConfirmAll != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ProjectBCornerShape)
+                            .background(LocalProjectBColors.current.groupSurface)
+                            .toggleable(
+                                value = applyAll,
+                                role = Role.Switch,
+                                onValueChange = { applyAll = it },
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = applyAllLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (applyAllNote != null) {
+                                Text(
+                                    text = applyAllNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        ProjectBSwitch(checked = applyAll, onCheckedChange = null)
+                    }
+                }
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, shape = ProjectBCornerShape) { Text("Huỷ") } },
         confirmButton = {
+            val confirmAllActive = applyAll && applyAllLabel != null && onConfirmAll != null
             TextButton(
                 enabled = !hexError,
                 shape = ProjectBCornerShape,
-                onClick = { onConfirm(ThemeColor.formatArgb(currentArgb)) },
-            ) { Text("Chọn") }
+                onClick = {
+                    val formatted = ThemeColor.formatArgb(currentArgb)
+                    if (applyAll && applyAllLabel != null && onConfirmAll != null) {
+                        onConfirmAll(formatted)
+                    } else {
+                        onConfirm(formatted)
+                    }
+                },
+            ) { Text(if (confirmAllActive) "Áp dụng tất cả" else "Chọn") }
         },
     )
 }

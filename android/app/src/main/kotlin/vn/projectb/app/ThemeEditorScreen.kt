@@ -80,6 +80,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -121,10 +122,12 @@ import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.ImageHeader
 import vn.projectb.data.ImageSniffer
 import vn.projectb.data.KbThemeArchive
+import vn.projectb.data.KeyBorderMode
 import vn.projectb.data.KeyEffectType
 import vn.projectb.data.KeyShape
 import vn.projectb.data.KeyTemplate
 import vn.projectb.data.KeyTemplates
+import vn.projectb.data.capabilities
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeBackgroundSpec
@@ -182,7 +185,66 @@ private data class ColorTarget(
     val initialHex: String,
     val allowAlpha: Boolean = false,
     val contrastAgainstHex: String? = null,
+    val applyAllLabel: String? = null,
+    val applyAllNote: String? = null,
+    val applyAll: ((ThemeSpec, String) -> ThemeSpec)? = null,
     val apply: (ThemeSpec, String) -> ThemeSpec,
+)
+
+private const val APPLY_ALL_BG_LABEL = "Áp dụng toàn bộ màu nền"
+private const val APPLY_ALL_BG_NOTE = "Nền chính, màu cuối gradient, thanh trên cùng và popup"
+private const val APPLY_ALL_KEY_LABEL = "Áp dụng toàn bộ màu phím"
+private const val APPLY_ALL_TEXT_LABEL = "Áp dụng toàn bộ màu chữ"
+private const val APPLY_ALL_TEXT_NOTE = "Chữ chính, phím chức năng, ký tự góc, thanh trên và popup"
+
+private fun toOpaqueHex(hex: String): String =
+    ThemeColor.parse(hex)?.let { ThemeColor.formatArgb(ThemeColor.withAlpha(it, 255)) } ?: hex
+
+private fun applyAllBackgroundColors(
+    spec: ThemeSpec,
+    hex: String,
+    preserveTopBarAlpha: Boolean = false,
+): ThemeSpec {
+    val opaque = toOpaqueHex(hex)
+    val guessedDark = ThemeColor.parse(opaque)?.let(ThemeColor::isDark) ?: spec.isDark
+    return spec.copy(
+        isDark = guessedDark,
+        background = spec.background.copy(color = opaque, gradientEnd = opaque),
+        colors = spec.colors.copy(
+            topBarBg = if (preserveTopBarAlpha) hex else opaque,
+            popupBg = opaque,
+        ),
+    )
+}
+
+private fun applyAllKeyColors(
+    spec: ThemeSpec,
+    hex: String,
+    includeBorder: Boolean = false,
+): ThemeSpec {
+    val opaque = toOpaqueHex(hex)
+    val caps = spec.key.shape.capabilities()
+    return spec.copy(
+        key = spec.key.copy(
+            fillColor = if (caps.keyFillColors) opaque else spec.key.fillColor,
+            functionFillColor = if (caps.keyFillColors) opaque else spec.key.functionFillColor,
+            pressedColor = opaque,
+            accentColor = opaque,
+            borderEnabled = if (includeBorder && caps.border == KeyBorderMode.REQUIRED) true else spec.key.borderEnabled,
+            borderColor = if (includeBorder) hex else spec.key.borderColor,
+        ),
+        colors = spec.colors.copy(popupAccent = opaque),
+    )
+}
+
+private fun applyAllTextColors(spec: ThemeSpec, hex: String): ThemeSpec = spec.copy(
+    colors = spec.colors.copy(
+        text = hex,
+        functionText = hex,
+        hint = hex,
+        topBarText = hex,
+        popupText = hex,
+    ),
 )
 
 private class PendingAnimatedBackground(val bytes: ByteArray, val mime: String)
@@ -724,10 +786,18 @@ private fun ThemeEditorContent(
             initialHex = target.initialHex,
             allowAlpha = target.allowAlpha,
             contrastAgainstHex = target.contrastAgainstHex,
+            applyAllLabel = target.applyAllLabel,
+            applyAllNote = target.applyAllNote,
             onDismiss = { colorTarget = null },
             onConfirm = { hex ->
                 updateDraft(target.apply(draft, hex))
                 colorTarget = null
+            },
+            onConfirmAll = target.applyAll?.let { applyAll ->
+                { hex ->
+                    updateDraft(applyAll(draft, hex))
+                    colorTarget = null
+                }
             },
         )
     }
@@ -1069,7 +1139,13 @@ private fun BackgroundTab(
 
     ColorRow("Màu nền" + if (bg.type == ThemeBackgroundType.IMAGE) " (dự phòng)" else "", bg.color) {
         onPickColor(
-            ColorTarget("Màu nền", bg.color) { s, hex ->
+            ColorTarget(
+                title = "Màu nền",
+                initialHex = bg.color,
+                applyAllLabel = APPLY_ALL_BG_LABEL,
+                applyAllNote = APPLY_ALL_BG_NOTE,
+                applyAll = { s, hex -> applyAllBackgroundColors(s, hex) },
+            ) { s, hex ->
                 val guessedDark = ThemeColor.parse(hex)?.let(ThemeColor::isDark) ?: s.isDark
                 s.copy(isDark = guessedDark, background = s.background.copy(color = hex))
             },
@@ -1078,7 +1154,15 @@ private fun BackgroundTab(
 
     if (bg.type == ThemeBackgroundType.GRADIENT) {
         ColorRow("Màu kết thúc gradient", bg.gradientEnd) {
-            onPickColor(ColorTarget("Màu kết thúc", bg.gradientEnd) { s, hex -> s.copy(background = s.background.copy(gradientEnd = hex)) })
+            onPickColor(
+                ColorTarget(
+                    title = "Màu kết thúc",
+                    initialHex = bg.gradientEnd,
+                    applyAllLabel = APPLY_ALL_BG_LABEL,
+                    applyAllNote = APPLY_ALL_BG_NOTE,
+                    applyAll = { s, hex -> applyAllBackgroundColors(s, hex) },
+                ) { s, hex -> s.copy(background = s.background.copy(gradientEnd = hex)) },
+            )
         }
         SectionHeader("Góc gradient")
         FlowRow(
@@ -1097,6 +1181,7 @@ private fun BackgroundTab(
     }
 
     if (bg.type == ThemeBackgroundType.IMAGE) {
+        val imageControlNote = if (!hasImage) "Chọn ảnh nền trước để chỉnh" else null
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onPickImage, modifier = Modifier.weight(1f)) {
                 Text(if (hasImage) "Đổi ảnh nền" else "Chọn ảnh nền")
@@ -1116,6 +1201,8 @@ private fun BackgroundTab(
                 steps = ThemeBackgroundSpec.MAX_BLUR_RADIUS - 1,
                 onChange = { onUpdate(spec.copy(background = bg.copy(blurRadius = it.roundToInt()))) },
                 onDone = {},
+                enabled = hasImage,
+                note = imageControlNote,
             )
         }
         SliderRow(
@@ -1126,6 +1213,8 @@ private fun BackgroundTab(
             steps = 15,
             onChange = { onUpdate(spec.copy(background = bg.copy(dimAlpha = (it / 5f).roundToInt() * 5))) },
             onDone = {},
+            enabled = hasImage,
+            note = imageControlNote,
         )
     }
 }
@@ -1197,33 +1286,106 @@ private fun KeyStyleTab(
         }
     }
 
+    val caps = remember(k.shape) { k.shape.capabilities() }
+    val cornerEnabled = caps.cornerRadius && (!caps.cornerRadiusRequiresOpacity || k.opacity > 0)
+    val shownCorner = k.cornerRadiusDp.coerceIn(caps.cornerRadiusRange.first, caps.cornerRadiusRange.last)
+    val cornerNote = when {
+        !caps.cornerRadius -> "Hình dạng này bo góc cố định"
+        caps.cornerRadiusRequiresOpacity && k.opacity == 0 -> "Cần độ mờ đục > 0%"
+        else -> null
+    }
+    val shadowAvailable = caps.shadow && (!caps.shadowRequiresOpacity || k.opacity > 0)
+    val shadowNote = when {
+        !caps.shadow -> "Không áp dụng cho kiểu phím này"
+        caps.shadowRequiresOpacity && k.opacity == 0 -> "Cần độ mờ đục > 0%"
+        else -> null
+    }
+    val borderToggleEnabled = caps.border == KeyBorderMode.OPTIONAL
+    val borderShownChecked = when (caps.border) {
+        KeyBorderMode.OPTIONAL -> k.borderEnabled
+        KeyBorderMode.REQUIRED -> true
+        KeyBorderMode.NONE -> false
+    }
+    val borderToggleNote = when (caps.border) {
+        KeyBorderMode.OPTIONAL -> null
+        KeyBorderMode.REQUIRED -> "Luôn bật với kiểu phím này"
+        KeyBorderMode.NONE -> "Không áp dụng cho kiểu phím này"
+    }
+    val fillEnabled = caps.keyFillColors && k.opacity > 0
+    val fillNote = when {
+        !caps.keyFillColors && !caps.opacity -> "Kiểu phím này không tô nền phím thường"
+        !caps.keyFillColors -> "Kiểu phím này dùng nền khói tối cố định"
+        k.opacity == 0 -> "Cần độ mờ đục > 0%"
+        else -> null
+    }
+    val keyAllNote = if (caps.keyFillColors) {
+        "Phím chữ, phím chức năng, khi bấm và màu nhấn"
+    } else {
+        "Màu khi bấm và màu nhấn"
+    }
+    val borderAllNote = if (caps.keyFillColors) {
+        "Viền, phím chữ, phím chức năng, khi bấm và màu nhấn"
+    } else {
+        "Viền, màu khi bấm và màu nhấn"
+    }
+
     SectionHeader("Tuỳ chỉnh chi tiết")
     SliderRow(
         label = "Độ mờ đục phím",
-        valueText = "${k.opacity}%",
+        valueText = if (caps.opacity) "${k.opacity}%" else "—",
         value = k.opacity.toFloat(),
         range = 0f..100f,
         steps = 19,
         onChange = { onUpdate(spec.copy(key = k.copy(opacity = (it / 5f).roundToInt() * 5))) },
         onDone = {},
+        enabled = caps.opacity,
+        note = if (!caps.opacity) "Kiểu phím này không có nền phím thường" else null,
     )
     SliderRow(
-        label = "Bo góc phím",
-        valueText = "${k.cornerRadiusDp} dp",
-        value = k.cornerRadiusDp.toFloat(),
-        range = 0f..ThemeKeySpec.MAX_CORNER_RADIUS_DP.toFloat(),
-        steps = ThemeKeySpec.MAX_CORNER_RADIUS_DP - 1,
+        label = caps.cornerRadiusLabel,
+        valueText = if (caps.cornerRadius) "$shownCorner dp" else "Cố định",
+        value = shownCorner.toFloat(),
+        range = caps.cornerRadiusRange.first.toFloat()..caps.cornerRadiusRange.last.toFloat(),
+        steps = (caps.cornerRadiusRange.last - caps.cornerRadiusRange.first - 1).coerceAtLeast(0),
         onChange = { onUpdate(spec.copy(key = k.copy(cornerRadiusDp = it.roundToInt()))) },
         onDone = {},
+        enabled = cornerEnabled,
+        note = cornerNote,
     )
-    SettingSwitch("Bóng phím", k.shadowEnabled) { onUpdate(spec.copy(key = k.copy(shadowEnabled = it))) }
-    SettingSwitch("Viền phím", k.borderEnabled) { onUpdate(spec.copy(key = k.copy(borderEnabled = it))) }
-    if (k.borderEnabled) {
-        ColorRow("Màu viền phím", k.borderColor) {
-            onPickColor(ColorTarget("Màu viền phím", k.borderColor, allowAlpha = true) { s, hex -> s.copy(key = s.key.copy(borderColor = hex)) })
+    SettingSwitch(
+        label = "Bóng phím",
+        checked = if (shadowAvailable) k.shadowEnabled else false,
+        enabled = shadowAvailable,
+        note = shadowNote,
+    ) { onUpdate(spec.copy(key = k.copy(shadowEnabled = it))) }
+    SettingSwitch(
+        label = "Viền phím",
+        checked = borderShownChecked,
+        enabled = borderToggleEnabled,
+        note = borderToggleNote,
+    ) { onUpdate(spec.copy(key = k.copy(borderEnabled = it))) }
+    if (borderShownChecked) {
+        ColorRow(caps.borderColorLabel, k.borderColor) {
+            onPickColor(
+                ColorTarget(
+                    title = caps.borderColorLabel,
+                    initialHex = k.borderColor,
+                    allowAlpha = true,
+                    applyAllLabel = APPLY_ALL_KEY_LABEL,
+                    applyAllNote = borderAllNote,
+                    applyAll = { s, hex -> applyAllKeyColors(s, hex, includeBorder = true) },
+                ) { s, hex ->
+                    s.copy(
+                        key = s.key.copy(
+                            borderEnabled = if (caps.border == KeyBorderMode.REQUIRED) true else s.key.borderEnabled,
+                            borderColor = hex,
+                        ),
+                    )
+                },
+            )
         }
         SliderRow(
-            label = "Độ dày viền",
+            label = caps.borderWidthLabel,
             valueText = String.format(Locale.ROOT, "%.1f dp", k.borderWidthDp),
             value = k.borderWidthDp,
             range = ThemeKeySpec.MIN_BORDER_WIDTH_DP..ThemeKeySpec.MAX_BORDER_WIDTH_DP,
@@ -1235,24 +1397,49 @@ private fun KeyStyleTab(
             onDone = {},
         )
     }
-    ColorRow("Màu phím chữ", k.fillColor) {
+    ColorRow("Màu phím chữ", k.fillColor, enabled = fillEnabled, note = fillNote) {
         onPickColor(
             ColorTarget(
-                "Màu phím chữ",
-                k.fillColor,
+                title = "Màu phím chữ",
+                initialHex = k.fillColor,
                 contrastAgainstHex = if (k.opacity >= 60) spec.colors.text else null,
+                applyAllLabel = APPLY_ALL_KEY_LABEL,
+                applyAllNote = keyAllNote,
+                applyAll = { s, hex -> applyAllKeyColors(s, hex) },
             ) { s, hex -> s.copy(key = s.key.copy(fillColor = hex)) },
         )
     }
-    ColorRow("Màu phím chức năng", k.functionFillColor) {
-        onPickColor(ColorTarget("Màu phím chức năng", k.functionFillColor) { s, hex -> s.copy(key = s.key.copy(functionFillColor = hex)) })
+    ColorRow("Màu phím chức năng", k.functionFillColor, enabled = fillEnabled, note = fillNote) {
+        onPickColor(
+            ColorTarget(
+                title = "Màu phím chức năng",
+                initialHex = k.functionFillColor,
+                applyAllLabel = APPLY_ALL_KEY_LABEL,
+                applyAllNote = keyAllNote,
+                applyAll = { s, hex -> applyAllKeyColors(s, hex) },
+            ) { s, hex -> s.copy(key = s.key.copy(functionFillColor = hex)) },
+        )
     }
     ColorRow("Màu khi bấm phím", k.pressedColor) {
-        onPickColor(ColorTarget("Màu khi bấm phím", k.pressedColor) { s, hex -> s.copy(key = s.key.copy(pressedColor = hex)) })
+        onPickColor(
+            ColorTarget(
+                title = "Màu khi bấm phím",
+                initialHex = k.pressedColor,
+                applyAllLabel = APPLY_ALL_KEY_LABEL,
+                applyAllNote = keyAllNote,
+                applyAll = { s, hex -> applyAllKeyColors(s, hex) },
+            ) { s, hex -> s.copy(key = s.key.copy(pressedColor = hex)) },
+        )
     }
     ColorRow("Màu nhấn (Shift / chọn)", k.accentColor) {
         onPickColor(
-            ColorTarget("Màu nhấn", k.accentColor) { s, hex ->
+            ColorTarget(
+                title = "Màu nhấn",
+                initialHex = k.accentColor,
+                applyAllLabel = APPLY_ALL_KEY_LABEL,
+                applyAllNote = keyAllNote,
+                applyAll = { s, hex -> applyAllKeyColors(s, hex) },
+            ) { s, hex ->
                 s.copy(key = s.key.copy(accentColor = hex), colors = s.colors.copy(popupAccent = hex))
             },
         )
@@ -1289,31 +1476,93 @@ private fun TextFontTab(
             }
         }
     }
+    val textContrastBg = if (spec.key.shape.capabilities().keyFillColors && spec.key.opacity >= 60) {
+        spec.key.fillColor
+    } else {
+        null
+    }
     SectionHeader("Màu chữ và bảng phụ")
     ColorRow("Chữ phím chính", c.text) {
         onPickColor(
-            ColorTarget("Chữ phím chính", c.text, contrastAgainstHex = if (spec.key.opacity >= 60) spec.key.fillColor else null) { s, hex ->
+            ColorTarget(
+                title = "Chữ phím chính",
+                initialHex = c.text,
+                contrastAgainstHex = textContrastBg,
+                applyAllLabel = APPLY_ALL_TEXT_LABEL,
+                applyAllNote = APPLY_ALL_TEXT_NOTE,
+                applyAll = ::applyAllTextColors,
+            ) { s, hex ->
                 s.copy(colors = s.colors.copy(text = hex))
             },
         )
     }
     ColorRow("Chữ phím chức năng", c.functionText) {
-        onPickColor(ColorTarget("Chữ phím chức năng", c.functionText) { s, hex -> s.copy(colors = s.colors.copy(functionText = hex)) })
+        onPickColor(
+            ColorTarget(
+                title = "Chữ phím chức năng",
+                initialHex = c.functionText,
+                applyAllLabel = APPLY_ALL_TEXT_LABEL,
+                applyAllNote = APPLY_ALL_TEXT_NOTE,
+                applyAll = ::applyAllTextColors,
+            ) { s, hex -> s.copy(colors = s.colors.copy(functionText = hex)) },
+        )
     }
     ColorRow("Ký tự góc phím", c.hint) {
-        onPickColor(ColorTarget("Ký tự góc phím", c.hint) { s, hex -> s.copy(colors = s.colors.copy(hint = hex)) })
+        onPickColor(
+            ColorTarget(
+                title = "Ký tự góc phím",
+                initialHex = c.hint,
+                applyAllLabel = APPLY_ALL_TEXT_LABEL,
+                applyAllNote = APPLY_ALL_TEXT_NOTE,
+                applyAll = ::applyAllTextColors,
+            ) { s, hex -> s.copy(colors = s.colors.copy(hint = hex)) },
+        )
     }
     ColorRow("Nền thanh trên cùng", c.topBarBg) {
-        onPickColor(ColorTarget("Nền thanh trên cùng", c.topBarBg, allowAlpha = true) { s, hex -> s.copy(colors = s.colors.copy(topBarBg = hex)) })
+        onPickColor(
+            ColorTarget(
+                title = "Nền thanh trên cùng",
+                initialHex = c.topBarBg,
+                allowAlpha = true,
+                applyAllLabel = APPLY_ALL_BG_LABEL,
+                applyAllNote = APPLY_ALL_BG_NOTE,
+                applyAll = { s, hex -> applyAllBackgroundColors(s, hex, preserveTopBarAlpha = true) },
+            ) { s, hex -> s.copy(colors = s.colors.copy(topBarBg = hex)) },
+        )
     }
     ColorRow("Chữ thanh trên cùng", c.topBarText) {
-        onPickColor(ColorTarget("Chữ thanh trên cùng", c.topBarText) { s, hex -> s.copy(colors = s.colors.copy(topBarText = hex)) })
+        onPickColor(
+            ColorTarget(
+                title = "Chữ thanh trên cùng",
+                initialHex = c.topBarText,
+                applyAllLabel = APPLY_ALL_TEXT_LABEL,
+                applyAllNote = APPLY_ALL_TEXT_NOTE,
+                applyAll = ::applyAllTextColors,
+            ) { s, hex -> s.copy(colors = s.colors.copy(topBarText = hex)) },
+        )
     }
     ColorRow("Nền bảng nhấn giữ (popup)", c.popupBg) {
-        onPickColor(ColorTarget("Nền popup", c.popupBg) { s, hex -> s.copy(colors = s.colors.copy(popupBg = hex)) })
+        onPickColor(
+            ColorTarget(
+                title = "Nền popup",
+                initialHex = c.popupBg,
+                applyAllLabel = APPLY_ALL_BG_LABEL,
+                applyAllNote = APPLY_ALL_BG_NOTE,
+                applyAll = { s, hex -> applyAllBackgroundColors(s, hex) },
+            ) { s, hex -> s.copy(colors = s.colors.copy(popupBg = hex)) },
+        )
     }
     ColorRow("Chữ bảng nhấn giữ (popup)", c.popupText) {
-        onPickColor(ColorTarget("Chữ popup", c.popupText, contrastAgainstHex = c.popupBg) { s, hex -> s.copy(colors = s.colors.copy(popupText = hex)) })
+        onPickColor(
+            ColorTarget(
+                title = "Chữ popup",
+                initialHex = c.popupText,
+                contrastAgainstHex = c.popupBg,
+                applyAllLabel = APPLY_ALL_TEXT_LABEL,
+                applyAllNote = APPLY_ALL_TEXT_NOTE,
+                applyAll = ::applyAllTextColors,
+            ) { s, hex -> s.copy(colors = s.colors.copy(popupText = hex)) },
+        )
     }
     SettingSwitch("Chủ đề tông tối", spec.isDark, note = "Ảnh hưởng màu lớp phủ mờ trên bảng Emoji, Bộ nhớ tạm và Sticker.") {
         onUpdate(spec.copy(isDark = it))
@@ -1382,18 +1631,33 @@ private fun GeneralTab(
 }
 
 @Composable
-private fun ColorRow(label: String, hex: String, onClick: () -> Unit) {
+private fun ColorRow(
+    label: String,
+    hex: String,
+    enabled: Boolean = true,
+    note: String? = null,
+    onClick: () -> Unit,
+) {
     val argb = ThemeColor.parseOrDefault(hex, 0xFF000000.toInt())
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .alpha(if (enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            if (note != null) {
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Text(
             hex.uppercase(),
             style = monoValueStyle(11.5f),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(end = 10.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 10.dp),
         )
         Box(
             Modifier

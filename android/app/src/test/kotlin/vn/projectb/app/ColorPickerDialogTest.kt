@@ -7,7 +7,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -145,6 +147,32 @@ class ColorPickerDialogTest {
     }
 
     @Test
+    fun swatchesTabAppearsBeforeVisualPickerAndQuickSwatchesSitAboveSvBox() {
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Màu nhấn",
+                    initialHex = "#FFFFFFFF",
+                    allowAlpha = false,
+                    onDismiss = {},
+                    onConfirm = {},
+                )
+            }
+        }
+        // Mặc định mở thẳng tab Màu mẫu và đặt chip Màu mẫu trước Bảng chọn.
+        val swatchTab = compose.onNodeWithText("Màu mẫu").assertIsSelected()
+        val pickerTab = compose.onNodeWithText("Bảng chọn")
+        assertTrue(swatchTab.getUnclippedBoundsInRoot().left < pickerTab.getUnclippedBoundsInRoot().left)
+        compose.onNodeWithContentDescription("Màu gợi ý #0F62FE").assertExists()
+
+        // Trong tab Bảng chọn, hàng màu gợi ý nhanh cũng nằm phía trên bảng chọn 2D.
+        pickerTab.performClick().assertIsSelected()
+        val quickSwatchBounds = compose.onNodeWithContentDescription("Màu gợi ý #0F62FE").getUnclippedBoundsInRoot()
+        val svBoxBounds = compose.onNodeWithContentDescription("Bảng chọn màu").getUnclippedBoundsInRoot()
+        assertTrue(quickSwatchBounds.bottom <= svBoxBounds.top)
+    }
+
+    @Test
     fun visualSvPickerAndHueBarUpdateConfirmedColor() {
         var confirmed: String? = null
         compose.setContent {
@@ -158,6 +186,7 @@ class ColorPickerDialogTest {
                 )
             }
         }
+        compose.onNodeWithText("Bảng chọn").performClick()
         // Chạm giữa thanh sắc độ (~180°, xanh lam ngọc) rồi góc trên-phải bảng SV (S cao, V cao).
         compose.onNodeWithContentDescription("Thanh chọn sắc độ").performTouchInput {
             click(Offset(width * 0.5f, height * 0.5f))
@@ -172,6 +201,32 @@ class ColorPickerDialogTest {
         assertTrue(hsv[1] > 0.8f, "Độ bão hoà phải cao sau khi chạm góc phải: ${hsv[1]}")
         assertTrue(hsv[2] > 0.8f, "Độ sáng phải cao sau khi chạm mép trên: ${hsv[2]}")
         assertTrue(hsv[0] in 150f..210f, "Sắc độ phải gần 180°: ${hsv[0]}")
+    }
+
+    @Test
+    fun applyAllSwitchRoutesConfirmationToOnConfirmAll() {
+        var single: String? = null
+        var all: String? = null
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Chữ phím chính",
+                    initialHex = "#FF111318",
+                    allowAlpha = false,
+                    applyAllLabel = "Áp dụng toàn bộ màu chữ",
+                    applyAllNote = "Chữ chính, phím chức năng, ký tự góc, thanh trên và popup",
+                    onDismiss = {},
+                    onConfirm = { single = it },
+                    onConfirmAll = { all = it },
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Màu gợi ý #0F62FE").performClick()
+        compose.onNodeWithText("Chọn").assertExists()
+        compose.onNodeWithText("Áp dụng toàn bộ màu chữ").performClick()
+        compose.onNodeWithText("Áp dụng tất cả").performClick()
+        assertEquals(null, single)
+        assertEquals("#FF0F62FE", all)
     }
 
     @Test

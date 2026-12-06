@@ -861,6 +861,129 @@ class ProjectBAppTest {
         compose.onNodeWithText("Dùng nền động?").assertDoesNotExist()
     }
 
+    @Test
+    fun themeEditorLocksUnsupportedParametersPerKeyShape() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        compose.setContent {
+            MaterialTheme {
+                val editor = rememberSettingsEditor(repository)
+                ThemeEditorScreen(
+                    editId = null,
+                    fromId = null,
+                    slot = null,
+                    settings = KeyboardSettings(),
+                    themeRepo = userData.themes,
+                    editor = editor,
+                    onDone = {},
+                )
+            }
+        }
+
+        // Tab Nền -> Ảnh khi chưa chọn ảnh thì khoá Độ mờ ảnh nền và Độ phủ tối.
+        compose.onNodeWithText("Ảnh").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNode(hasStateDescription("0")).performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasStateDescription("25%")).performScrollTo().assertIsNotEnabled()
+
+        compose.onNodeWithText("Phím").performClick()
+
+        // Không khung (GHOST): khoá độ mờ, bo góc, bóng, viền, màu nền phím; ẩn màu/độ dày viền; giữ màu bấm & nhấn.
+        compose.onNodeWithText("Không khung").performScrollTo().performClick().assertIsSelected()
+        compose.onNode(hasStateDescription("—")).performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasStateDescription("Cố định")).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Bóng phím").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Viền phím").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Màu viền phím").assertDoesNotExist()
+        compose.onNodeWithText("Độ dày viền").assertDoesNotExist()
+        compose.onNodeWithText("Màu phím chữ").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Màu phím chức năng").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Màu khi bấm phím").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Màu nhấn (Shift / chọn)").performScrollTo().assertIsEnabled()
+
+        // Viền nổi 3D (BEVEL_RIM): viền luôn bật (khoá công tắc) nhưng vẫn chỉnh được màu viền; khoá màu nền phím khói tối.
+        compose.onNodeWithText("Viền nổi 3D").performScrollTo().performClick().assertIsSelected()
+        compose.onNode(hasStateDescription("30%")).performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Bóng phím").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Viền phím").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Màu viền phím").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Màu phím chữ").performScrollTo().assertIsNotEnabled()
+
+        // Viền rỗng (OUTLINE): khoá độ mờ, bóng, công tắc viền, màu phím; vẫn chỉnh được bo góc & màu viền.
+        compose.onNodeWithText("Viền rỗng").performScrollTo().performClick().assertIsSelected()
+        compose.onNode(hasStateDescription("—")).performScrollTo().assertIsNotEnabled()
+        compose.onNode(hasStateDescription("7 dp")).performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Bóng phím").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Viền phím").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Màu viền phím").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Màu phím chữ").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun themeEditorApplyAllColorUpdatesEntireColorGroup() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        var done = false
+        compose.setContent {
+            MaterialTheme {
+                val editor = rememberSettingsEditor(repository)
+                ThemeEditorScreen(
+                    editId = null,
+                    fromId = null,
+                    slot = null,
+                    settings = KeyboardSettings(),
+                    themeRepo = userData.themes,
+                    editor = editor,
+                    onDone = { done = true },
+                )
+            }
+        }
+
+        // Áp dụng toàn bộ màu nền.
+        compose.onNodeWithText("Màu nền").performScrollTo().performClick()
+        compose.onNodeWithText("Màu mẫu").assertIsSelected()
+        compose.onNodeWithContentDescription("Màu gợi ý #191C23").performClick()
+        compose.onNodeWithText("Áp dụng toàn bộ màu nền").performScrollTo().performClick()
+        compose.onNodeWithText("Áp dụng tất cả").performClick()
+
+        // Áp dụng toàn bộ màu phím (mặc định Nền mờ hỗ trợ đủ 4 ô màu phím).
+        compose.onNodeWithText("Phím").performClick()
+        compose.onNodeWithText("Màu phím chữ").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Màu gợi ý #E53935").performClick()
+        compose.onNodeWithText("Áp dụng toàn bộ màu phím").performScrollTo().performClick()
+        compose.onNodeWithText("Áp dụng tất cả").performClick()
+
+        // Áp dụng toàn bộ màu chữ (5 ô chữ).
+        compose.onNodeWithText("Chữ & Font").performClick()
+        compose.onNodeWithText("Chữ phím chính").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Màu gợi ý #0F62FE").performClick()
+        compose.onNodeWithText("Áp dụng toàn bộ màu chữ").performScrollTo().performClick()
+        compose.onNodeWithText("Áp dụng tất cả").performClick()
+
+        compose.onNodeWithText("Lưu").performClick()
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            done && runBlocking { userData.themes.themes.first().isNotEmpty() }
+        }
+        val saved = runBlocking { userData.themes.themes.first().first() }
+        val savedSpec = runBlocking { userData.themes.loadSpec(saved.id) }
+        assertNotNull(savedSpec)
+        assertTrue(savedSpec.isDark)
+        assertEquals("#FF191C23", savedSpec.background.color)
+        assertEquals("#FF191C23", savedSpec.background.gradientEnd)
+        assertEquals("#FF191C23", savedSpec.colors.topBarBg)
+        assertEquals("#FF191C23", savedSpec.colors.popupBg)
+        assertEquals("#FFE53935", savedSpec.key.fillColor)
+        assertEquals("#FFE53935", savedSpec.key.functionFillColor)
+        assertEquals("#FFE53935", savedSpec.key.pressedColor)
+        assertEquals("#FFE53935", savedSpec.key.accentColor)
+        assertEquals("#FFE53935", savedSpec.colors.popupAccent)
+        assertEquals("#FF0F62FE", savedSpec.colors.text)
+        assertEquals("#FF0F62FE", savedSpec.colors.functionText)
+        assertEquals("#FF0F62FE", savedSpec.colors.hint)
+        assertEquals("#FF0F62FE", savedSpec.colors.topBarText)
+        assertEquals("#FF0F62FE", savedSpec.colors.popupText)
+    }
+
     private fun sampleTwoFrameGifBytes(): ByteArray =
         "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(
             0x02, 0x00, 0x02, 0x00, 0x80.toByte(), 0x00, 0x00,

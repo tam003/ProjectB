@@ -2,6 +2,122 @@ package vn.projectb.data
 
 import kotlin.math.abs
 
+/** Chế độ hỗ trợ viền phím của từng [KeyShape] khớp trực tiếp với logic vẽ của `KeyShapeDrawer`. */
+enum class KeyBorderMode {
+    /** Có thể bật/tắt viền tự do. */
+    OPTIONAL,
+    /** Viền/nét gạch là thành phần bắt buộc của hình dạng (luôn vẽ, chỉ chỉnh màu và độ dày). */
+    REQUIRED,
+    /** Không vẽ viền ở trạng thái thường. */
+    NONE,
+}
+
+/** Khai báo các tham số có tác dụng thị giác thực tế trên từng [KeyShape] để trình sửa chủ đề khoá/ẩn đúng mục. */
+data class KeyShapeCapabilities(
+    val opacity: Boolean = true,
+    val cornerRadius: Boolean = true,
+    val cornerRadiusLabel: String = "Bo góc phím",
+    val cornerRadiusRange: IntRange = 0..ThemeKeySpec.MAX_CORNER_RADIUS_DP,
+    /** Bo góc chỉ thấy khi có nền phím (`opacity > 0`), ví dụ `CORNER_BRACKET`. */
+    val cornerRadiusRequiresOpacity: Boolean = false,
+    val shadow: Boolean = true,
+    /** Bóng đáy chỉ vẽ khi `opacity > 0` (trừ `BEVEL_RIM` luôn vẽ bóng dưới khung viền nổi). */
+    val shadowRequiresOpacity: Boolean = true,
+    val border: KeyBorderMode = KeyBorderMode.OPTIONAL,
+    val borderColorLabel: String = "Màu viền phím",
+    val borderWidthLabel: String = "Độ dày viền",
+    /** Có sử dụng `fillColor` / `functionFillColor` cho nền phím thường hay không (false với phím không nền hoặc nền khói tối cố định). */
+    val keyFillColors: Boolean = true,
+)
+
+/** Trả về bộ tham số chỉnh sửa khả dụng cho hình dạng phím này. */
+fun KeyShape.capabilities(): KeyShapeCapabilities = when (this) {
+    KeyShape.ROUNDED,
+    KeyShape.KEYCAP_3D,
+    KeyShape.GRADIENT_DEPTH,
+    KeyShape.SQUIRCLE -> KeyShapeCapabilities()
+
+    KeyShape.CHAMFER -> KeyShapeCapabilities(
+        cornerRadiusLabel = "Độ vát góc",
+        cornerRadiusRange = 4..ThemeKeySpec.MAX_CORNER_RADIUS_DP,
+    )
+
+    KeyShape.GLASS -> KeyShapeCapabilities(
+        border = KeyBorderMode.REQUIRED,
+    )
+
+    KeyShape.SMOKE -> KeyShapeCapabilities(
+        keyFillColors = false,
+    )
+
+    KeyShape.GLOSSY_GLASS -> KeyShapeCapabilities(
+        border = KeyBorderMode.REQUIRED,
+        keyFillColors = false,
+    )
+
+    KeyShape.BEVEL_RIM -> KeyShapeCapabilities(
+        shadowRequiresOpacity = false,
+        border = KeyBorderMode.REQUIRED,
+        keyFillColors = false,
+    )
+
+    KeyShape.DOUBLE_BORDER -> KeyShapeCapabilities(
+        border = KeyBorderMode.REQUIRED,
+    )
+
+    KeyShape.NEON -> KeyShapeCapabilities(
+        shadow = false,
+        border = KeyBorderMode.REQUIRED,
+    )
+
+    KeyShape.CORNER_BRACKET -> KeyShapeCapabilities(
+        cornerRadiusRange = 0..6,
+        cornerRadiusRequiresOpacity = true,
+        shadow = false,
+        border = KeyBorderMode.REQUIRED,
+    )
+
+    KeyShape.PILL,
+    KeyShape.CIRCLE,
+    KeyShape.LEAF,
+    KeyShape.ARCH,
+    KeyShape.CLOUD,
+    KeyShape.CAT_EAR,
+    KeyShape.HEART -> KeyShapeCapabilities(
+        cornerRadius = false,
+    )
+
+    KeyShape.TYPEWRITER -> KeyShapeCapabilities(
+        cornerRadius = false,
+        border = KeyBorderMode.REQUIRED,
+    )
+
+    KeyShape.OUTLINE -> KeyShapeCapabilities(
+        opacity = false,
+        shadow = false,
+        border = KeyBorderMode.REQUIRED,
+        keyFillColors = false,
+    )
+
+    KeyShape.UNDERLINE -> KeyShapeCapabilities(
+        opacity = false,
+        cornerRadius = false,
+        shadow = false,
+        border = KeyBorderMode.REQUIRED,
+        borderColorLabel = "Màu gạch chân",
+        borderWidthLabel = "Độ dày gạch chân",
+        keyFillColors = false,
+    )
+
+    KeyShape.GHOST -> KeyShapeCapabilities(
+        opacity = false,
+        cornerRadius = false,
+        shadow = false,
+        border = KeyBorderMode.NONE,
+        keyFillColors = false,
+    )
+}
+
 /**
  * Mẫu phím dựng sẵn trong trình chỉnh sửa chủ đề, mặc định nền mờ bán trong suốt `30%`.
  * Chỉ thay đổi hình khối, bo góc, độ mờ đục, viền và bóng — giữ nguyên bảng màu nền/chữ/phím người dùng đã chọn.

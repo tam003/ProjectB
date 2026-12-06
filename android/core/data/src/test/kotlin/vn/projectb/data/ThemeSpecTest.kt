@@ -329,4 +329,75 @@ class ThemeSpecTest {
             assertTrue(KeyTemplates.POPULAR.any { it.shape == shape }, "$shape phải nằm trong POPULAR")
         }
     }
+
+    @Test
+    fun keyShapeCapabilitiesMatchDrawerGeometryAndTemplateDefaults() {
+        // Mọi mẫu có viền bắt buộc phải bật sẵn borderEnabled và mọi cornerRadiusDp phải nằm trong range của shape.
+        for (tpl in KeyTemplates.ALL) {
+            val caps = tpl.shape.capabilities()
+            if (caps.border == KeyBorderMode.REQUIRED) {
+                assertTrue(tpl.borderEnabled, "${tpl.id} có viền bắt buộc nên borderEnabled phải là true")
+            }
+            if (caps.border == KeyBorderMode.NONE) {
+                assertFalse(tpl.borderEnabled, "${tpl.id} không vẽ viền nên borderEnabled phải là false")
+            }
+            if (caps.cornerRadius) {
+                assertTrue(
+                    tpl.cornerRadiusDp in caps.cornerRadiusRange,
+                    "${tpl.id}: cornerRadiusDp=${tpl.cornerRadiusDp} nằm ngoài ${caps.cornerRadiusRange}",
+                )
+            }
+        }
+
+        val ghost = KeyShape.GHOST.capabilities()
+        assertFalse(ghost.opacity)
+        assertFalse(ghost.cornerRadius)
+        assertFalse(ghost.shadow)
+        assertEquals(KeyBorderMode.NONE, ghost.border)
+        assertFalse(ghost.keyFillColors)
+
+        val outline = KeyShape.OUTLINE.capabilities()
+        assertFalse(outline.opacity)
+        assertTrue(outline.cornerRadius)
+        assertFalse(outline.shadow)
+        assertEquals(KeyBorderMode.REQUIRED, outline.border)
+        assertFalse(outline.keyFillColors)
+
+        val underline = KeyShape.UNDERLINE.capabilities()
+        assertFalse(underline.opacity)
+        assertFalse(underline.cornerRadius)
+        assertFalse(underline.shadow)
+        assertEquals(KeyBorderMode.REQUIRED, underline.border)
+        assertFalse(underline.keyFillColors)
+        assertEquals("Màu gạch chân", underline.borderColorLabel)
+
+        val bevel = KeyShape.BEVEL_RIM.capabilities()
+        assertTrue(bevel.opacity)
+        assertTrue(bevel.cornerRadius)
+        assertTrue(bevel.shadow)
+        assertFalse(bevel.shadowRequiresOpacity)
+        assertEquals(KeyBorderMode.REQUIRED, bevel.border)
+        assertFalse(bevel.keyFillColors)
+
+        assertFalse(KeyShape.SMOKE.capabilities().keyFillColors)
+        assertFalse(KeyShape.GLOSSY_GLASS.capabilities().keyFillColors)
+        assertFalse(KeyShape.NEON.capabilities().shadow)
+        assertFalse(KeyShape.CORNER_BRACKET.capabilities().shadow)
+        assertTrue(KeyShape.CORNER_BRACKET.capabilities().cornerRadiusRequiresOpacity)
+        assertEquals(0..6, KeyShape.CORNER_BRACKET.capabilities().cornerRadiusRange)
+        assertEquals(4..ThemeKeySpec.MAX_CORNER_RADIUS_DP, KeyShape.CHAMFER.capabilities().cornerRadiusRange)
+
+        for (fixed in listOf(
+            KeyShape.PILL,
+            KeyShape.CIRCLE,
+            KeyShape.LEAF,
+            KeyShape.ARCH,
+            KeyShape.CLOUD,
+            KeyShape.CAT_EAR,
+            KeyShape.HEART,
+            KeyShape.TYPEWRITER,
+        )) {
+            assertFalse(fixed.capabilities().cornerRadius, "$fixed có bo góc cố định")
+        }
+    }
 }
