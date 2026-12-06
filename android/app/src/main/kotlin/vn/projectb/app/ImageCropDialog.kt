@@ -59,6 +59,8 @@ fun ImageCropDialog(
     AlertDialog(
         // Khoá đóng hộp thoại khi đang cắt và nén WebP ngoài luồng chính để tránh trả kết quả dở dang.
         onDismissRequest = { if (!busy) onDismiss() },
+        shape = ProjectBCornerShape,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("Cắt ảnh nền") },
         text = {
             Column(Modifier.fillMaxWidth()) {

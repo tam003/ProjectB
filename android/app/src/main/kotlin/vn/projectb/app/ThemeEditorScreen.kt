@@ -30,28 +30,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -269,13 +259,14 @@ fun ThemeEditorScreen(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(if (editingExisting) "Sửa chủ đề" else "Tạo chủ đề") },
+                    title = { Text(if (editingExisting) "Sửa chủ đề" else "Tạo chủ đề", style = MaterialTheme.typography.titleLarge) },
                     navigationIcon = {
-                        IconButton(onClick = onDone) { Icon(Icons.Filled.Close, contentDescription = "Đóng") }
+                        IconButton(onClick = onDone) { Icon(AppIcons.close, contentDescription = "Đóng", modifier = Modifier.size(20.dp)) }
                     },
                     actions = {
                         TextButton(enabled = false, onClick = {}) { Text("Lưu") }
                     },
+                    colors = cleanTopBarColors(),
                 )
             },
         ) { padding ->
@@ -401,12 +392,14 @@ private fun ThemeEditorContent(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(if (editingExisting) "Sửa chủ đề" else "Tạo chủ đề") },
+                title = { Text(if (editingExisting) "Sửa chủ đề" else "Tạo chủ đề", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
-                    IconButton(onClick = ::requestClose) { Icon(Icons.Filled.Close, contentDescription = "Đóng") }
+                    IconButton(onClick = ::requestClose) { Icon(AppIcons.close, contentDescription = "Đóng", modifier = Modifier.size(20.dp)) }
                 },
+                colors = cleanTopBarColors(),
                 actions = {
                     TextButton(
                         enabled = !saving,
@@ -467,25 +460,26 @@ private fun ThemeEditorContent(
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             // Khung xem trước ghim cố định trên cùng: dùng chính KeyboardView + PopupOverlayView thật.
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PreviewMode.entries.forEach { mode ->
-                    FilterChip(
+                    CleanChip(
+                        label = mode.label,
                         selected = previewMode == mode,
                         onClick = { previewMode = mode },
-                        label = { Text(mode.label) },
                     )
                 }
             }
             EditorKeyboardPreview(settings, resolvedPreview, previewBlurredBitmap, previewMode)
 
             val tabs = listOf("Nền", "Phím", "Chữ & Font", "Chung")
-            TabRow(selectedTabIndex = tabIndex) {
-                tabs.forEachIndexed { idx, label ->
-                    Tab(selected = tabIndex == idx, onClick = { tabIndex = idx }, text = { Text(label) })
-                }
-            }
+            CleanTabBar(
+                tabs = tabs,
+                selectedIndex = tabIndex,
+                onSelect = { tabIndex = it },
+                scrollable = true,
+            )
 
             val hasBackgroundImage = previewRawBitmap != null ||
                 (draft.background.animatedImage && (tempBgPath != null || originalBgFile?.isFile == true))
@@ -755,13 +749,17 @@ private fun BackgroundTab(
 ) {
     val bg = spec.background
     val types = listOf(ThemeBackgroundType.SOLID to "Màu đơn", ThemeBackgroundType.GRADIENT to "Gradient", ThemeBackgroundType.IMAGE to "Ảnh")
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
-        types.forEachIndexed { i, (type, label) ->
-            SegmentedButton(
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        types.forEach { (type, label) ->
+            CleanChip(
+                label = label,
                 selected = bg.type == type,
                 onClick = { onUpdate(spec.copy(background = bg.copy(type = type))) },
-                shape = SegmentedButtonDefaults.itemShape(i, types.size),
-            ) { Text(label) }
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 
@@ -779,12 +777,16 @@ private fun BackgroundTab(
             onPickColor(ColorTarget("Màu kết thúc", bg.gradientEnd) { s, hex -> s.copy(background = s.background.copy(gradientEnd = hex)) })
         }
         SectionHeader("Góc gradient")
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             ThemeBackgroundSpec.VALID_ANGLES.forEach { angle ->
-                FilterChip(
+                CleanChip(
+                    label = "$angle°",
                     selected = bg.gradientAngle == angle,
                     onClick = { onUpdate(spec.copy(background = bg.copy(gradientAngle = angle))) },
-                    label = { Text("$angle°") },
                 )
             }
         }
@@ -910,7 +912,7 @@ private fun TextFontTab(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RadioButton(selected = spec.font == font.id, onClick = null)
+            ProjectBRadioDot(selected = spec.font == font.id)
             Column(Modifier.padding(start = 12.dp)) {
                 Text(font.displayName, style = MaterialTheme.typography.bodyLarge, fontFamily = family)
                 Text(
@@ -973,30 +975,38 @@ private fun GeneralTab(
         Text(
             text = "Hiệu ứng mặc định của chủ đề",
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.semantics { heading() },
         )
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             KeyEffectType.entries.forEach { effect ->
-                FilterChip(
+                CleanChip(
+                    label = effect.displayName,
                     selected = spec.effect == effect,
                     onClick = { onUpdate(spec.copy(effect = effect)) },
-                    label = { Text(effect.displayName) },
                 )
             }
         }
         Text(
             text = "Bộ âm mặc định của chủ đề",
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.semantics { heading() },
         )
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             SoundPack.entries.forEach { pack ->
-                FilterChip(
+                CleanChip(
+                    label = pack.displayName,
                     selected = spec.soundPack == pack.id,
                     onClick = { onUpdate(spec.copy(soundPack = pack.id)) },
-                    label = { Text(pack.displayName) },
                 )
             }
         }
@@ -1014,12 +1024,18 @@ private fun ColorRow(label: String, hex: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            hex.uppercase(),
+            style = monoValueStyle(11.5f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 10.dp),
+        )
         Box(
             Modifier
-                .size(28.dp)
-                .clip(CircleShape)
+                .size(26.dp)
+                .clip(ProjectBCornerShape)
                 .background(Color(argb))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, ProjectBCornerShape),
         )
     }
 }

@@ -26,19 +26,14 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +41,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -164,33 +160,42 @@ fun ThemesScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Chủ đề") },
+                title = { Text("Chủ đề", style = MaterialTheme.typography.headlineMedium) },
                 actions = {
-                    TextButton(onClick = {
-                        try {
-                            importLauncher.launch(arrayOf("*/*"))
-                        } catch (_: ActivityNotFoundException) {
-                            scope.launch { snackbar.showSnackbar("Thiết bị không có trình chọn tệp") }
-                        }
-                    }) { Text("Nhập") }
-                    IconButton(onClick = onOpenTry) { Icon(AppIcons.keyboard, contentDescription = "Gõ thử") }
+                    TextButton(
+                        onClick = {
+                            try {
+                                importLauncher.launch(arrayOf("*/*"))
+                            } catch (_: ActivityNotFoundException) {
+                                scope.launch { snackbar.showSnackbar("Thiết bị không có trình chọn tệp") }
+                            }
+                        },
+                        shape = ProjectBCornerShape,
+                    ) { Text("Nhập") }
+                    IconButton(onClick = onOpenTry) { Icon(AppIcons.keyboard, contentDescription = "Gõ thử", modifier = Modifier.size(20.dp)) }
                 },
+                colors = cleanTopBarColors(),
             )
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = { onOpenEditor(null, null, latestSlot) },
-            ) { Icon(Icons.Filled.Add, contentDescription = "Tạo chủ đề mới") }
+                shape = ProjectBCornerShape,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+            ) { Icon(AppIcons.add, contentDescription = "Tạo chủ đề mới", modifier = Modifier.size(22.dp)) }
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = 156.dp),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 88.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -360,8 +365,12 @@ private fun ThemePairCard(
     onTogglePair: (Boolean) -> Unit,
     onSelectSlot: (ThemeSlot) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(bottom = 12.dp)) {
+    Surface(
+        color = LocalProjectBColors.current.groupSurface,
+        shape = ProjectBCornerShape,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(bottom = if (settings.themePairEnabled) 12.dp else 4.dp)) {
             SettingSwitch(
                 label = "Ghép cặp Sáng / Tối riêng",
                 checked = settings.themePairEnabled,
@@ -439,9 +448,11 @@ private fun ThemeGridCard(
     val density = LocalDensity.current.density
     val cardDrawable = remember(resolved, density, thumb) { ThemeCardDrawable(resolved, density, thumb) }
 
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
-        border = BorderStroke(if (badge != null) 2.dp else 1.dp, if (badge != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+    Surface(
+        color = LocalProjectBColors.current.groupSurface,
+        shape = ProjectBCornerShape,
+        border = if (badge != null) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier.fillMaxWidth().clip(ProjectBCornerShape).clickable(onClick = onSelect),
     ) {
         Column {
             Box(Modifier.fillMaxWidth().height(92.dp).padding(6.dp)) {
@@ -457,12 +468,12 @@ private fun ThemeGridCard(
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(4.dp)
-                            .clip(if (badge == "✓") CircleShape else RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(4.dp))
                             .background(MaterialTheme.colorScheme.primary)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
                     ) {
                         if (badge == "✓") {
-                            Icon(Icons.Filled.Check, contentDescription = "Đang dùng", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
+                            Icon(AppIcons.check, contentDescription = "Đang dùng", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(13.dp))
                         } else {
                             Text(badge, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimary)
                         }
@@ -473,10 +484,17 @@ private fun ThemeGridCard(
                 Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(
+                    name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (badge != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 Box {
                     IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Tuỳ chọn cho $name")
+                        Icon(AppIcons.moreVert, contentDescription = "Tuỳ chọn cho $name", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         menu { menuOpen = false }

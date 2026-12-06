@@ -34,15 +34,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -296,16 +291,17 @@ fun StickerScreen(
             onValueChange = { searchQuery = it },
             placeholder = { Text("Tìm theo tên hoặc tag…") },
             singleLine = true,
-            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+            leadingIcon = { Icon(AppIcons.search, contentDescription = null, modifier = Modifier.size(18.dp)) },
             trailingIcon = if (searchQuery.isNotEmpty()) {
                 {
                     IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Xoá từ khoá")
+                        Icon(AppIcons.close, contentDescription = "Xoá từ khoá", modifier = Modifier.size(18.dp))
                     }
                 }
             } else {
                 null
             },
+            shape = ProjectBCornerShape,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         )
 
@@ -314,61 +310,62 @@ fun StickerScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(key = FILTER_ALL) {
-                FilterChip(
+                CleanChip(
+                    label = "Tất cả",
                     selected = activeFilter == FILTER_ALL,
                     onClick = {
                         activeFilter = FILTER_ALL
                         reorderItemsMode = false
                     },
-                    label = { Text("Tất cả") },
                 )
             }
             item(key = FILTER_FAVORITES) {
-                FilterChip(
+                CleanChip(
+                    label = "Yêu thích",
                     selected = activeFilter == FILTER_FAVORITES,
                     onClick = {
                         activeFilter = FILTER_FAVORITES
                         reorderItemsMode = false
                     },
-                    label = { Text("Yêu thích") },
                 )
             }
             item(key = FILTER_DOWNLOADED) {
-                FilterChip(
+                CleanChip(
+                    label = "Đã tải",
                     selected = activeFilter == FILTER_DOWNLOADED,
                     onClick = {
                         activeFilter = FILTER_DOWNLOADED
                         reorderItemsMode = false
                     },
-                    label = { Text("Đã tải") },
                 )
             }
             item(key = FILTER_ONLINE) {
-                FilterChip(
+                CleanChip(
+                    label = "Online",
                     selected = activeFilter == FILTER_ONLINE,
                     onClick = {
                         activeFilter = FILTER_ONLINE
                         reorderItemsMode = false
                     },
-                    label = { Text("Online") },
                 )
             }
             items(packs, key = { "pack-${it.id}" }) { pack ->
                 val key = packFilterKey(pack.id)
-                FilterChip(
+                CleanChip(
+                    label = pack.name,
                     selected = activeFilter == key,
                     onClick = {
                         activeFilter = key
                         reorderItemsMode = false
                         focusedReorderItemId = null
                     },
-                    label = { Text(pack.name) },
                 )
             }
             item(key = "create-pack") {
-                AssistChip(
+                CleanChip(
+                    label = "+ Tạo bộ",
+                    selected = false,
                     onClick = { createPackOpen = true },
-                    label = { Text("+ Tạo bộ") },
                 )
             }
         }
@@ -711,20 +708,24 @@ private fun PackActionBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TextButton(onClick = onRename) { Text("Đổi tên") }
-        TextButton(
+        IconButton(
             onClick = onMoveUp,
             enabled = canMoveUp,
-            modifier = Modifier.semantics { contentDescription = "Đưa bộ ${pack.name} lên" },
-        ) { Text("↑") }
-        TextButton(
+            modifier = Modifier.size(34.dp),
+        ) {
+            Icon(AppIcons.arrowUp, contentDescription = "Đưa bộ ${pack.name} lên", modifier = Modifier.size(16.dp))
+        }
+        IconButton(
             onClick = onMoveDown,
             enabled = canMoveDown,
-            modifier = Modifier.semantics { contentDescription = "Đưa bộ ${pack.name} xuống" },
-        ) { Text("↓") }
-        FilterChip(
+            modifier = Modifier.size(34.dp),
+        ) {
+            Icon(AppIcons.arrowDown, contentDescription = "Đưa bộ ${pack.name} xuống", modifier = Modifier.size(16.dp))
+        }
+        CleanChip(
+            label = "Sắp xếp mục",
             selected = reorderItemsMode,
             onClick = onToggleReorderItems,
-            label = { Text("Sắp xếp mục") },
         )
         TextButton(onClick = onDeletePack) { Text("Xoá bộ") }
     }
@@ -738,8 +739,8 @@ private fun PackItemReorderBar(
     onMoveRight: () -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        shape = RoundedCornerShape(8.dp),
+        color = LocalProjectBColors.current.groupSurface,
+        shape = ProjectBCornerShape,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
         Row(
@@ -748,21 +749,17 @@ private fun PackItemReorderBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                "Chọn mục rồi bấm ← / →",
+                "Chọn mục rồi đổi vị trí",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(
-                onClick = onMoveLeft,
-                enabled = canMoveLeft,
-                modifier = Modifier.semantics { contentDescription = "Di chuyển sang trái" },
-            ) { Text("←") }
-            TextButton(
-                onClick = onMoveRight,
-                enabled = canMoveRight,
-                modifier = Modifier.semantics { contentDescription = "Di chuyển sang phải" },
-            ) { Text("→") }
+            IconButton(onClick = onMoveLeft, enabled = canMoveLeft, modifier = Modifier.size(34.dp)) {
+                Icon(AppIcons.arrowLeft, contentDescription = "Di chuyển sang trái", modifier = Modifier.size(16.dp))
+            }
+            IconButton(onClick = onMoveRight, enabled = canMoveRight, modifier = Modifier.size(34.dp)) {
+                Icon(AppIcons.arrowRight, contentDescription = "Di chuyển sang phải", modifier = Modifier.size(16.dp))
+            }
         }
     }
 }
@@ -812,8 +809,8 @@ private fun VaultMediaCell(
         Modifier
             .aspectRatio(1f)
             .padding(4.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .border(if (highlighted) 2.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
+            .clip(ProjectBCornerShape)
+            .border(if (highlighted) 2.dp else 1.dp, borderColor, ProjectBCornerShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
@@ -831,38 +828,50 @@ private fun VaultMediaCell(
             modifier = Modifier.fillMaxSize(),
         )
         if (!item.isDownloaded) {
-            BadgePill("☁", Modifier.align(Alignment.TopStart).padding(4.dp))
+            BadgeIcon(AppIcons.cloud, "Lưu trực tuyến", Modifier.align(Alignment.TopStart).padding(4.dp))
         }
         if (multiSelectMode) {
-            BadgePill(
-                text = if (selected) "✓" else "○",
+            BadgeIcon(
+                icon = if (selected) AppIcons.check else AppIcons.circleOutline,
+                description = if (selected) "Đã chọn" else "Chưa chọn",
                 modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
                 highlighted = selected,
             )
         } else if (item.isFavorite) {
-            BadgePill("★", Modifier.align(Alignment.TopEnd).padding(4.dp))
+            BadgeIcon(AppIcons.starFilled, "Yêu thích", Modifier.align(Alignment.TopEnd).padding(4.dp), accentTint = true)
         }
     }
 }
 
 @Composable
-private fun BadgePill(text: String, modifier: Modifier = Modifier, highlighted: Boolean = false) {
+private fun BadgeIcon(
+    icon: Painter,
+    description: String,
+    modifier: Modifier = Modifier,
+    highlighted: Boolean = false,
+    accentTint: Boolean = false,
+) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(
                 if (highlighted) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
                 },
             )
-            .padding(horizontal = 4.dp, vertical = 1.dp),
+            .padding(3.dp),
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        Icon(
+            painter = icon,
+            contentDescription = description,
+            tint = when {
+                highlighted -> MaterialTheme.colorScheme.onPrimary
+                accentTint -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.size(12.dp),
         )
     }
 }
@@ -933,7 +942,7 @@ private fun MediaItemDetailDialog(
                         remoteUrl = item.previewUrl ?: item.fullUrl,
                         previewCache = previewCache,
                         sizeDp = 72.dp,
-                        modifier = Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)),
+                        modifier = Modifier.size(72.dp).clip(ProjectBCornerShape),
                     )
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -954,8 +963,19 @@ private fun MediaItemDetailDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        OutlinedButton(onClick = onToggleFavorite) {
-                            Text(if (item.isFavorite) "★ Bỏ yêu thích" else "☆ Yêu thích")
+                        OutlinedButton(
+                            onClick = onToggleFavorite,
+                            shape = ProjectBCornerShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(
+                                painter = if (item.isFavorite) AppIcons.starFilled else AppIcons.starOutline,
+                                contentDescription = null,
+                                tint = if (item.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(Modifier.size(6.dp))
+                            Text(if (item.isFavorite) "Bỏ yêu thích" else "Yêu thích")
                         }
                     }
                 }
@@ -994,16 +1014,16 @@ private fun MediaItemDetailDialog(
                     ) {
                         packs.forEach { pack ->
                             val inPack = pack.id in itemPackIds
-                            FilterChip(
+                            CleanChip(
+                                label = pack.name,
                                 selected = inPack,
                                 onClick = { onTogglePack(pack.id, inPack) },
-                                label = { Text(pack.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             )
                         }
                     }
                 }
 
-                HorizontalDivider()
+                Spacer(Modifier.height(6.dp))
 
                 if (!item.isDownloaded && item.canDownloadOffline) {
                     Button(onClick = onDownloadOffline, modifier = Modifier.fillMaxWidth()) {

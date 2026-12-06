@@ -1,19 +1,37 @@
 package vn.projectb.app
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import vn.projectb.data.KeyboardSettings
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     setupStep: SetupStep,
@@ -24,40 +42,130 @@ fun HomeScreen(
     navigate: (String) -> Unit,
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text("Cài đặt") },
-                actions = {
-                    IconButton(onClick = { navigate(Routes.TRY) }) { Icon(AppIcons.keyboard, contentDescription = "Gõ thử") }
-                },
+            HomeHeader(
+                setupDone = setupStep == SetupStep.DONE,
+                settings = settings,
+                onTryClick = { navigate(Routes.TRY) },
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(bottom = 20.dp),
+        ) {
             item { SetupBanner(setupStep, actions.openImeSettings, actions.showImePicker) }
             // Cài đặt chưa đọc xong thì chưa hiện các mục có dòng mô tả, tránh một khung hình hiện giá trị mặc định.
             if (settings != null) {
                 item { SectionHeader("Bàn phím") }
-                item { SettingsRow(AppIcons.keyboard, "Bố cục bàn phím", SettingsSummaries.layout(settings)) { navigate(Routes.LAYOUT) } }
-                item { SettingsRow(AppIcons.keys, "Phím", SettingsSummaries.keys(settings)) { navigate(Routes.KEYS) } }
-                item { SettingsRow(AppIcons.vibration, "Âm thanh và rung", SettingsSummaries.feedback(settings)) { navigate(Routes.FEEDBACK) } }
-                item { SectionHeader("Kiểu gõ") }
-                item { SettingsRow(AppIcons.inputMethod, "Kiểu gõ", SettingsSummaries.inputMethod(settings)) { navigate(Routes.INPUT_METHOD) } }
-                item { SettingsRow(AppIcons.suggestions, "Gợi ý và tự sửa", SettingsSummaries.suggestions(settings)) { navigate(Routes.SUGGESTIONS) } }
                 item {
-                    SettingsRow(AppIcons.shortcuts, "Gõ tắt", SettingsSummaries.shortcuts(settings.shortcutsEnabled, shortcutCount)) {
-                        navigate(Routes.SHORTCUTS)
+                    SettingsGroup {
+                        SettingsRow(AppIcons.layout, "Bố cục bàn phím", SettingsSummaries.layout(settings)) { navigate(Routes.LAYOUT) }
+                        SettingsRow(AppIcons.keys, "Phím", SettingsSummaries.keys(settings)) { navigate(Routes.KEYS) }
+                        SettingsRow(AppIcons.vibration, "Âm thanh và rung", SettingsSummaries.feedback(settings)) { navigate(Routes.FEEDBACK) }
+                    }
+                }
+                item { SectionHeader("Kiểu gõ") }
+                item {
+                    SettingsGroup {
+                        SettingsRow(AppIcons.inputMethod, "Kiểu gõ", SettingsSummaries.inputMethod(settings)) { navigate(Routes.INPUT_METHOD) }
+                        SettingsRow(AppIcons.suggestions, "Gợi ý và tự sửa", SettingsSummaries.suggestions(settings)) { navigate(Routes.SUGGESTIONS) }
+                        SettingsRow(AppIcons.shortcuts, "Gõ tắt", SettingsSummaries.shortcuts(settings.shortcutsEnabled, shortcutCount)) {
+                            navigate(Routes.SHORTCUTS)
+                        }
                     }
                 }
                 item { SectionHeader("Tiện ích") }
-                item { SettingsRow(AppIcons.clipboard, "Bộ nhớ tạm", SettingsSummaries.clipboard(settings)) { navigate(Routes.CLIPBOARD) } }
-                item { SettingsRow(AppIcons.stickers, "Sticker và GIF", SettingsSummaries.media(mediaCount)) { navigate(Routes.STICKERS) } }
-                item { SettingsRow(AppIcons.storage, "Dung lượng", "Quản lý bộ nhớ sticker, chủ đề và bộ nhớ đệm") { navigate(Routes.STORAGE) } }
+                item {
+                    SettingsGroup {
+                        SettingsRow(AppIcons.clipboard, "Bộ nhớ tạm", SettingsSummaries.clipboard(settings)) { navigate(Routes.CLIPBOARD) }
+                        SettingsRow(AppIcons.stickers, "Sticker và GIF", SettingsSummaries.media(mediaCount)) { navigate(Routes.STICKERS) }
+                        SettingsRow(AppIcons.storage, "Dung lượng", "Quản lý bộ nhớ sticker, chủ đề và bộ nhớ đệm") { navigate(Routes.STORAGE) }
+                    }
+                }
             }
             item { SectionHeader("Quyền riêng tư") }
-            item { SettingsRow(AppIcons.privacy, "Dữ liệu và quyền riêng tư", "Xoá dữ liệu đã học, xoá bộ nhớ tạm") { navigate(Routes.PRIVACY) } }
+            item {
+                SettingsGroup {
+                    SettingsRow(AppIcons.privacy, "Dữ liệu và quyền riêng tư", "Xoá dữ liệu đã học, xoá bộ nhớ tạm") { navigate(Routes.PRIVACY) }
+                }
+            }
             item { SectionHeader("Khác") }
-            item { SettingsRow(AppIcons.about, "Giới thiệu và giấy phép", null) { navigate(Routes.ABOUT) } }
+            item {
+                SettingsGroup {
+                    SettingsRow(AppIcons.about, "Giới thiệu và giấy phép", null) { navigate(Routes.ABOUT) }
+                }
+            }
+            item { Spacer(Modifier.height(4.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun HomeHeader(
+    setupDone: Boolean,
+    settings: KeyboardSettings?,
+    onTryClick: () -> Unit,
+) {
+    val ext = LocalProjectBColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .padding(start = 18.dp, end = 16.dp, top = 10.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text("Cài đặt", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
+            if (setupDone && settings != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                    Text(
+                        text = "ProjectB · ${SettingsSummaries.methodName(settings.inputMethod)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+        Surface(
+            color = ext.chipSurface,
+            shape = ProjectBCornerShape,
+            modifier = Modifier
+                .clip(ProjectBCornerShape)
+                .semantics(mergeDescendants = true) { contentDescription = "Gõ thử" }
+                .clickable(role = Role.Button, onClick = onTryClick),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    painter = AppIcons.keyboard,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "Gõ thử",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
     }
 }

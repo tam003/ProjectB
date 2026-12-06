@@ -5,7 +5,9 @@ import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,11 +76,19 @@ fun ShortcutScreen(settings: KeyboardSettings, editor: SettingsEditor, repositor
 
     // Không cuộn cả màn hình: danh sách gõ tắt là LazyColumn tự cuộn, lồng vào verticalScroll sẽ lỗi.
     SubScreen("Gõ tắt", onBack, scrollable = false) {
-        SettingSwitch("Bật gõ tắt (ko → không)", settings.shortcutsEnabled, note = "Chỉ hoạt động khi đang gõ tiếng Việt.") { v ->
-            editor.update { it.copy(shortcutsEnabled = v) }
+        Spacer(Modifier.height(8.dp))
+        SettingsGroup {
+            SettingSwitch("Bật gõ tắt (ko → không)", settings.shortcutsEnabled, note = "Chỉ hoạt động khi đang gõ tiếng Việt.") { v ->
+                editor.update { it.copy(shortcutsEnabled = v) }
+            }
         }
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Gõ chữ tắt rồi dấu cách hoặc dấu câu để bung ra. Xoá lùi ngay sau đó để lấy lại chữ tắt.")
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Gõ chữ tắt rồi dấu cách hoặc dấu câu để bung ra. Xoá lùi ngay sau đó để lấy lại chữ tắt.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedTextField(
                 value = abbreviation,
                 onValueChange = {
@@ -86,6 +97,7 @@ fun ShortcutScreen(settings: KeyboardSettings, editor: SettingsEditor, repositor
                 },
                 label = { Text("Chữ tắt (vd. hn)") },
                 singleLine = true,
+                shape = ProjectBCornerShape,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
@@ -96,24 +108,40 @@ fun ShortcutScreen(settings: KeyboardSettings, editor: SettingsEditor, repositor
                 },
                 label = { Text("Thay bằng (vd. Hà Nội)") },
                 singleLine = true,
+                shape = ProjectBCornerShape,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (error == null && ShortcutInput.replacesExisting(abbreviation, shortcuts.keys)) {
-                Text("Sẽ thay gõ tắt đã có", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Sẽ thay gõ tắt đã có", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
-            Button(onClick = ::save) { Text("Thêm hoặc sửa") }
-            LazyColumn(Modifier.weight(1f)) {
+            Button(onClick = ::save, shape = ProjectBCornerShape) { Text("Thêm hoặc sửa") }
+            val ext = LocalProjectBColors.current
+            LazyColumn(
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 items(shortcuts.entries.sortedBy { it.key }, key = { it.key }) { (short, full) ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(short, Modifier.width(96.dp), fontWeight = FontWeight.Bold)
-                        Text(full, Modifier.weight(1f))
-                        TextButton(
-                            onClick = { delete(short) },
-                            modifier = Modifier.semantics { contentDescription = "Xoá gõ tắt $short" },
-                        ) { Text("Xoá") }
+                    Surface(color = ext.groupSurface, shape = ProjectBCornerShape, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(short, Modifier.width(88.dp), style = monoValueStyle(13.5f), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                            Text(full, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(
+                                onClick = { delete(short) },
+                                shape = ProjectBCornerShape,
+                                modifier = Modifier.semantics { contentDescription = "Xoá gõ tắt $short" },
+                            ) { Text("Xoá") }
+                        }
                     }
                 }
             }

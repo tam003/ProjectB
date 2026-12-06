@@ -23,31 +23,22 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -207,28 +198,26 @@ fun StoreScreen(
     val currentGifsState = gifsState
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Cửa hàng") },
+                title = { Text("Cửa hàng", style = MaterialTheme.typography.headlineMedium) },
                 actions = {
                     IconButton(onClick = { serverDialogOpen = true }) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "Cài đặt máy chủ")
+                        Icon(AppIcons.settings, contentDescription = "Cài đặt máy chủ", modifier = Modifier.size(20.dp))
                     }
                 },
+                colors = cleanTopBarColors(),
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
-                StoreTab.entries.forEach { tab ->
-                    Tab(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        text = { Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
-            }
+            CleanTabBar(
+                tabs = StoreTab.entries.map { it.label },
+                selectedIndex = selectedTab.ordinal,
+                onSelect = { selectedTab = StoreTab.entries[it] },
+            )
 
             when (selectedTab) {
                 StoreTab.THEMES -> StoreThemesTab(
@@ -406,7 +395,11 @@ private fun RemoteThemeCard(
     previewCache: OnlinePreviewCache,
     onDownload: () -> Unit,
 ) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
+    Surface(
+        color = LocalProjectBColors.current.groupSurface,
+        shape = ProjectBCornerShape,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!theme.previewUrl.isNullOrBlank()) {
                 RemotePreviewImage(
@@ -418,7 +411,7 @@ private fun RemoteThemeCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(120.dp)
-                        .clip(RoundedCornerShape(8.dp)),
+                        .clip(ProjectBCornerShape),
                 )
             }
             Text(theme.name, style = MaterialTheme.typography.titleMedium)
@@ -446,7 +439,7 @@ private fun RemoteThemeCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(onClick = onDownload) { Text("Tải về") }
+                Button(onClick = onDownload, shape = ProjectBCornerShape) { Text("Tải về") }
             }
         }
     }
@@ -468,10 +461,10 @@ private fun StorePacksTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             PackKindFilter.entries.forEach { kind ->
-                FilterChip(
+                CleanChip(
+                    label = kind.label,
                     selected = selectedKind == kind,
                     onClick = { onSelectKind(kind) },
-                    label = { Text(kind.label) },
                 )
             }
         }
@@ -519,8 +512,10 @@ private fun RemotePackCard(
 ) {
     val coverUrl = pack.coverUrl ?: pack.previewItems.firstOrNull()?.url
     val kindLabel = if (pack.kind.equals("gif", ignoreCase = true)) "GIF" else "Sticker"
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick),
+    Surface(
+        color = LocalProjectBColors.current.groupSurface,
+        shape = ProjectBCornerShape,
+        modifier = Modifier.fillMaxWidth().clip(ProjectBCornerShape).clickable(role = Role.Button, onClick = onClick),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(12.dp),
@@ -532,7 +527,7 @@ private fun RemotePackCard(
                 rawUrl = coverUrl,
                 previewCache = previewCache,
                 sizeDp = 72.dp,
-                modifier = Modifier.size(72.dp).clip(RoundedCornerShape(10.dp)),
+                modifier = Modifier.size(72.dp).clip(ProjectBCornerShape),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
@@ -548,7 +543,7 @@ private fun RemotePackCard(
                     )
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = ProjectBCornerShape,
                     ) {
                         Text(
                             kindLabel,
@@ -660,7 +655,7 @@ private fun PackDetailDialog(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .aspectRatio(1f)
-                                                    .clip(RoundedCornerShape(8.dp)),
+                                                    .clip(ProjectBCornerShape),
                                             )
                                         }
                                         repeat(3 - rowItems.size) {
@@ -776,7 +771,7 @@ private fun StoreGifsTab(
                 if (attributionText.isNotBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = ProjectBCornerShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -813,7 +808,7 @@ private fun StoreGifsTab(
                             Box(
                                 Modifier
                                     .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(ProjectBCornerShape)
                                     .clickable(role = Role.Button) { onBookmarkGif(gif, response.provider) }
                                     .semantics { contentDescription = label },
                             ) {
@@ -907,9 +902,10 @@ private fun ServerSettingsDialog(
 
 @Composable
 private fun OfflineBanner(reason: String, onRetry: () -> Unit) {
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        color = LocalProjectBColors.current.groupSurface,
+        shape = ProjectBCornerShape,
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),

@@ -13,13 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -96,6 +94,8 @@ fun ColorPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = ProjectBCornerShape,
+        containerColor = MaterialTheme.colorScheme.surface,
         // Tắt bề rộng mặc định của nền tảng để tránh vòng lặp đo kích thước giữa DialogLayout và OutlinedTextField trong Compose.
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 420.dp),
@@ -103,7 +103,7 @@ fun ColorPickerDialog(
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -114,18 +114,23 @@ fun ColorPickerDialog(
                         Modifier
                             .weight(1f)
                             .height(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(ProjectBCornerShape)
                             .background(Color(startArgb))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, ProjectBCornerShape),
                     )
-                    Text("→")
+                    Icon(
+                        painter = AppIcons.arrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
                     Box(
                         Modifier
                             .weight(1f)
                             .height(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(ProjectBCornerShape)
                             .background(Color(currentArgb))
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, ProjectBCornerShape),
                     )
                 }
 
@@ -139,7 +144,7 @@ fun ColorPickerDialog(
                                 Box(
                                     Modifier
                                         .size(32.dp)
-                                        .clip(CircleShape)
+                                        .clip(ProjectBCornerShape)
                                         .background(Color(swatch))
                                         .border(
                                             width = if (selected) 2.dp else 1.dp,
@@ -148,7 +153,7 @@ fun ColorPickerDialog(
                                             } else {
                                                 MaterialTheme.colorScheme.outlineVariant
                                             },
-                                            shape = CircleShape,
+                                            shape = ProjectBCornerShape,
                                         )
                                         .semantics { contentDescription = "Màu gợi ý ${ThemeColor.formatRgb(swatch)}" }
                                         .clickable(role = Role.Button) { applyArgb(target) },
@@ -229,10 +234,15 @@ private fun HsvSlider(
     onChange: (Float) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            Text(valueText, style = MaterialTheme.typography.bodySmall)
+            Text(valueText, style = monoValueStyle(12f), color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        ProjectBSlider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            haloColor = MaterialTheme.colorScheme.surface,
+        )
     }
 }

@@ -2,12 +2,12 @@ package vn.projectb.app
 
 import android.annotation.SuppressLint
 import android.view.View
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,7 +38,6 @@ private const val MIN_PERCENT = KeyboardSettings.MIN_SIZE_PERCENT
 private const val MAX_PERCENT = KeyboardSettings.MAX_SIZE_PERCENT
 private const val PERCENT_STEP = KeyboardSettings.SIZE_PERCENT_STEP
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LayoutScreen(
     settings: KeyboardSettings,
@@ -60,52 +60,60 @@ fun LayoutScreen(
 
     SubScreen("Bố cục bàn phím", onBack) {
         KeyboardPreview(settings, draft, theme)
-        SliderRow(
-            label = "Chiều cao bàn phím",
-            valueText = "${draft.heightPercent}%",
-            value = height,
-            range = percentRange,
-            steps = percentSteps,
-            onChange = { height = it },
-            onDone = {
-                editor.update(onFailure = { height = settings.keyboardHeightPercent.toFloat() }) {
-                    it.copy(keyboardHeightPercent = draft.heightPercent)
-                }
-            },
-        )
-        SliderRow(
-            label = "Cỡ chữ trên phím",
-            valueText = "${draft.textPercent}%",
-            value = text,
-            range = percentRange,
-            steps = percentSteps,
-            onChange = { text = it },
-            onDone = {
-                editor.update(onFailure = { text = settings.keyTextPercent.toFloat() }) { it.copy(keyTextPercent = draft.textPercent) }
-            },
-        )
-        SliderRow(
-            label = "Khoảng cách giữa các phím",
-            valueText = "${draft.keyGapDp} dp",
-            value = gap,
-            range = KeyboardSettings.MIN_KEY_GAP_DP.toFloat()..KeyboardSettings.MAX_KEY_GAP_DP.toFloat(),
-            steps = KeyboardSettings.MAX_KEY_GAP_DP - KeyboardSettings.MIN_KEY_GAP_DP - 1,
-            onChange = { gap = it },
-            onDone = {
-                editor.update(onFailure = { gap = settings.keyGapDp.toFloat() }) { it.copy(keyGapDp = draft.keyGapDp) }
-            },
-        )
+        SectionHeader("Kích thước")
+        SettingsGroup {
+            SliderRow(
+                label = "Chiều cao bàn phím",
+                valueText = "${draft.heightPercent}%",
+                value = height,
+                range = percentRange,
+                steps = percentSteps,
+                onChange = { height = it },
+                onDone = {
+                    editor.update(onFailure = { height = settings.keyboardHeightPercent.toFloat() }) {
+                        it.copy(keyboardHeightPercent = draft.heightPercent)
+                    }
+                },
+            )
+            SliderRow(
+                label = "Cỡ chữ trên phím",
+                valueText = "${draft.textPercent}%",
+                value = text,
+                range = percentRange,
+                steps = percentSteps,
+                onChange = { text = it },
+                onDone = {
+                    editor.update(onFailure = { text = settings.keyTextPercent.toFloat() }) { it.copy(keyTextPercent = draft.textPercent) }
+                },
+            )
+            SliderRow(
+                label = "Khoảng cách giữa các phím",
+                valueText = "${draft.keyGapDp} dp",
+                value = gap,
+                range = KeyboardSettings.MIN_KEY_GAP_DP.toFloat()..KeyboardSettings.MAX_KEY_GAP_DP.toFloat(),
+                steps = KeyboardSettings.MAX_KEY_GAP_DP - KeyboardSettings.MIN_KEY_GAP_DP - 1,
+                onChange = { gap = it },
+                onDone = {
+                    editor.update(onFailure = { gap = settings.keyGapDp.toFloat() }) { it.copy(keyGapDp = draft.keyGapDp) }
+                },
+            )
+        }
         SectionHeader("Một tay")
         val modes = listOf(OneHanded.LEFT, OneHanded.OFF, OneHanded.RIGHT)
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            modes.forEachIndexed { index, mode ->
-                SegmentedButton(
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            modes.forEach { mode ->
+                CleanChip(
+                    label = SettingsSummaries.oneHandedLabel(mode),
                     selected = settings.oneHanded == mode,
                     onClick = { editor.update { it.withOneHanded(mode) } },
-                    shape = SegmentedButtonDefaults.itemShape(index, modes.size),
-                ) { Text(SettingsSummaries.oneHandedLabel(mode)) }
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
+        Spacer(Modifier.height(10.dp))
         TextButton(
             onClick = {
                 editor.update {
@@ -116,7 +124,8 @@ fun LayoutScreen(
                     ).withOneHanded(OneHanded.OFF)
                 }
             },
-            modifier = Modifier.padding(8.dp),
+            shape = ProjectBCornerShape,
+            modifier = Modifier.padding(horizontal = 12.dp),
         ) { Text("Khôi phục mặc định") }
     }
 }
@@ -163,6 +172,10 @@ private fun KeyboardPreview(
         onRelease = { view ->
             view.setTheme(ResolvedKeyboardTheme.default(view.context), previewBitmap = null)
         },
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Xem trước bàn phím" },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(ProjectBCornerShape)
+            .semantics { contentDescription = "Xem trước bàn phím" },
     )
 }

@@ -8,11 +8,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -94,6 +91,7 @@ fun StorageScreen(
     val current = summary
     val currentLoadError = loadError
     SubScreen("Dung lượng", onBack, snackbarHost = snackbar) {
+        Spacer(Modifier.height(8.dp))
         if (current == null) {
             Text(
                 currentLoadError ?: "Đang tính dung lượng…",
@@ -106,7 +104,7 @@ fun StorageScreen(
 
         SectionHeader("Dọn dẹp")
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
@@ -117,6 +115,7 @@ fun StorageScreen(
                     }
                 },
                 enabled = !busy,
+                shape = ProjectBCornerShape,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Xoá bộ nhớ đệm") }
 
@@ -132,6 +131,7 @@ fun StorageScreen(
                     }
                 },
                 enabled = !busy,
+                shape = ProjectBCornerShape,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Xoá tệp tải từ server (giữ đánh dấu)") }
         }
@@ -139,12 +139,14 @@ fun StorageScreen(
         statusMessage?.let { Note(it) }
 
         SectionHeader("Tải về")
-        SettingSwitch(
-            label = "Chỉ tải khi có Wi-Fi",
-            checked = settings.wifiOnlyDownload,
-            note = "Áp dụng khi tải chủ đề và bộ sticker/GIF từ cửa hàng.",
-        ) { checked ->
-            editor.update { it.copy(wifiOnlyDownload = checked) }
+        SettingsGroup {
+            SettingSwitch(
+                label = "Chỉ tải khi có Wi-Fi",
+                checked = settings.wifiOnlyDownload,
+                note = "Áp dụng khi tải chủ đề và bộ sticker/GIF từ cửa hàng.",
+            ) { checked ->
+                editor.update { it.copy(wifiOnlyDownload = checked) }
+            }
         }
 
         if (current != null) {
@@ -152,10 +154,7 @@ fun StorageScreen(
             if (current.packs.isEmpty()) {
                 Note("Chưa có bộ sticker hoặc GIF nào.")
             } else {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                SettingsGroup {
                     current.packs.forEach { pack ->
                         PackStorageRow(
                             pack = pack,
@@ -175,20 +174,22 @@ fun StorageScreen(
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
     }
 }
 
 @Composable
 private fun StorageSummaryCard(summary: StorageSummary) {
-    Card(Modifier.fillMaxWidth().padding(16.dp)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Tổng dung lượng đang dùng", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(SettingsSummaries.formatBytes(summary.totalBytes), style = MaterialTheme.typography.headlineMedium)
-            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            StorageLine("Sticker & GIF đã tải", summary.mediaBytes)
-            StorageLine("Chủ đề tự tạo", summary.themesBytes)
-            StorageLine("Bộ nhớ đệm (xem trước & gửi)", summary.cacheBytes)
+    SettingsGroup {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Tổng dung lượng đang dùng", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(SettingsSummaries.formatBytes(summary.totalBytes), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StorageLine("Sticker & GIF đã tải", summary.mediaBytes)
+                StorageLine("Chủ đề tự tạo", summary.themesBytes)
+                StorageLine("Bộ nhớ đệm (xem trước & gửi)", summary.cacheBytes)
+            }
         }
     }
 }
@@ -196,8 +197,8 @@ private fun StorageSummaryCard(summary: StorageSummary) {
 @Composable
 private fun StorageLine(label: String, bytes: Long) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Text(SettingsSummaries.formatBytes(bytes), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(SettingsSummaries.formatBytes(bytes), style = monoValueStyle(12.5f), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -207,24 +208,22 @@ private fun PackStorageRow(
     enabled: Boolean,
     onRemoveFiles: () -> Unit,
 ) {
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(pack.packName, style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    "${pack.downloadedItems} / ${pack.totalItems} mục đã tải · ${SettingsSummaries.formatBytes(pack.bytes)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (pack.downloadedServerItems > 0) {
-                TextButton(onClick = onRemoveFiles, enabled = enabled) {
-                    Text("Xoá file")
-                }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(pack.packName, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                "${pack.downloadedItems} / ${pack.totalItems} mục đã tải · ${SettingsSummaries.formatBytes(pack.bytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (pack.downloadedServerItems > 0) {
+            TextButton(onClick = onRemoveFiles, enabled = enabled, shape = ProjectBCornerShape) {
+                Text("Xoá file")
             }
         }
     }

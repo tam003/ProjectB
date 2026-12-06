@@ -8,8 +8,9 @@ import android.widget.ImageView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -165,10 +167,11 @@ internal fun LocalOrOnlineMediaPreview(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         when (val current = state) {
             PreviewLoadState.Loading -> Unit
-            PreviewLoadState.Missing -> Text(
-                "⚠",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            PreviewLoadState.Missing -> Icon(
+                painter = AppIcons.warning,
+                contentDescription = "Không tải được ảnh",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
             )
             is PreviewLoadState.Ready -> MediaDrawableImage(current.drawable, Modifier.fillMaxSize())
         }

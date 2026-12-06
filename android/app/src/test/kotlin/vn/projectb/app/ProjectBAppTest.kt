@@ -28,6 +28,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -216,7 +217,7 @@ class ProjectBAppTest {
             )
         }
         show(startRoute = Routes.STICKERS)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("⚠").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Không tải được ảnh").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Sticker").performTouchInput { longClick() }
         compose.onNodeWithText("Xoá ảnh này khỏi kho?").assertExists()
         compose.onNodeWithText("Xoá").performClick()
