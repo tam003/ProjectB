@@ -1,5 +1,6 @@
 package vn.projectb.keyboard.theme
 
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -9,6 +10,7 @@ import android.util.LruCache
 import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -57,6 +59,39 @@ class BackgroundBitmapCache(
     ): Job? {
         if (width <= 0 || height <= 0) return null
         val key = CacheKey(file.path, updatedAt, width, height, blurRadius)
+        return startDecodeJob(key, width, height, blurRadius, onReady) {
+            decodeAndPrepare(file, width, height, blurRadius)
+        }
+    }
+
+    /**
+     * Giải mã ảnh nền tích hợp sẵn trong APK (`assets/themes/...`) qua cùng bộ đệm LRU và cơ chế thế hệ;
+     * hoạt động cả trong Direct Boot khi chưa mở khoá bộ nhớ người dùng.
+     */
+    fun requestAsset(
+        assets: AssetManager,
+        assetPath: String,
+        width: Int,
+        height: Int,
+        blurRadius: Int,
+        onReady: (Bitmap?) -> Unit,
+    ): Job? {
+        if (width <= 0 || height <= 0 || assetPath.isBlank()) return null
+        val key = CacheKey("asset:$assetPath", 0L, width, height, blurRadius)
+        return startDecodeJob(key, width, height, blurRadius, onReady) {
+            decodeAndPrepareAsset(assets, assetPath, width, height, blurRadius)
+        }
+    }
+
+    private fun startDecodeJob(
+        key: CacheKey,
+        width: Int,
+        height: Int,
+        blurRadius: Int,
+        onReady: (Bitmap?) -> Unit,
+        decoder: () -> Bitmap?,
+    ): Job? {
+        if (width <= 0 || height <= 0) return null
         var immediateHit: Bitmap? = null
         var immediateMiss = false
         var requestGen = 0L
@@ -85,7 +120,7 @@ class BackgroundBitmapCache(
         }
 
         val job = scope.launch(io, start = CoroutineStart.LAZY) {
-            val bitmap = decodeAndPrepare(file, width, height, blurRadius)
+            val bitmap = decoder()
             val accepted = synchronized(lru) {
                 if (isActive && generation == requestGen) {
                     if (bitmap != null) {
@@ -195,6 +230,29 @@ class BackgroundBitmapCache(
             sample *= 2
         }
         val decoded = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        return finishDecodedBitmap(decoded, targetW, targetH, blurRadius)
+    }
+
+    private fun decodeAndPrepareAsset(assets: AssetManager, assetPath: String, targetW: Int, targetH: Int, blurRadius: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        val ok = openAssetOrNull(assets, assetPath)?.use { BitmapFactory.decodeStream(it, null, bounds); true } ?: false
+        if (!ok || bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= targetW && bounds.outHeight / (sample * 2) >= targetH) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = openAssetOrNull(assets, assetPath)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+        return finishDecodedBitmap(decoded, targetW, targetH, blurRadius)
+    }
+
+    private fun openAssetOrNull(assets: AssetManager, path: String): InputStream? = try {
+        assets.open(path)
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun finishDecodedBitmap(decoded: Bitmap, targetW: Int, targetH: Int, blurRadius: Int): Bitmap {
         val cropped = try {
             centerCrop(decoded, targetW, targetH)
         } catch (t: Throwable) {

@@ -189,6 +189,18 @@ class ThemeResolverTest {
         val (missingSpec, missingBg) = ThemeResolver.editableSpecFor(context, "custom:missing", isSystemDark = true, repository = null)
         assertEquals(BuiltInThemes.specFor(BuiltInThemes.ID_SYSTEM, true), missingSpec)
         assertNull(missingBg)
+
+        // Chủ đề ảnh built-in vẫn giữ loại IMAGE cùng assetPath cả khi Direct Boot (repository == null).
+        val springResolved = ThemeResolver.resolveById(context, BuiltInThemes.ID_SPRING_SAKURA, isSystemDark = false, repository = null)
+        assertEquals(ThemeBackgroundType.IMAGE, springResolved.background.type)
+        assertEquals("themes/spring_sakura.webp", springResolved.background.assetPath)
+        assertNull(springResolved.background.imageFile)
+
+        // Nhân bản chủ đề ảnh built-in chép asset WebP ra file tạm hợp lệ để chỉnh sửa/xuất gói.
+        val (mapleSpec, mapleFile) = ThemeResolver.editableSpecFor(context, BuiltInThemes.ID_AUTUMN_MAPLE, isSystemDark = true, repository = null)
+        assertEquals(ThemeBackgroundType.IMAGE, mapleSpec.background.type)
+        assertNotNull(mapleFile)
+        assertTrue(mapleFile.isFile && mapleFile.length() > 1024L)
     }
 
     @Test

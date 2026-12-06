@@ -35,6 +35,9 @@ class KeyEffectEngine {
         var active: Boolean = false
         internal var kind: KeyEffectType = KeyEffectType.NONE
         internal var gravity: Float = 0f
+        internal var swayAmp: Float = 0f
+        internal var swayFreq: Float = 0f
+        internal var swayPhase: Float = 0f
         internal var seq: Long = 0L
     }
 
@@ -100,6 +103,12 @@ class KeyEffectEngine {
             KeyEffectType.RIPPLE -> spawnRipple(cx, cy, keyW, keyH)
             KeyEffectType.STAR, KeyEffectType.HEART -> spawnBurstParticles(effect, cx, cy, keyW, keyH, scale)
             KeyEffectType.SNOW -> spawnSnowParticles(left, top, keyW, keyH, scale)
+            KeyEffectType.SAKURA -> spawnFallingLeafParticles(effect, left, top, keyW, keyH, scale, isMaple = false)
+            KeyEffectType.MAPLE_LEAF -> spawnFallingLeafParticles(effect, left, top, keyW, keyH, scale, isMaple = true)
+            KeyEffectType.FIREFLY -> spawnFloatingUpParticles(effect, left, top, keyW, keyH, scale, isBubble = false)
+            KeyEffectType.BUBBLE -> spawnFloatingUpParticles(effect, left, top, keyW, keyH, scale, isBubble = true)
+            KeyEffectType.SPARKLE -> spawnSparkleParticles(cx, cy, keyW, keyH, scale)
+            KeyEffectType.RAIN -> spawnRainParticles(left, top, keyW, keyH, scale)
             KeyEffectType.KEY_GLOW -> spawnGlow(left, top, right, bottom)
             KeyEffectType.NONE, KeyEffectType.RGB_BORDER -> Unit
         }
@@ -134,7 +143,12 @@ class KeyEffectEngine {
                 continue
             }
             if (dtMs > 0f) {
-                p.x += p.vx * dtSec
+                val swayVx = if (p.swayAmp != 0f) {
+                    cos((p.ageMs / 1000f * p.swayFreq + p.swayPhase).toDouble()).toFloat() * p.swayAmp
+                } else {
+                    0f
+                }
+                p.x += (p.vx + swayVx) * dtSec
                 p.y += p.vy * dtSec
                 p.vy += p.gravity * dtSec
                 p.rotation += p.vRot * dtSec
@@ -169,6 +183,9 @@ class KeyEffectEngine {
             p.active = false
             p.ageMs = 0f
             p.kind = KeyEffectType.NONE
+            p.swayAmp = 0f
+            p.swayFreq = 0f
+            p.swayPhase = 0f
             p.seq = 0L
         }
         for (i in glows.indices) {
@@ -217,6 +234,9 @@ class KeyEffectEngine {
             p.vx = cosA * speed
             p.vy = sinA * speed
             p.gravity = 220f * scale
+            p.swayAmp = 0f
+            p.swayFreq = 0f
+            p.swayPhase = 0f
             p.size = (5.5f + (i % 3) * 1.4f) * scale
             p.rotation = if (effect == KeyEffectType.HEART) (i - 2.5f) * 8f else i * 18f
             p.vRot = when (effect) {
@@ -247,6 +267,9 @@ class KeyEffectEngine {
             p.vx = ((i % 3) - 1) * 18f * scale * parityDrift
             p.vy = (38f + (i % 3) * 10f) * scale
             p.gravity = 12f * scale
+            p.swayAmp = 0f
+            p.swayFreq = 0f
+            p.swayPhase = 0f
             p.size = (4.8f + (i % 3) * 1.2f) * scale
             p.rotation = i * 20f
             p.vRot = if (i % 2 == 0) 72f else -72f
@@ -254,6 +277,137 @@ class KeyEffectEngine {
             p.lifeMs = 640f + (i % 3) * 80f
             p.colorIndex = (pressCounter + i) % PALETTE_SIZE
             p.kind = KeyEffectType.SNOW
+            p.active = true
+            p.seq = ++seqCounter
+        }
+    }
+
+    /** Cánh hoa đào / lá phong bay chao nhẹ theo sóng sin khi rơi xuống. */
+    private fun spawnFallingLeafParticles(
+        effect: KeyEffectType,
+        left: Float,
+        top: Float,
+        keyW: Float,
+        keyH: Float,
+        scale: Float,
+        isMaple: Boolean,
+    ) {
+        val windDir = if ((pressCounter and 1) == 0) 1f else -1f
+        for (i in 0 until PARTICLES_PER_PRESS) {
+            val p = acquireParticleSlot()
+            p.x = left + keyW * (0.08f + i * 0.17f)
+            p.y = top + keyH * (0.04f + (i % 3) * 0.16f)
+            p.vx = (if (isMaple) 14f else 22f) * windDir * scale + ((i % 3) - 1) * 10f * scale
+            p.vy = (if (isMaple) 46f else 32f) * scale + (i % 3) * 10f * scale
+            p.gravity = (if (isMaple) 18f else 8f) * scale
+            p.swayAmp = (if (isMaple) 34f else 42f) * scale
+            p.swayFreq = if (isMaple) 4.6f else 5.8f
+            p.swayPhase = i * 1.15f + (pressCounter % 5) * 0.6f
+            p.size = ((if (isMaple) 7.4f else 6.4f) + (i % 3) * 1.5f) * scale
+            p.rotation = i * 32f - 45f
+            p.vRot = (if (i % 2 == 0) 1f else -1f) * (if (isMaple) 96f else 125f)
+            p.ageMs = 0f
+            p.lifeMs = (if (isMaple) 780f else 840f) + (i % 3) * 90f
+            p.colorIndex = (pressCounter + i) % PALETTE_SIZE
+            p.kind = effect
+            p.active = true
+            p.seq = ++seqCounter
+        }
+    }
+
+    /** Đom đóm và bong bóng trôi nhẹ lên trên kèm dao động ngang êm. */
+    private fun spawnFloatingUpParticles(
+        effect: KeyEffectType,
+        left: Float,
+        top: Float,
+        keyW: Float,
+        keyH: Float,
+        scale: Float,
+        isBubble: Boolean,
+    ) {
+        val dir = if ((pressCounter and 1) == 0) 1f else -1f
+        for (i in 0 until PARTICLES_PER_PRESS) {
+            val p = acquireParticleSlot()
+            p.x = left + keyW * (0.12f + i * 0.15f)
+            p.y = top + keyH * (0.55f + (i % 2) * 0.25f)
+            p.vx = ((i % 3) - 1) * 14f * dir * scale
+            p.vy = -((if (isBubble) 56f else 38f) + (i % 3) * 14f) * scale
+            p.gravity = (if (isBubble) -14f else -4f) * scale
+            p.swayAmp = (if (isBubble) 26f else 32f) * scale
+            p.swayFreq = if (isBubble) 6.2f else 4.2f
+            p.swayPhase = i * 1.3f + (pressCounter % 4) * 0.8f
+            p.size = ((if (isBubble) 5.2f else 4.4f) + (i % 3) * 1.5f) * scale
+            p.rotation = 0f
+            p.vRot = 0f
+            p.ageMs = 0f
+            p.lifeMs = (if (isBubble) 660f else 760f) + (i % 3) * 80f
+            p.colorIndex = (pressCounter + i) % PALETTE_SIZE
+            p.kind = effect
+            p.active = true
+            p.seq = ++seqCounter
+        }
+    }
+
+    /** Tia sao lấp lánh 4 cánh bung nhẹ quanh tâm phím và nhấp nháy kích thước. */
+    private fun spawnSparkleParticles(
+        cx: Float,
+        cy: Float,
+        keyW: Float,
+        keyH: Float,
+        scale: Float,
+    ) {
+        val baseAngle = (pressCounter % 6) * 15f
+        for (i in 0 until PARTICLES_PER_PRESS) {
+            val p = acquireParticleSlot()
+            val rad = (baseAngle + i * 60f) * (PI / 180.0)
+            val cosA = cos(rad).toFloat()
+            val sinA = sin(rad).toFloat()
+            val speed = (52f + (i % 3) * 20f) * scale
+            p.x = cx + cosA * (keyW * 0.20f)
+            p.y = cy + sinA * (keyH * 0.18f)
+            p.vx = cosA * speed
+            p.vy = sinA * speed
+            p.gravity = 0f
+            p.swayAmp = 0f
+            p.swayFreq = 0f
+            p.swayPhase = 0f
+            p.size = (6.0f + (i % 3) * 1.6f) * scale
+            p.rotation = i * 15f
+            p.vRot = if (i % 2 == 0) 90f else -90f
+            p.ageMs = 0f
+            p.lifeMs = 460f + (i % 3) * 65f
+            p.colorIndex = (pressCounter + i) % PALETTE_SIZE
+            p.kind = KeyEffectType.SPARKLE
+            p.active = true
+            p.seq = ++seqCounter
+        }
+    }
+
+    /** Hạt mưa chéo rơi nhanh, tạo cảm giác mát dịu trên nền đêm mưa. */
+    private fun spawnRainParticles(
+        left: Float,
+        top: Float,
+        keyW: Float,
+        keyH: Float,
+        scale: Float,
+    ) {
+        for (i in 0 until PARTICLES_PER_PRESS) {
+            val p = acquireParticleSlot()
+            p.x = left + keyW * (0.08f + i * 0.17f)
+            p.y = top + keyH * ((i % 3) * 0.14f - 0.18f)
+            p.vx = -38f * scale
+            p.vy = (165f + (i % 3) * 32f) * scale
+            p.gravity = 60f * scale
+            p.swayAmp = 0f
+            p.swayFreq = 0f
+            p.swayPhase = 0f
+            p.size = (9.5f + (i % 3) * 2.5f) * scale
+            p.rotation = 13f
+            p.vRot = 0f
+            p.ageMs = 0f
+            p.lifeMs = 360f + (i % 3) * 55f
+            p.colorIndex = (pressCounter + i) % PALETTE_SIZE
+            p.kind = KeyEffectType.RAIN
             p.active = true
             p.seq = ++seqCounter
         }
@@ -309,7 +463,7 @@ class KeyEffectEngine {
 
     companion object {
         const val RIPPLE_POOL_SIZE = 16
-        const val PARTICLE_POOL_SIZE = 48
+        const val PARTICLE_POOL_SIZE = 60
         const val GLOW_POOL_SIZE = 12
         const val PARTICLES_PER_PRESS = 6
         const val PALETTE_SIZE = 6

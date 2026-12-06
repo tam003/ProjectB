@@ -17,6 +17,8 @@ data class ResolvedBackground(
     val gradientEnd: Int,
     val gradientAngle: Int,
     val imageFile: File?,
+    /** Đường dẫn ảnh nền tích hợp sẵn trong APK (`assets/themes/...`), dùng được cả lúc Direct Boot. */
+    val assetPath: String? = null,
     val blurRadius: Int,
     val dimAlpha: Int,
     val updatedAt: Long,
@@ -68,17 +70,19 @@ data class ResolvedKeyboardTheme(
             imageFile: File? = null,
             updatedAt: Long = 0L,
             hasPreviewBitmap: Boolean = false,
+            assetPath: String? = null,
         ): ResolvedKeyboardTheme {
-            // Lưu ý: spec.sanitized() sẽ hạ IMAGE về SOLID nếu imageFile == null, nên giữ lại ý định IMAGE khi có ảnh xem trước trong RAM.
+            // Lưu ý: spec.sanitized() sẽ hạ IMAGE về SOLID nếu imageFile == null, nên giữ lại ý định IMAGE khi có ảnh xem trước trong RAM hoặc asset built-in.
             val requestedImage = spec.background.type == ThemeBackgroundType.IMAGE
             val s = spec.sanitized()
             val fallback = if (s.isDark) BuiltInThemes.DARK_SPEC else BuiltInThemes.LIGHT_SPEC
             val bgColor = ThemeColor.parseOrDefault(s.background.color, ThemeColor.parse(fallback.background.color)!!)
             val gradEnd = ThemeColor.parseOrDefault(s.background.gradientEnd, bgColor)
             val usableFile = imageFile?.takeIf { s.background.type == ThemeBackgroundType.IMAGE && it.isFile }
-            // Cho phép giữ type = IMAGE khi Trình tạo theme truyền ảnh cắt trong bộ nhớ (chưa ghi file ra đĩa).
+            val usableAsset = assetPath?.takeIf { requestedImage && usableFile == null && it.isNotBlank() }
+            // Cho phép giữ type = IMAGE khi Trình tạo theme truyền ảnh cắt trong bộ nhớ hoặc khi dùng ảnh built-in trong assets.
             val bgType = when {
-                requestedImage && hasPreviewBitmap -> ThemeBackgroundType.IMAGE
+                requestedImage && (hasPreviewBitmap || usableAsset != null) -> ThemeBackgroundType.IMAGE
                 s.background.type == ThemeBackgroundType.IMAGE && usableFile == null -> ThemeBackgroundType.SOLID
                 else -> s.background.type
             }
@@ -97,10 +101,11 @@ data class ResolvedKeyboardTheme(
                     gradientEnd = gradEnd,
                     gradientAngle = s.background.gradientAngle,
                     imageFile = usableFile,
+                    assetPath = usableAsset,
                     blurRadius = s.background.blurRadius,
                     dimAlpha = s.background.dimAlpha,
                     updatedAt = updatedAt,
-                    animatedImage = bgType == ThemeBackgroundType.IMAGE && s.background.animatedImage,
+                    animatedImage = bgType == ThemeBackgroundType.IMAGE && usableFile != null && s.background.animatedImage,
                 ),
                 keyFill = ThemeColor.parseOrDefault(s.key.fillColor, ThemeColor.parse(fallback.key.fillColor)!!),
                 functionKeyFill = ThemeColor.parseOrDefault(s.key.functionFillColor, ThemeColor.parse(fallback.key.functionFillColor)!!),

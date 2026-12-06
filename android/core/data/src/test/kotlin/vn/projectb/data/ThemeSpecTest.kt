@@ -40,7 +40,21 @@ class ThemeSpecTest {
     @Test
     fun keyEffectTypeAndSoundPackCatalogAndFallback() {
         assertEquals(
-            listOf("Không", "Gợn sóng", "Sao bay", "Tim bay", "Tuyết rơi", "Phím sáng", "Viền RGB"),
+            listOf(
+                "Không",
+                "Gợn sóng",
+                "Sao bay",
+                "Tim bay",
+                "Tuyết rơi",
+                "Hoa đào bay",
+                "Lá phong rơi",
+                "Đom đóm",
+                "Lấp lánh",
+                "Bong bóng",
+                "Mưa rơi",
+                "Phím sáng",
+                "Viền RGB",
+            ),
             KeyEffectType.entries.map { it.displayName },
         )
         assertEquals(SoundPack.SYSTEM, SoundPack.fromId(null))

@@ -158,7 +158,7 @@ class KeyboardView(context: Context) : View(context) {
     private var gap = KeyboardSettings.DEFAULT_KEY_GAP_DP * density
     private var theme = ResolvedKeyboardTheme.default(context)
     private var attachedCache: BackgroundBitmapCache? = null
-    private var ownBackground = KeyboardBackgroundDrawable().apply {
+    private var ownBackground = KeyboardBackgroundDrawable(assets = context.assets).apply {
         callback = this@KeyboardView
         setTheme(theme)
     }
@@ -302,7 +302,7 @@ class KeyboardView(context: Context) : View(context) {
             attachedCache = backgroundCache
             // Gỡ callback khỏi drawable cũ trước khi thay thế để tránh job nền cũ gọi invalidate lên view.
             ownBackground.callback = null
-            ownBackground = KeyboardBackgroundDrawable(backgroundCache).apply {
+            ownBackground = KeyboardBackgroundDrawable(backgroundCache, assets = context.assets).apply {
                 callback = this@KeyboardView
                 setBounds(0, 0, width, height)
             }
@@ -310,7 +310,7 @@ class KeyboardView(context: Context) : View(context) {
         ownBackground.setTheme(newTheme)
         when {
             newTheme.background.type != ThemeBackgroundType.IMAGE -> ownBackground.setPreviewBitmap(null)
-            newTheme.background.imageFile == null -> ownBackground.setPreviewBitmap(previewBitmap)
+            newTheme.background.imageFile == null && newTheme.background.assetPath == null -> ownBackground.setPreviewBitmap(previewBitmap)
         }
         invalidate()
     }

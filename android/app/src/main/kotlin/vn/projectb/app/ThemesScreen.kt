@@ -145,7 +145,9 @@ fun ThemesScreen(
 
     val builtInAll = remember { BuiltInThemes.all(Build.VERSION.SDK_INT) }
     val adaptive = remember(builtInAll) { builtInAll.filter { it.adaptive } }
-    val staticBuiltIns = remember(builtInAll) { builtInAll.filter { !it.adaptive } }
+    val seasonBuiltIns = remember(builtInAll) { builtInAll.filter { !it.adaptive && it.category == BuiltInThemes.CATEGORY_SEASONS } }
+    val scenicBuiltIns = remember(builtInAll) { builtInAll.filter { !it.adaptive && it.category == BuiltInThemes.CATEGORY_SCENIC } }
+    val staticBuiltIns = remember(builtInAll) { builtInAll.filter { !it.adaptive && it.category == BuiltInThemes.CATEGORY_DEFAULT } }
     val latestSlot by rememberUpdatedState(if (settings.themePairEnabled) activeSlot else null)
 
     fun nameOf(id: String): String =
@@ -255,6 +257,28 @@ fun ThemesScreen(
             builtInThemeSection(
                 title = "Tự thích nghi",
                 entries = adaptive,
+                context = context,
+                systemDark = systemDark,
+                settings = settings,
+                thumbCache = thumbCache,
+                onPick = onPick,
+                onDuplicate = { id -> onOpenEditor(null, id, latestSlot) },
+            )
+
+            builtInThemeSection(
+                title = BuiltInThemes.CATEGORY_SEASONS,
+                entries = seasonBuiltIns,
+                context = context,
+                systemDark = systemDark,
+                settings = settings,
+                thumbCache = thumbCache,
+                onPick = onPick,
+                onDuplicate = { id -> onOpenEditor(null, id, latestSlot) },
+            )
+
+            builtInThemeSection(
+                title = BuiltInThemes.CATEGORY_SCENIC,
+                entries = scenicBuiltIns,
                 context = context,
                 systemDark = systemDark,
                 settings = settings,
@@ -424,16 +448,24 @@ private fun ThemeGridCard(
     onSelect: () -> Unit,
     menu: @Composable (dismiss: () -> Unit) -> Unit,
 ) {
+    val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
-    var thumb by remember(resolved.background.imageFile, resolved.background.updatedAt) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(resolved.background.imageFile, resolved.background.updatedAt, resolved.background.blurRadius) {
+    var thumb by remember(resolved.background.imageFile, resolved.background.assetPath, resolved.background.updatedAt) {
+        mutableStateOf<Bitmap?>(null)
+    }
+    LaunchedEffect(resolved.background.imageFile, resolved.background.assetPath, resolved.background.updatedAt, resolved.background.blurRadius) {
         val bg = resolved.background
         val file = bg.imageFile
-        if (bg.type == ThemeBackgroundType.IMAGE && file != null) {
-            // Thu nhỏ và giảm bán kính mờ tỷ lệ với thẻ xem trước để cuộn lưới mượt, ít tốn RAM.
-            thumbCache.request(file, bg.updatedAt, 320, 180, blurRadius = bg.blurRadius / 3) { thumb = it }
-        } else {
-            thumb = null
+        val assetPath = bg.assetPath
+        when {
+            bg.type == ThemeBackgroundType.IMAGE && file != null -> {
+                // Thu nhỏ và giảm bán kính mờ tỷ lệ với thẻ xem trước để cuộn lưới mượt, ít tốn RAM.
+                thumbCache.request(file, bg.updatedAt, 320, 180, blurRadius = bg.blurRadius / 3) { thumb = it }
+            }
+            bg.type == ThemeBackgroundType.IMAGE && assetPath != null -> {
+                thumbCache.requestAsset(context.assets, assetPath, 320, 180, blurRadius = bg.blurRadius / 3) { thumb = it }
+            }
+            else -> thumb = null
         }
     }
 

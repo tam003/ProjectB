@@ -1,5 +1,6 @@
 package vn.projectb.keyboard.theme
 
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -36,6 +37,7 @@ class KeyboardBackgroundDrawable(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
+    private val assets: AssetManager? = null,
 ) : Drawable(), Drawable.Callback {
     private data class AnimatedKey(val path: String, val updatedAt: Long)
 
@@ -249,6 +251,15 @@ class KeyboardBackgroundDrawable(
 
         val file = bg.imageFile
         if (file == null) {
+            val assetPath = bg.assetPath
+            if (assetPath != null && assets != null) {
+                pendingAnimatedJob?.cancel()
+                pendingAnimatedJob = null
+                failedAnimatedKey = null
+                clearAnimatedDrawable()
+                loadAssetBitmap(bg, assetPath, assets, b)
+                return
+            }
             pendingJob?.cancel()
             pendingJob = null
             pendingAnimatedJob?.cancel()
@@ -362,6 +373,34 @@ class KeyboardBackgroundDrawable(
         pendingJob?.cancel()
         loadedKey = key
         pendingJob = c.request(file, bg.updatedAt, b.width(), b.height(), bg.blurRadius) { bmp ->
+            if (loadedKey == key) {
+                pendingJob = null
+                loadedBitmap = bmp
+                invalidateSelf()
+            }
+        }
+    }
+
+    private fun loadAssetBitmap(bg: ResolvedBackground, assetPath: String, assetManager: AssetManager, b: Rect) {
+        val c = cache ?: return
+        if (b.isEmpty) return
+        val cachePath = "asset:$assetPath"
+        val key = BackgroundBitmapCache.CacheKey(cachePath, 0L, b.width(), b.height(), bg.blurRadius)
+        if (key == loadedKey && loadedBitmap?.isRecycled == false) return
+        if (loadedKey != null && loadedKey?.path != cachePath) {
+            loadedBitmap = null
+        }
+        val cached = c.get(key)
+        if (cached != null && !cached.isRecycled) {
+            pendingJob?.cancel()
+            pendingJob = null
+            loadedKey = key
+            loadedBitmap = cached
+            return
+        }
+        pendingJob?.cancel()
+        loadedKey = key
+        pendingJob = c.requestAsset(assetManager, assetPath, b.width(), b.height(), bg.blurRadius) { bmp ->
             if (loadedKey == key) {
                 pendingJob = null
                 loadedBitmap = bmp

@@ -355,13 +355,19 @@ class ThemePanelView(
             h.preview.setImageDrawable(ThemeCardDrawable(entry.theme, density, thumbnail = null))
             val bg = entry.theme.background
             val file = bg.imageFile
-            if (bg.type == ThemeBackgroundType.IMAGE && file != null) {
+            val assetPath = bg.assetPath
+            if (bg.type == ThemeBackgroundType.IMAGE && (file != null || assetPath != null)) {
                 val tw = (120 * density).toInt().coerceAtLeast(1)
                 val th = (CARD_PREVIEW_HEIGHT_DP * density).toInt().coerceAtLeast(1)
-                h.job = cache.request(file, bg.updatedAt, tw, th, blurRadius = (bg.blurRadius / 3)) { bmp: Bitmap? ->
+                val onReady: (Bitmap?) -> Unit = { bmp ->
                     if (h.boundId == entry.id && bmp != null) {
                         h.preview.setImageDrawable(ThemeCardDrawable(entry.theme, density, thumbnail = bmp))
                     }
+                }
+                h.job = if (file != null) {
+                    cache.request(file, bg.updatedAt, tw, th, blurRadius = (bg.blurRadius / 3), onReady = onReady)
+                } else {
+                    cache.requestAsset(context.assets, assetPath!!, tw, th, blurRadius = (bg.blurRadius / 3), onReady = onReady)
                 }
             }
         }

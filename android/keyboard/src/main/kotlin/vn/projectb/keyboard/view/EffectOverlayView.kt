@@ -82,6 +82,9 @@ class EffectOverlayView(context: Context) : View(context) {
     private val rect = RectF()
     private val starPath = buildStarPath()
     private val heartPath = buildHeartPath()
+    private val sakuraPath = buildSakuraPetalPath()
+    private val maplePath = buildMapleLeafPath()
+    private val sparklePath = buildSparklePath()
     private val shaderMatrix = Matrix()
     private var rgbShader: SweepGradient? = null
     private val here = IntArray(2)
@@ -90,6 +93,12 @@ class EffectOverlayView(context: Context) : View(context) {
     private val starPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
     private val heartPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
     private val snowPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val sakuraPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val maplePalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val fireflyPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val sparklePalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val bubblePalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val rainPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
 
     private var previewLabel: String? = null
     private var previewKeyLeft = 0f
@@ -337,6 +346,78 @@ class EffectOverlayView(context: Context) : View(context) {
                     canvas.drawLine(-halfR, sin60R, halfR, -sin60R, effectPaint)
                     canvas.restoreToCount(save)
                 }
+                KeyEffectType.SAKURA -> {
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = sakuraPalette[colorIdx]
+                    effectPaint.alpha = alpha
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    canvas.scale(p.size, p.size)
+                    canvas.drawPath(sakuraPath, effectPaint)
+                    canvas.restoreToCount(save)
+                }
+                KeyEffectType.MAPLE_LEAF -> {
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = maplePalette[colorIdx]
+                    effectPaint.alpha = alpha
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    canvas.scale(p.size, p.size)
+                    canvas.drawPath(maplePath, effectPaint)
+                    canvas.restoreToCount(save)
+                }
+                KeyEffectType.FIREFLY -> {
+                    val pulse = (0.55f + 0.45f * sin(t * PI * 3.0).toFloat()).coerceIn(0.25f, 1f)
+                    val baseColor = fireflyPalette[colorIdx]
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = baseColor
+                    effectPaint.alpha = (alpha * 0.34f * pulse).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(p.x, p.y, p.size * 1.45f, effectPaint)
+                    effectPaint.color = 0xFFFFFFE0.toInt()
+                    effectPaint.alpha = (alpha * pulse).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(p.x, p.y, p.size * 0.48f, effectPaint)
+                }
+                KeyEffectType.SPARKLE -> {
+                    val twinkle = (0.35f + 0.85f * sin(t * PI).toFloat()).coerceIn(0.2f, 1.2f)
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = sparklePalette[colorIdx]
+                    effectPaint.alpha = alpha
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    canvas.scale(p.size * twinkle, p.size * twinkle)
+                    canvas.drawPath(sparklePath, effectPaint)
+                    canvas.restoreToCount(save)
+                }
+                KeyEffectType.BUBBLE -> {
+                    val r = p.size * (0.85f + 0.35f * t)
+                    effectPaint.color = bubblePalette[colorIdx]
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.alpha = (alpha * 0.22f).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(p.x, p.y, r, effectPaint)
+                    effectPaint.style = Paint.Style.STROKE
+                    effectPaint.strokeWidth = (1.3f * density).coerceAtLeast(1f)
+                    effectPaint.alpha = (alpha * 0.88f).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(p.x, p.y, r, effectPaint)
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = 0xFFFFFFFF.toInt()
+                    effectPaint.alpha = (alpha * 0.85f).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(p.x - r * 0.32f, p.y - r * 0.32f, (r * 0.24f).coerceAtLeast(1f), effectPaint)
+                }
+                KeyEffectType.RAIN -> {
+                    effectPaint.style = Paint.Style.STROKE
+                    effectPaint.strokeCap = Paint.Cap.ROUND
+                    effectPaint.strokeWidth = (1.6f * density).coerceAtLeast(1.2f)
+                    effectPaint.color = rainPalette[colorIdx]
+                    effectPaint.alpha = alpha
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    canvas.drawLine(0f, -p.size * 0.6f, 0f, p.size * 0.6f, effectPaint)
+                    canvas.restoreToCount(save)
+                }
                 else -> Unit
             }
         }
@@ -403,6 +484,48 @@ class EffectOverlayView(context: Context) : View(context) {
         snowPalette[3] = 0xFF4FC3F7.toInt()
         snowPalette[4] = 0xFFFFFFFF.toInt()
         snowPalette[5] = t.accent
+
+        sakuraPalette[0] = 0xFFFFB7C5.toInt()
+        sakuraPalette[1] = 0xFFFFD1DC.toInt()
+        sakuraPalette[2] = 0xFFF48FB1.toInt()
+        sakuraPalette[3] = 0xFFFFE4EC.toInt()
+        sakuraPalette[4] = 0xFFEC407A.toInt()
+        sakuraPalette[5] = 0xFFFFFFFF.toInt()
+
+        maplePalette[0] = 0xFFDC2626.toInt()
+        maplePalette[1] = 0xFFEA580C.toInt()
+        maplePalette[2] = 0xFFF59E0B.toInt()
+        maplePalette[3] = 0xFFB91C1C.toInt()
+        maplePalette[4] = 0xFFFB923C.toInt()
+        maplePalette[5] = 0xFFFBBF24.toInt()
+
+        fireflyPalette[0] = 0xFFBEF264.toInt()
+        fireflyPalette[1] = 0xFFFDE047.toInt()
+        fireflyPalette[2] = 0xFFA3E635.toInt()
+        fireflyPalette[3] = 0xFFFACC15.toInt()
+        fireflyPalette[4] = 0xFF86EFAC.toInt()
+        fireflyPalette[5] = 0xFFFDBA74.toInt()
+
+        sparklePalette[0] = 0xFFFFFFFF.toInt()
+        sparklePalette[1] = 0xFF7DD3FC.toInt()
+        sparklePalette[2] = 0xFFC4B5FD.toInt()
+        sparklePalette[3] = 0xFF67E8F9.toInt()
+        sparklePalette[4] = t.accent
+        sparklePalette[5] = 0xFFE0F2FE.toInt()
+
+        bubblePalette[0] = 0xFF7DD3FC.toInt()
+        bubblePalette[1] = 0xFF67E8F9.toInt()
+        bubblePalette[2] = 0xFFE0F2FE.toInt()
+        bubblePalette[3] = 0xFFA5F3FC.toInt()
+        bubblePalette[4] = 0xFFC7D2FE.toInt()
+        bubblePalette[5] = t.accent
+
+        rainPalette[0] = 0xFF93C5FD.toInt()
+        rainPalette[1] = 0xFFBAE6FD.toInt()
+        rainPalette[2] = 0xFF60A5FA.toInt()
+        rainPalette[3] = 0xFFE0F2FE.toInt()
+        rainPalette[4] = 0xFFCBD5E1.toInt()
+        rainPalette[5] = t.accent
     }
 
     private companion object {
@@ -438,6 +561,48 @@ class EffectOverlayView(context: Context) : View(context) {
             cubicTo(0.88f, 0.40f, 0.35f, 0.72f, 0f, 0.98f)
             cubicTo(-0.35f, 0.72f, -0.88f, 0.40f, -0.95f, -0.05f)
             cubicTo(-1.05f, -0.65f, -0.25f, -0.95f, 0f, -0.35f)
+            close()
+        }
+
+        /** Cánh hoa đào có khía chữ V nhỏ ở đầu cánh. */
+        fun buildSakuraPetalPath(): Path = Path().apply {
+            moveTo(0f, 0.92f)
+            cubicTo(0.62f, 0.45f, 0.78f, -0.42f, 0.34f, -0.90f)
+            lineTo(0f, -0.58f)
+            lineTo(-0.34f, -0.90f)
+            cubicTo(-0.78f, -0.42f, -0.62f, 0.45f, 0f, 0.92f)
+            close()
+        }
+
+        /** Lá phong cách điệu 5 thuỳ cân xứng, vẽ sắc nét ở kích thước hạt nhỏ. */
+        fun buildMapleLeafPath(): Path = Path().apply {
+            moveTo(0f, -1.0f)
+            lineTo(0.22f, -0.44f)
+            lineTo(0.86f, -0.56f)
+            lineTo(0.52f, -0.06f)
+            lineTo(0.94f, 0.24f)
+            lineTo(0.32f, 0.36f)
+            lineTo(0.42f, 0.68f)
+            lineTo(0.08f, 0.56f)
+            lineTo(0.06f, 0.96f)
+            lineTo(-0.06f, 0.96f)
+            lineTo(-0.08f, 0.56f)
+            lineTo(-0.42f, 0.68f)
+            lineTo(-0.32f, 0.36f)
+            lineTo(-0.94f, 0.24f)
+            lineTo(-0.52f, -0.06f)
+            lineTo(-0.86f, -0.56f)
+            lineTo(-0.22f, -0.44f)
+            close()
+        }
+
+        /** Tia sao lấp lánh 4 cánh lõm sắc nét. */
+        fun buildSparklePath(): Path = Path().apply {
+            moveTo(0f, -1.0f)
+            quadTo(0.14f, -0.14f, 1.0f, 0f)
+            quadTo(0.14f, 0.14f, 0f, 1.0f)
+            quadTo(-0.14f, 0.14f, -1.0f, 0f)
+            quadTo(-0.14f, -0.14f, 0f, -1.0f)
             close()
         }
     }

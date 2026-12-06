@@ -208,4 +208,45 @@ class KeyEffectEngineTest {
         assertTrue(engine.glows.none { it.active })
         assertFalse(engine.step(KeyEffectType.NONE, 300L))
     }
+
+    @Test
+    fun seasonalAndNatureEffectsMoveInExpectedDirectionAndExpire() {
+        for (falling in listOf(KeyEffectType.SAKURA, KeyEffectType.MAPLE_LEAF, KeyEffectType.RAIN)) {
+            val engine = KeyEffectEngine()
+            engine.onKeyPress(falling, 100f, 100f, 70f, 70f, 130f, 130f, nowMs = 500L)
+            val active = engine.particles.filter { it.active }
+            assertEquals(KeyEffectEngine.PARTICLES_PER_PRESS, active.size, "$falling")
+            assertTrue(active.all { it.vy > 0f }, "$falling phải rơi xuống dưới")
+            var t = 500L
+            repeat(80) {
+                t += 16L
+                engine.step(falling, t)
+            }
+            assertFalse(engine.hasActiveEffects, "$falling phải tự tắt sau thời gian sống")
+        }
+
+        for (rising in listOf(KeyEffectType.FIREFLY, KeyEffectType.BUBBLE)) {
+            val engine = KeyEffectEngine()
+            engine.onKeyPress(rising, 100f, 200f, 70f, 170f, 130f, 230f, nowMs = 500L)
+            val active = engine.particles.filter { it.active }
+            assertEquals(KeyEffectEngine.PARTICLES_PER_PRESS, active.size, "$rising")
+            assertTrue(active.all { it.vy < 0f }, "$rising phải bay lên trên")
+            var t = 500L
+            repeat(80) {
+                t += 16L
+                engine.step(rising, t)
+            }
+            assertFalse(engine.hasActiveEffects, "$rising phải tự tắt sau thời gian sống")
+        }
+
+        val sparkle = KeyEffectEngine()
+        sparkle.onKeyPress(KeyEffectType.SPARKLE, 100f, 100f, 70f, 70f, 130f, 130f, nowMs = 500L)
+        assertEquals(KeyEffectEngine.PARTICLES_PER_PRESS, sparkle.particles.count { it.active })
+        var t = 500L
+        repeat(60) {
+            t += 16L
+            sparkle.step(KeyEffectType.SPARKLE, t)
+        }
+        assertFalse(sparkle.hasActiveEffects)
+    }
 }

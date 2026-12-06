@@ -12,8 +12,20 @@ class BuiltInThemesTest {
         val onApi31 = BuiltInThemes.all(sdkInt = 31).map { it.id }
         assertFalse(BuiltInThemes.ID_MATERIAL_YOU in onApi30)
         assertTrue(BuiltInThemes.ID_MATERIAL_YOU in onApi31)
-        assertEquals(9, onApi30.size)
-        assertEquals(10, onApi31.size)
+        assertEquals(15, onApi30.size)
+        assertEquals(16, onApi31.size)
+    }
+
+    @Test
+    fun builtInImageThemesDeclareAssetPathsAndSeasonalEffects() {
+        val imageEntries = BuiltInThemes.all(sdkInt = 34).filter { it.assetPath != null }
+        assertEquals(6, imageEntries.size)
+        assertEquals(KeyEffectType.SAKURA, BuiltInThemes.specFor(BuiltInThemes.ID_SPRING_SAKURA, false).effect)
+        assertEquals(KeyEffectType.BUBBLE, BuiltInThemes.specFor(BuiltInThemes.ID_SUMMER_COAST, false).effect)
+        assertEquals(KeyEffectType.MAPLE_LEAF, BuiltInThemes.specFor(BuiltInThemes.ID_AUTUMN_MAPLE, true).effect)
+        assertEquals(KeyEffectType.SNOW, BuiltInThemes.specFor(BuiltInThemes.ID_WINTER_SNOW, true).effect)
+        assertEquals(KeyEffectType.SPARKLE, BuiltInThemes.specFor(BuiltInThemes.ID_SPACE_NEBULA, true).effect)
+        assertEquals(KeyEffectType.FIREFLY, BuiltInThemes.specFor(BuiltInThemes.ID_NATURE_MIST, true).effect)
     }
 
     @Test

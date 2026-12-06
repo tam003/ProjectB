@@ -30,6 +30,12 @@ enum class KeyEffectType(val displayName: String) {
     STAR("Sao bay"),
     HEART("Tim bay"),
     SNOW("Tuyết rơi"),
+    SAKURA("Hoa đào bay"),
+    MAPLE_LEAF("Lá phong rơi"),
+    FIREFLY("Đom đóm"),
+    SPARKLE("Lấp lánh"),
+    BUBBLE("Bong bóng"),
+    RAIN("Mưa rơi"),
     KEY_GLOW("Phím sáng"),
     RGB_BORDER("Viền RGB"),
 }

@@ -390,7 +390,7 @@ class ProjectBImeService :
         backgroundCache?.clear()
         themeBackground?.setAnimatedRunning(false)
         val bgCache = backgroundCache ?: BackgroundBitmapCache(scope, maxEntries = 2).also { backgroundCache = it }
-        val bgDrawable = KeyboardBackgroundDrawable(bgCache).also { themeBackground = it }
+        val bgDrawable = KeyboardBackgroundDrawable(bgCache, assets = assets).also { themeBackground = it }
         panel = Panel.KEYBOARD
         searching = false
         clearMediaSearchState()
