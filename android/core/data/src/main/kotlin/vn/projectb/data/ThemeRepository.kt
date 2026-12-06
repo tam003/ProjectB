@@ -8,6 +8,8 @@ import java.io.OutputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -74,12 +76,25 @@ class ThemeRepository(
         spec: ThemeSpec,
         backgroundWebp: ByteArray? = null,
         source: String = ThemeSource.USER,
+    ): CustomThemeEntity = saveIntoDir(
+        dirName = UUID.randomUUID().toString(),
+        spec = spec,
+        backgroundWebp = backgroundWebp,
+        source = source,
+    )
+
+    private suspend fun saveIntoDir(
+        dirName: String,
+        spec: ThemeSpec,
+        backgroundWebp: ByteArray?,
+        source: String,
     ): CustomThemeEntity = withContext(io) {
         writeMutex.withLock {
-            val dirName = UUID.randomUUID().toString()
             val id = "$CUSTOM_PREFIX$dirName"
+            val existing = dao.findById(id)
             val themeDir = File(rootDir, dirName)
-            // Nếu ghi file hoặc ghi CSDL thất bại/bị huỷ thì dọn sạch thư mục vừa tạo để tránh thư mục mồ côi.
+            val existedDir = themeDir.exists()
+            // Chỉ xoá thư mục khi là lượt tạo mới để lỗi ghi tạm thời không làm mất chủ đề đã cài trước đó.
             try {
                 if (!themeDir.isDirectory && !themeDir.mkdirs()) throw IOException("Không tạo được thư mục chủ đề")
                 val payload = if (spec.background.type == ThemeBackgroundType.IMAGE && backgroundWebp != null) {
@@ -90,23 +105,37 @@ class ThemeRepository(
                 val finalSpec = prepareSpec(spec, payload?.meta)
                 if (payload != null) {
                     writeAtomic(File(themeDir, payload.meta.imageFile), payload.bytes)
+                    deleteBackgroundFiles(themeDir, keepFileName = payload.meta.imageFile)
+                } else {
+                    deleteBackgroundFiles(themeDir)
                 }
                 writeAtomic(File(themeDir, KbThemeArchive.THEME_JSON), finalSpec.encode().toByteArray(Charsets.UTF_8))
                 val now = clock()
-                val entity = CustomThemeEntity(
-                    id = id,
-                    name = finalSpec.name,
-                    source = source,
-                    isDark = finalSpec.isDark,
-                    dirName = dirName,
-                    createdAt = now,
-                    updatedAt = now,
-                )
+                val entity = if (existing != null) {
+                    existing.copy(
+                        name = finalSpec.name,
+                        source = source,
+                        isDark = finalSpec.isDark,
+                        updatedAt = now,
+                    )
+                } else {
+                    CustomThemeEntity(
+                        id = id,
+                        name = finalSpec.name,
+                        source = source,
+                        isDark = finalSpec.isDark,
+                        dirName = dirName,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                }
                 dao.upsert(entity)
                 entity
             } catch (t: Throwable) {
-                withContext(NonCancellable) {
-                    themeDir.deleteRecursively()
+                if (existing == null && !existedDir) {
+                    withContext(NonCancellable) {
+                        themeDir.deleteRecursively()
+                    }
                 }
                 throw t
             }
@@ -204,6 +233,7 @@ class ThemeRepository(
     suspend fun importKbTheme(
         input: InputStream,
         source: String = ThemeSource.IMPORTED,
+        remoteSlug: String? = null,
     ): ImportThemeResult = withContext(io) {
         when (val read = KbThemeArchive.read(input)) {
             is KbThemeReadResult.Error -> ImportThemeResult.Error(read.reason)
@@ -223,7 +253,12 @@ class ThemeRepository(
                     null
                 }
                 try {
-                    val saved = saveNew(read.spec, imageBytes, source)
+                    val fixedDir = remoteSlug?.let(::serverThemeDirName)
+                    val saved = if (fixedDir != null) {
+                        saveIntoDir(fixedDir, read.spec, imageBytes, source)
+                    } else {
+                        saveNew(read.spec, imageBytes, source)
+                    }
                     ImportThemeResult.Success(saved)
                 } catch (_: IOException) {
                     ImportThemeResult.Error("Không lưu được chủ đề vào bộ nhớ")
@@ -354,5 +389,24 @@ class ThemeRepository(
 
     companion object {
         const val CUSTOM_PREFIX = "custom:"
+        private const val SERVER_DIR_PREFIX = "srv-"
+        private val SIMPLE_SLUG_PATTERN = Regex("^[a-z0-9][a-z0-9_-]{0,79}$")
+
+        fun serverThemeDirName(slug: String): String? {
+            val clean = slug.trim().lowercase(Locale.ROOT)
+            if (clean.isEmpty()) return null
+            val candidate = if (SIMPLE_SLUG_PATTERN.matches(clean)) {
+                "$SERVER_DIR_PREFIX$clean"
+            } else {
+                val digest = MessageDigest.getInstance("SHA-256")
+                    .digest(clean.toByteArray(Charsets.UTF_8))
+                    .take(12)
+                    .joinToString("") { "%02x".format(Locale.ROOT, it) }
+                "$SERVER_DIR_PREFIX$digest"
+            }
+            return candidate.takeIf(::isSafeSingleSegmentName)
+        }
+
+        fun serverThemeId(slug: String): String? = serverThemeDirName(slug)?.let { "$CUSTOM_PREFIX$it" }
     }
 }

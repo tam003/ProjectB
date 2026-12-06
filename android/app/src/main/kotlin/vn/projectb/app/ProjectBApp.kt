@@ -184,6 +184,7 @@ fun ProjectBApp(
                         apiClient = client,
                         previewCache = previewCache,
                         downloadScheduler = downloadScheduler,
+                        onCreateTheme = { open(Routes.themeEditor(null, null, null)) },
                     )
                 }
             }

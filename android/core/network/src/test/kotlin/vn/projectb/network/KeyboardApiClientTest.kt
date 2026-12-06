@@ -74,6 +74,56 @@ class KeyboardApiClientTest {
     }
 
     @Test
+    fun fetchThemesParsesStoreMetadataAndFallsBackSafelyOnLegacyPayload() = runTest {
+        val jsonHeaders = headersOf(HttpHeaders.ContentType to listOf("application/json"))
+        val body = """
+            {
+              "data": {
+                "items": [
+                  {
+                    "id": "t1", "slug": "aurora", "name": "Cực quang",
+                    "description": "Đêm Bắc Cực", "category": "space", "isFeatured": true,
+                    "effect": "AURORA_SILK", "keyShape": "GLOSSY_GLASS", "animatedImage": true,
+                    "source": "community", "authorName": "Minh Anh",
+                    "packageUrl": "/f/a.kbtheme", "packageSha256": "${"a".repeat(64)}",
+                    "packageSizeBytes": 4096, "downloadCount": 88, "tags": ["cực quang"]
+                  },
+                  {
+                    "id": "t2", "slug": "legacy", "name": "Cũ",
+                    "packageUrl": "/f/b.kbtheme", "packageSha256": "${"b".repeat(64)}",
+                    "tags": ["cộng đồng", "nền động"]
+                  }
+                ],
+                "total": 2, "page": 1, "perPage": 50
+              },
+              "error": null
+            }
+        """.trimIndent()
+        val client = KeyboardApiClient(MockEngine { respond(body, HttpStatusCode.OK, jsonHeaders) })
+        try {
+            val res = assertIs<CatalogResult.Fresh<RemoteThemePage>>(client.fetchThemes("https://keyboard.tam003.cloud"))
+            val aurora = res.data.items[0]
+            assertEquals("space", aurora.normalizedCategory)
+            assertTrue(aurora.isFeatured)
+            assertEquals("AURORA_SILK", aurora.effect)
+            assertEquals("GLOSSY_GLASS", aurora.keyShape)
+            assertTrue(aurora.isAnimated)
+            assertTrue(aurora.isCommunity)
+            assertFalse(aurora.isSystem)
+            assertEquals("Minh Anh", aurora.authorName)
+
+            val legacy = res.data.items[1]
+            assertEquals("general", legacy.normalizedCategory)
+            assertFalse(legacy.isFeatured)
+            assertTrue(legacy.isCommunity)
+            assertTrue(legacy.isAnimated)
+            assertNull(legacy.authorName)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
     fun searchGifsParsesAttributionAndPropagates503ErrorMessage() = runTest {
         var configured = false
         val engine = MockEngine { request ->

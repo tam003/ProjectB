@@ -187,6 +187,28 @@ class ThemeRepositoryTest {
     }
 
     @Test
+    fun importKbThemeWithRemoteSlugUsesDeterministicIdAndUpdatesInPlace() = runTest {
+        val v1Out = ByteArrayOutputStream()
+        KbThemeArchive.write(BuiltInThemes.DARK_SPEC.copy(name = "Đêm Sao v1"), null, v1Out)
+        val first = assertIs<ThemeRepository.ImportThemeResult.Success>(
+            repo.importKbTheme(ByteArrayInputStream(v1Out.toByteArray()), source = ThemeSource.SERVER, remoteSlug = "night-sky"),
+        )
+        assertEquals(ThemeRepository.serverThemeId("night-sky"), first.theme.id)
+        assertEquals("Đêm Sao v1", first.theme.name)
+
+        val v2Out = ByteArrayOutputStream()
+        KbThemeArchive.write(BuiltInThemes.LIGHT_SPEC.copy(name = "Đêm Sao v2"), null, v2Out)
+        val second = assertIs<ThemeRepository.ImportThemeResult.Success>(
+            repo.importKbTheme(ByteArrayInputStream(v2Out.toByteArray()), source = ThemeSource.SERVER, remoteSlug = "night-sky"),
+        )
+        assertEquals(first.theme.id, second.theme.id)
+        assertEquals(first.theme.createdAt, second.theme.createdAt)
+        val all = repo.themes.first()
+        assertEquals(1, all.size)
+        assertEquals("Đêm Sao v2", all.single().name)
+    }
+
+    @Test
     fun importKbThemeRejectsCorruptImageAndBadArchive() = runTest {
         assertIs<ThemeRepository.ImportThemeResult.Error>(
             repo.importKbTheme(ByteArrayInputStream("not-a-zip".toByteArray())),

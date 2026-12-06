@@ -1,5 +1,6 @@
 package vn.projectb.network
 
+import java.util.Locale
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -29,7 +30,32 @@ data class RemoteTheme(
     val downloadCount: Int = 0,
     val tags: List<String> = emptyList(),
     val updatedAt: String = "",
-)
+    val category: String = "general",
+    val isFeatured: Boolean = false,
+    val effect: String? = null,
+    val keyShape: String? = null,
+    val animatedImage: Boolean = false,
+    val source: String = "system",
+    val authorName: String? = null,
+) {
+    val isCommunity: Boolean
+        get() = source.equals("community", ignoreCase = true) ||
+            tags.any { tag ->
+                val clean = tag.trim().lowercase(Locale.ROOT)
+                clean == "community" || clean == "cong-dong" || clean == "cộng đồng"
+            }
+
+    val isSystem: Boolean get() = !isCommunity
+
+    val isAnimated: Boolean
+        get() = animatedImage || tags.any { tag ->
+            val clean = tag.trim().lowercase(Locale.ROOT)
+            clean == "nền động" || clean == "nen-dong" || clean == "animated"
+        }
+
+    val normalizedCategory: String
+        get() = category.trim().lowercase(Locale.ROOT).ifEmpty { "general" }
+}
 
 @Serializable
 data class RemoteThemePage(

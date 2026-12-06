@@ -43,4 +43,7 @@ object AppIcons {
     val arrowRight: Painter @Composable get() = painterResource(KeyboardR.drawable.ic_kb_arrow_right)
     val trash: Painter @Composable get() = painterResource(KeyboardR.drawable.ic_kb_trash)
     val pin: Painter @Composable get() = painterResource(KeyboardR.drawable.ic_kb_pin)
+    val users: Painter @Composable get() = painterResource(R.drawable.ic_users)
+    val verified: Painter @Composable get() = painterResource(R.drawable.ic_verified)
+    val ranking: Painter @Composable get() = painterResource(R.drawable.ic_ranking)
 }

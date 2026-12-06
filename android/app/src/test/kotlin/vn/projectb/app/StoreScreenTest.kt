@@ -14,8 +14,10 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -30,6 +32,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import kotlin.test.assertEquals
@@ -46,11 +50,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.DownloadScheduler
+import vn.projectb.data.KbThemeArchive
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaSource
 import vn.projectb.data.MediaStorage
 import vn.projectb.data.SettingsRepository
+import vn.projectb.data.ThemeRepository
+import vn.projectb.data.ThemeSource
 import vn.projectb.data.UserData
 import vn.projectb.keyboard.media.OnlinePreviewCache
 import vn.projectb.network.CatalogDiskCache
@@ -164,10 +172,18 @@ class StoreScreenTest {
             }
 
             waitUntilReady { compose.onAllNodesWithText("Anh đào").fetchSemanticsNodes().isNotEmpty() }
+            // Lưới 2 cột chỉ hiển thị tên + tag gọn, không hiển thị mô tả dài hay nút Tải về trực tiếp trên thẻ.
+            compose.onNodeWithText("#pastel").assertExists()
+            compose.onNodeWithText("#sang").assertExists()
+            compose.onNodeWithText("Tông hồng nhẹ dịu mắt").assertDoesNotExist()
+            compose.onNodeWithText("Tải về").assertDoesNotExist()
+
+            // Chạm thẻ để mở hộp thoại chi tiết rồi tải về: kiểm tra WorkManager xếp hàng kèm ràng buộc chỉ Wi-Fi.
+            compose.onNodeWithTag("theme_grid_card_anh-dao").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Tải về").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Tông hồng nhẹ dịu mắt").assertExists()
             compose.onNodeWithText("200 KB · 42 lượt tải").assertExists()
-
-            // Tải về chủ đề: kiểm tra WorkManager xếp hàng kèm ràng buộc chỉ Wi-Fi.
+            compose.onNodeWithText("Chính thức · Hệ thống").assertExists()
             compose.onNodeWithText("Tải về").performClick()
             waitUntilReady {
                 compose.onAllNodesWithText("Đã xếp hàng tải chủ đề «Anh đào»").fetchSemanticsNodes().isNotEmpty()
@@ -187,6 +203,172 @@ class StoreScreenTest {
             }
             compose.onNodeWithText("Anh đào").assertExists()
             compose.onNodeWithText("Thử lại").assertExists()
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun labanStoreShowsPromoSliderFiltersSourceCategorySearchAndHidesDownloadWhenInstalled() {
+        val jsonHeaders = headersOf(HttpHeaders.ContentType to listOf("application/json"))
+        val sha = "a".repeat(64)
+        val themesJson = """
+            {
+              "data": {
+                "items": [
+                  {
+                    "id": "th-1", "slug": "aurora-live", "name": "Cực quang Bắc",
+                    "description": "Mô tả cực quang chi tiết", "category": "space",
+                    "isFeatured": true, "animatedImage": true, "effect": "AURORA_SILK",
+                    "keyShape": "GLOSSY_GLASS", "source": "system", "authorName": "Hệ thống",
+                    "previewUrl": "/files/aurora.webp", "packageUrl": "/files/aurora.kbtheme",
+                    "packageSha256": "$sha", "packageSizeBytes": 307200,
+                    "downloadCount": 120, "tags": ["cực quang", "nền động", "tối"]
+                  },
+                  {
+                    "id": "th-2", "slug": "gold-classic", "name": "Vàng cổ điển",
+                    "description": "Mô tả vàng cổ điển", "category": "classic",
+                    "isFeatured": true, "source": "system", "authorName": "Hệ thống",
+                    "previewUrl": "/files/gold.webp", "packageUrl": "/files/gold.kbtheme",
+                    "packageSha256": "$sha", "packageSizeBytes": 204800,
+                    "downloadCount": 80, "tags": ["sang trọng", "3d"]
+                  },
+                  {
+                    "id": "th-3", "slug": "community-sakura", "name": "Hoa đào cộng đồng",
+                    "description": "Mô tả hoa đào cộng đồng", "category": "pastel",
+                    "isFeatured": false, "source": "community", "authorName": "Minh Anh",
+                    "previewUrl": "/files/sakura.webp", "packageUrl": "/files/sakura.kbtheme",
+                    "packageSha256": "$sha", "packageSizeBytes": 184320,
+                    "downloadCount": 300, "tags": ["pastel", "nhẹ nhàng"]
+                  },
+                  {
+                    "id": "th-4", "slug": "legacy-mint", "name": "Bạc hà mát",
+                    "description": "Mô tả bạc hà cũ", "category": "pastel",
+                    "isFeatured": false, "source": "system", "authorName": "Hệ thống",
+                    "previewUrl": "/files/mint.webp", "packageUrl": "/files/mint.kbtheme",
+                    "packageSha256": "$sha", "packageSizeBytes": 153600,
+                    "downloadCount": 15, "tags": ["mát"]
+                  }
+                ],
+                "total": 4, "page": 1, "perPage": 50
+              },
+              "error": null
+            }
+        """.trimIndent()
+        val engine = MockEngine { request ->
+            if (request.url.encodedPath == "/api/keyboard/v1/themes") {
+                respond(themesJson, HttpStatusCode.OK, jsonHeaders)
+            } else {
+                respond(ByteArray(0), HttpStatusCode.NotFound)
+            }
+        }
+        val client = KeyboardApiClient(engine)
+        val repo = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        // Cài sẵn 1 chủ đề theo slug xác định và 1 chủ đề kiểu cũ (trùng tên, nguồn SERVER) để kiểm tra ẩn nút Tải về.
+        runBlocking {
+            val zipOut = ByteArrayOutputStream()
+            KbThemeArchive.write(BuiltInThemes.DARK_SPEC.copy(name = "Cực quang Bắc"), null, zipOut)
+            userData.themes.importKbTheme(
+                ByteArrayInputStream(zipOut.toByteArray()),
+                source = ThemeSource.SERVER,
+                remoteSlug = "aurora-live",
+            )
+            userData.themes.saveNew(
+                BuiltInThemes.LIGHT_SPEC.copy(name = "Bạc hà mát"),
+                source = ThemeSource.SERVER,
+            )
+        }
+        var latestSettings = KeyboardSettings()
+        var createClicked = false
+
+        try {
+            compose.setContent {
+                val settings by repo.settings.collectAsState(initial = KeyboardSettings())
+                latestSettings = settings
+                val editor = rememberSettingsEditor(repo)
+                MaterialTheme {
+                    StoreScreen(
+                        settings = settings,
+                        editor = editor,
+                        userData = userData,
+                        apiClient = client,
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                        onCreateTheme = { createClicked = true },
+                    )
+                }
+            }
+
+            waitUntilReady {
+                compose.onAllNodesWithText("Không gian").fetchSemanticsNodes().isNotEmpty()
+            }
+            // Slider quảng bá + danh mục + tag rút gọn, không hiện mô tả dài trên lưới.
+            compose.onNodeWithTag("promo_banner_pager").assertExists()
+            compose.onNodeWithTag("promo_banner_card_aurora-live").assertExists()
+            compose.onNodeWithText("Cổ điển").assertExists()
+            compose.onNodeWithText("+1").assertExists()
+            compose.onNodeWithText("Mô tả cực quang chi tiết").assertDoesNotExist()
+            compose.onNodeWithText("Mô tả hoa đào cộng đồng").assertDoesNotExist()
+
+            // Chủ đề đã cài theo slug: mở chi tiết KHÔNG hiện nút "Tải về", hiện "Đã có trên máy" & "Áp dụng".
+            compose.onNodeWithTag("theme_grid_card_aurora-live").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Đã có trên máy").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tải về").assertDoesNotExist()
+            compose.onNodeWithText("Áp dụng").performClick()
+            val expectedAuroraId = ThemeRepository.serverThemeId("aurora-live")
+            waitUntilReady { latestSettings.themeId == expectedAuroraId }
+
+            // Mở lại sau khi áp dụng: hiện "Đang dùng", không hiện "Tải về" lẫn "Áp dụng".
+            compose.onNodeWithTag("theme_grid_card_aurora-live").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Đang dùng").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tải về").assertDoesNotExist()
+            compose.onNodeWithText("Áp dụng").assertDoesNotExist()
+            compose.onNodeWithText("Đóng").performClick()
+
+            // Lọc "Cộng đồng": chỉ giữ chủ đề cộng đồng, mở chi tiết thấy tên tác giả và nút "Tải về" (chưa cài).
+            compose.onNodeWithTag("shortcut_community").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Cộng đồng (1)").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("theme_grid_card_community-sakura").assertExists()
+            compose.onNodeWithTag("theme_grid_card_gold-classic").assertDoesNotExist()
+            compose.onNodeWithTag("theme_grid_card_community-sakura").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Cộng đồng · Minh Anh").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tải về").assertExists()
+            compose.onNodeWithText("Đóng").performClick()
+
+            // Lọc "Hệ thống": ẩn chủ đề cộng đồng, kiểm tra chủ đề cũ "Bạc hà mát" cũng ẩn nút "Tải về".
+            compose.onNodeWithTag("shortcut_system").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Hệ thống (3)").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("theme_grid_card_community-sakura").assertDoesNotExist()
+            compose.onNodeWithTag("theme_grid_card_legacy-mint").performScrollTo().performClick()
+            waitUntilReady { compose.onAllNodesWithText("Đã có trên máy").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tải về").assertDoesNotExist()
+            compose.onNodeWithText("Đóng").performClick()
+
+            // Lọc "Xếp hạng": gắn huy hiệu #1.
+            compose.onNodeWithTag("shortcut_ranking").performClick()
+            waitUntilReady { compose.onAllNodesWithText("#1").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Tất cả").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Không gian").fetchSemanticsNodes().isNotEmpty() }
+
+            // Nhấn tiêu đề danh mục để mở toàn bộ danh mục đó.
+            compose.onNodeWithText("Cổ điển").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Cổ điển (1)").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("theme_grid_card_gold-classic").assertExists()
+            compose.onNodeWithText("Tất cả").performClick()
+
+            // Tìm kiếm theo tên tác giả cộng đồng.
+            compose.onNodeWithContentDescription("Tìm kiếm chủ đề").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Tất cả").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("theme_search_field").performTextInput("Minh Anh")
+            waitUntilReady { compose.onAllNodesWithText("Tìm kiếm «Minh Anh» (1)").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("theme_grid_card_community-sakura").assertExists()
+            compose.onNodeWithTag("theme_grid_card_gold-classic").assertDoesNotExist()
+
+            // Nút CTA tự tạo bàn phím (không bị snackbar che do nằm ở Scaffold.floatingActionButton).
+            compose.onNodeWithTag("store_create_theme_cta").performClick()
+            waitUntilReady { createClicked }
+            assertTrue(createClicked)
         } finally {
             client.close()
         }

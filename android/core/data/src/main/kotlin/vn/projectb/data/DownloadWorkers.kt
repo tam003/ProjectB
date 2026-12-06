@@ -243,7 +243,11 @@ class ThemeDownloadWorker(
                     }
                     is DownloadResult.Success -> {
                         val importResult = tempFile.inputStream().use { input ->
-                            UserData.get(applicationContext).themes.importKbTheme(input, source = ThemeSource.SERVER)
+                            UserData.get(applicationContext).themes.importKbTheme(
+                                input = input,
+                                source = ThemeSource.SERVER,
+                                remoteSlug = slug,
+                            )
                         }
                         when (importResult) {
                             is ThemeRepository.ImportThemeResult.Error ->
