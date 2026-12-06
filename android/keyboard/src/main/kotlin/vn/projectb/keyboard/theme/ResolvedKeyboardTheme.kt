@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import java.io.File
 import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.KeyEffectType
+import vn.projectb.data.KeyShape
 import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeColor
@@ -34,6 +35,7 @@ data class ResolvedKeyboardTheme(
     val accent: Int,
     val keyOpacity: Int,
     val cornerRadiusDp: Int,
+    val keyShape: KeyShape = KeyShape.ROUNDED,
     val borderEnabled: Boolean,
     val borderColor: Int,
     val borderWidthDp: Float,
@@ -106,6 +108,7 @@ data class ResolvedKeyboardTheme(
                 accent = ThemeColor.parseOrDefault(s.key.accentColor, ThemeColor.parse(fallback.key.accentColor)!!),
                 keyOpacity = s.key.opacity,
                 cornerRadiusDp = s.key.cornerRadiusDp,
+                keyShape = s.key.shape,
                 borderEnabled = s.key.borderEnabled,
                 borderColor = ThemeColor.parseOrDefault(s.key.borderColor, ThemeColor.parse(fallback.key.borderColor)!!),
                 borderWidthDp = s.key.borderWidthDp,

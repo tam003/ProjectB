@@ -18,6 +18,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 import vn.projectb.data.KeyEffectType
+import vn.projectb.data.KeyShape
 import vn.projectb.keyboard.effect.KeyEffectEngine
 import vn.projectb.keyboard.theme.FontCatalog
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
@@ -249,16 +250,20 @@ class EffectOverlayView(context: Context) : View(context) {
             val t = (g.ageMs / g.lifeMs).coerceIn(0f, 1f)
             val fade = 1f - t
             rect.set(g.left, g.top, g.right, g.bottom)
+            val glowRadius = when (theme.keyShape) {
+                KeyShape.PILL, KeyShape.CIRCLE -> minOf(rect.width(), rect.height()) * 0.5f
+                else -> cornerRadius
+            }
 
             effectPaint.style = Paint.Style.FILL
             effectPaint.color = theme.accent
             effectPaint.alpha = (fade * 80f).toInt().coerceIn(0, 255)
-            canvas.drawRoundRect(rect, cornerRadius, cornerRadius, effectPaint)
+            canvas.drawRoundRect(rect, glowRadius, glowRadius, effectPaint)
 
             effectPaint.style = Paint.Style.STROKE
             effectPaint.strokeWidth = glowStrokePx
             effectPaint.alpha = (fade * 220f).toInt().coerceIn(0, 255)
-            canvas.drawRoundRect(rect, cornerRadius, cornerRadius, effectPaint)
+            canvas.drawRoundRect(rect, glowRadius, glowRadius, effectPaint)
         }
     }
 

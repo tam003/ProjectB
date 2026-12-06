@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.RectF
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -23,6 +24,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -73,18 +76,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -103,6 +114,9 @@ import vn.projectb.data.ImageHeader
 import vn.projectb.data.ImageSniffer
 import vn.projectb.data.KbThemeArchive
 import vn.projectb.data.KeyEffectType
+import vn.projectb.data.KeyShape
+import vn.projectb.data.KeyTemplate
+import vn.projectb.data.KeyTemplates
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeBackgroundSpec
@@ -124,6 +138,7 @@ import vn.projectb.keyboard.layout.Page
 import vn.projectb.keyboard.sound.KeySoundKind
 import vn.projectb.keyboard.sound.KeySoundPlayer
 import vn.projectb.keyboard.theme.FontCatalog
+import vn.projectb.keyboard.theme.KeyShapeDrawer
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import vn.projectb.keyboard.theme.StackBlur
 import vn.projectb.keyboard.theme.ThemeResolver
@@ -1105,6 +1120,35 @@ private fun KeyStyleTab(
     onPickColor: (ColorTarget) -> Unit,
 ) {
     val k = spec.key
+    val exactTemplate = remember(k) { KeyTemplates.matching(k) }
+
+    SectionHeader("Mẫu phím")
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        KeyTemplates.ALL.chunked(4).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { template ->
+                    // Giữ đánh dấu dòng hình dạng riêng (3D, Vát góc, Kính mờ...) ngay cả sau khi người dùng tinh chỉnh bo góc/độ mờ.
+                    val selected = template == exactTemplate ||
+                        (exactTemplate == null && template.shape != KeyShape.ROUNDED && k.shape == template.shape)
+                    KeyTemplateTile(
+                        template = template,
+                        spec = spec,
+                        selected = selected,
+                        onClick = { onUpdate(template.applyTo(spec)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+
+    SectionHeader("Tuỳ chỉnh chi tiết")
     SliderRow(
         label = "Độ mờ đục phím",
         valueText = "${k.opacity}%",
@@ -1308,6 +1352,112 @@ private fun ColorRow(label: String, hex: String, onClick: () -> Unit) {
                 .clip(ProjectBCornerShape)
                 .background(Color(argb))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, ProjectBCornerShape),
+        )
+    }
+}
+
+/** Ô xem trước mẫu phím thu nhỏ dùng đúng `KeyShapeDrawer` và bảng màu bản nháp hiện tại. */
+@Composable
+private fun KeyTemplateTile(
+    template: KeyTemplate,
+    spec: ThemeSpec,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ext = LocalProjectBColors.current
+    val previewSpec = remember(template, spec) { template.applyTo(spec) }
+    val bgStart = ThemeColor.parseOrDefault(
+        spec.background.color,
+        if (spec.isDark) 0xFF0C0D10.toInt() else 0xFFF1F2F5.toInt(),
+    )
+    val bgEnd = if (spec.background.type == ThemeBackgroundType.GRADIENT) {
+        ThemeColor.parseOrDefault(spec.background.gradientEnd, bgStart)
+    } else {
+        bgStart
+    }
+    val fillBase = ThemeColor.parseOrDefault(
+        previewSpec.key.fillColor,
+        if (spec.isDark) 0xFF191C23.toInt() else 0xFFFFFFFF.toInt(),
+    )
+    val effectiveFill = ThemeColor.withOpacityPercent(fillBase, previewSpec.key.opacity)
+    val borderArgb = ThemeColor.parseOrDefault(
+        previewSpec.key.borderColor,
+        if (spec.isDark) 0x80FFFFFF.toInt() else 0x60111318.toInt(),
+    )
+    val textArgb = ThemeColor.parseOrDefault(
+        spec.colors.text,
+        if (spec.isDark) 0xFFF3F4F6.toInt() else 0xFF111318.toInt(),
+    )
+    val fallbackStroke = (0x73 shl 24) or (textArgb and 0x00FFFFFF)
+    val drawer = remember { KeyShapeDrawer() }
+    val keyRect = remember { RectF() }
+
+    val cardBorder = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val cardBg = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else ext.groupSurface
+
+    Column(
+        modifier = modifier
+            .clip(ProjectBCornerShape)
+            .background(cardBg)
+            .border(width = if (selected) 1.75.dp else 1.dp, color = cardBorder, shape = ProjectBCornerShape)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 5.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(ProjectBCornerShape)
+                .background(Brush.linearGradient(listOf(Color(bgStart), Color(bgEnd)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val keyH = (size.height * 0.74f).coerceAtLeast(16f)
+                // Giữ tỉ lệ giống phím chữ thật để Tròn mềm hiện đúng hình tròn, còn Viên thuốc rộng nhẹ dễ phân biệt.
+                val aspect = if (template.shape == KeyShape.PILL) 1.38f else 1.02f
+                val keyW = minOf(size.width * 0.78f, keyH * aspect)
+                val left = (size.width - keyW) * 0.5f
+                val top = (size.height - keyH) * 0.5f
+                keyRect.set(left, top, left + keyW, top + keyH)
+                drawIntoCanvas { canvas ->
+                    drawer.drawKey(
+                        canvas = canvas.nativeCanvas,
+                        bounds = keyRect,
+                        shape = template.shape,
+                        cornerRadiusPx = template.cornerRadiusDp * density * 0.85f,
+                        fillColor = effectiveFill,
+                        borderEnabled = template.borderEnabled,
+                        borderColor = borderArgb,
+                        borderWidthPx = template.borderWidthDp * density * 0.9f,
+                        shadowEnabled = template.shadowEnabled,
+                        keyOpacity = template.opacity,
+                        isPressed = false,
+                        isAccentFill = false,
+                        isDarkTheme = spec.isDark,
+                        fallbackStrokeColor = fallbackStroke,
+                        density = density * 0.85f,
+                    )
+                }
+            }
+            Text(
+                text = "A",
+                color = Color(textArgb),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = if (template.shape == KeyShape.KEYCAP_3D) Modifier.padding(bottom = 2.dp) else Modifier,
+            )
+        }
+        Text(
+            text = template.name,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }

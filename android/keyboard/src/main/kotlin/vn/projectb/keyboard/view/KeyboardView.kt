@@ -40,6 +40,7 @@ import vn.projectb.keyboard.layout.PlacedKey
 import vn.projectb.keyboard.layout.PopupLayout
 import vn.projectb.keyboard.theme.BackgroundBitmapCache
 import vn.projectb.keyboard.theme.FontCatalog
+import vn.projectb.keyboard.theme.KeyShapeDrawer
 import vn.projectb.keyboard.theme.KeyboardBackgroundDrawable
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
@@ -162,11 +163,8 @@ class KeyboardView(context: Context) : View(context) {
         setTheme(theme)
     }
     private var radius = theme.cornerRadiusDp * density
-    private val shadowOffset = 1f * density
     private val hintInset = 5f * density
-    private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val keyDrawer = KeyShapeDrawer()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.RIGHT
@@ -174,8 +172,6 @@ class KeyboardView(context: Context) : View(context) {
         color = theme.hint
     }
     private val rect = RectF()
-    private val shadowRect = RectF()
-    private val borderRect = RectF()
 
     private val touch = KeyTouchHandler(
         touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
@@ -301,8 +297,6 @@ class KeyboardView(context: Context) : View(context) {
         textPaint.typeface = tf
         hintPaint.typeface = tf
         hintPaint.color = newTheme.hint
-        borderPaint.color = newTheme.borderColor
-        borderPaint.strokeWidth = newTheme.borderWidthDp * density
         rebuildKeyIcons(newTheme)
         if (backgroundCache != null && backgroundCache !== attachedCache) {
             attachedCache = backgroundCache
@@ -385,26 +379,31 @@ class KeyboardView(context: Context) : View(context) {
         val s = state ?: return
         val g = currentGeometry() ?: return
         val pressed = touch.pressed
-        val drawShadow = theme.shadowEnabled && theme.keyOpacity > 0
-        val shadowAlpha = (theme.keyOpacity * 0x28 / 100).coerceIn(0, 0x28)
-        val borderInset = if (theme.borderEnabled) borderPaint.strokeWidth / 2f else 0f
+        val borderWidthPx = theme.borderWidthDp * density
+        val fallbackStroke = (0x73 shl 24) or (theme.text and 0x00FFFFFF)
         for (key in g.keys) {
             val b = key.bounds
             rect.set(b.left + gap, b.top + gap, b.right - gap, b.bottom - gap)
             val isPressed = key == pressed
-            // Không dùng setShadowLayer để tránh lỗi/tắt tăng tốc phần cứng trên một số GPU Android.
-            if (drawShadow && !isPressed) {
-                shadowRect.set(rect.left, rect.top + shadowOffset, rect.right, rect.bottom + shadowOffset)
-                shadowPaint.color = shadowAlpha shl 24
-                canvas.drawRoundRect(shadowRect, radius, radius, shadowPaint)
-            }
-            keyPaint.color = fillFor(key, isPressed, s)
-            canvas.drawRoundRect(rect, radius, radius, keyPaint)
             val isAccentFill = isAccented(key.spec, isPressed, s)
-            if (theme.borderEnabled && !isAccentFill) {
-                borderRect.set(rect.left + borderInset, rect.top + borderInset, rect.right - borderInset, rect.bottom - borderInset)
-                canvas.drawRoundRect(borderRect, radius, radius, borderPaint)
-            }
+            val labelDy = keyDrawer.drawKey(
+                canvas = canvas,
+                bounds = rect,
+                shape = theme.keyShape,
+                cornerRadiusPx = radius,
+                fillColor = fillFor(key, isPressed, s),
+                borderEnabled = theme.borderEnabled,
+                borderColor = theme.borderColor,
+                borderWidthPx = borderWidthPx,
+                shadowEnabled = theme.shadowEnabled,
+                keyOpacity = theme.keyOpacity,
+                isPressed = isPressed,
+                isAccentFill = isAccentFill,
+                isDarkTheme = theme.isDark,
+                fallbackStrokeColor = fallbackStroke,
+                density = density,
+            )
+            if (labelDy != 0f) rect.offset(0f, labelDy)
             drawLabel(canvas, labels[key.spec].orEmpty(), key.spec, isPressed, s)
             if (s.showHints) {
                 key.spec.hint?.let { canvas.drawText(it, rect.right - hintInset, rect.top + hintInset + hintPaint.textSize, hintPaint) }

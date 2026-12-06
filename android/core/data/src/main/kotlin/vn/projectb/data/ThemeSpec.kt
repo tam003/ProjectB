@@ -8,6 +8,21 @@ import kotlinx.serialization.json.Json
 @Serializable
 enum class ThemeBackgroundType { SOLID, GRADIENT, IMAGE }
 
+/** Hình dạng vẽ phím; mở rộng tương thích ngược trong `theme.json` v1 (mặc định `ROUNDED`). */
+@Serializable
+enum class KeyShape(val displayName: String) {
+    ROUNDED("Bo góc"),
+    KEYCAP_3D("Phím nổi 3D"),
+    PILL("Viên thuốc"),
+    CIRCLE("Tròn mềm"),
+    CHAMFER("Vát góc"),
+    LEAF("Chiếc lá"),
+    GLASS("Kính nổi"),
+    OUTLINE("Viền rỗng"),
+    UNDERLINE("Gạch chân"),
+    GHOST("Không khung"),
+}
+
 @Serializable
 enum class KeyEffectType(val displayName: String) {
     NONE("Không"),
@@ -98,6 +113,7 @@ data class ThemeKeySpec(
     val borderColor: String = "#40000000",
     val borderWidthDp: Float = DEFAULT_BORDER_WIDTH_DP,
     val shadowEnabled: Boolean = true,
+    val shape: KeyShape = KeyShape.ROUNDED,
 ) {
     fun sanitized(defaults: ThemeKeySpec): ThemeKeySpec = copy(
         fillColor = normalizeHex(fillColor, defaults.fillColor),

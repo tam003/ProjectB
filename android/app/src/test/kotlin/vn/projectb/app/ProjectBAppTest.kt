@@ -69,6 +69,7 @@ import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.DownloadScheduler
 import vn.projectb.data.KbThemeArchive
 import vn.projectb.data.KeyEffectType
+import vn.projectb.data.KeyShape
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaDao
 import vn.projectb.data.MediaImporter
@@ -84,6 +85,7 @@ import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeSlot
 import vn.projectb.data.UserData
 import vn.projectb.keyboard.media.OnlinePreviewCache
+import vn.projectb.keyboard.theme.ThemeResolver
 import vn.projectb.network.KeyboardApiClient
 import vn.projectb.vietnamese.InputMethod
 
@@ -339,6 +341,8 @@ class ProjectBAppTest {
         compose.onNodeWithText("Chạm phím bên dưới để thử…").assertExists()
 
         compose.onNodeWithText("Phím").performClick()
+        compose.onNodeWithText("Mẫu phím").assertExists()
+        compose.onNodeWithText("Phím cơ 3D").performClick().assertIsSelected()
         compose.onNodeWithText("Độ mờ đục phím").assertExists()
         compose.onNodeWithText("Chữ & Font").performClick()
         compose.onNodeWithText("Font chữ").assertExists()
@@ -359,6 +363,8 @@ class ProjectBAppTest {
         assertTrue(savedList.any { it.name == "Xanh ngọc" })
         val activeId = runBlocking { repository.settings.first().themeId }
         assertEquals(savedList.first { it.name == "Xanh ngọc" }.id, activeId)
+        val savedSpec = ThemeResolver.editableSpecFor(context, activeId, isSystemDark = false, userData.themes).first
+        assertEquals(KeyShape.KEYCAP_3D, savedSpec.key.shape)
     }
 
     @Test

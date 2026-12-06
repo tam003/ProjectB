@@ -25,11 +25,10 @@ class ThemeCardDrawable(
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dimPaint = Paint()
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = theme.borderColor
-        strokeWidth = (theme.borderWidthDp * density * 0.6f).coerceAtLeast(1f)
-    }
+    private val keyDrawer = KeyShapeDrawer()
+    private val miniDensity = density * 0.55f
+    private val miniBorderWidth = (theme.borderWidthDp * density * 0.6f).coerceAtLeast(1f)
+    private val fallbackStroke = (0x73 shl 24) or (theme.text and 0x00FFFFFF)
     private val cardRadius = 6f * density
     private val keyRadius = (theme.cornerRadiusDp * density * 0.38f).coerceAtLeast(1f)
     private var shaderBounds = Rect()
@@ -113,33 +112,39 @@ class ThemeCardDrawable(
         val y3 = areaTop + 2 * (rowH + gap)
         val sideW = areaW * 0.22f
         val spaceW = areaW - 2 * sideW - 2 * gap
-        drawKey(canvas, b.left + pad, y3, b.left + pad + sideW, y3 + rowH, theme.effectiveFunctionKeyFill)
-        drawKey(canvas, b.left + pad + sideW + gap, y3, b.left + pad + sideW + gap + spaceW, y3 + rowH, theme.effectiveKeyFill)
-        drawKey(canvas, b.right - pad - sideW, y3, b.right - pad, y3 + rowH, theme.accent)
+        drawKey(canvas, b.left + pad, y3, b.left + pad + sideW, y3 + rowH, theme.effectiveFunctionKeyFill, isAccent = false)
+        drawKey(canvas, b.left + pad + sideW + gap, y3, b.left + pad + sideW + gap + spaceW, y3 + rowH, theme.effectiveKeyFill, isAccent = false)
+        drawKey(canvas, b.right - pad - sideW, y3, b.right - pad, y3 + rowH, theme.accent, isAccent = true)
     }
 
     private fun drawUniformRow(canvas: Canvas, left: Float, top: Float, width: Float, height: Float, count: Int, gap: Float) {
         val w = (width - gap * (count - 1)) / count
         for (i in 0 until count) {
             val l = left + i * (w + gap)
-            drawKey(canvas, l, top, l + w, top + height, theme.effectiveKeyFill)
+            drawKey(canvas, l, top, l + w, top + height, theme.effectiveKeyFill, isAccent = false)
         }
     }
 
-    private fun drawKey(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float, fill: Int) {
+    private fun drawKey(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float, fill: Int, isAccent: Boolean) {
         keyRect.set(left, top, right, bottom)
-        keyPaint.color = fill
-        if (drawableAlpha < 255) {
-            keyPaint.alpha = (Color.alpha(fill) * drawableAlpha) / 255
-        }
-        canvas.drawRoundRect(keyRect, keyRadius, keyRadius, keyPaint)
-        if (theme.borderEnabled) {
-            borderPaint.color = theme.borderColor
-            if (drawableAlpha < 255) {
-                borderPaint.alpha = (Color.alpha(theme.borderColor) * drawableAlpha) / 255
-            }
-            canvas.drawRoundRect(keyRect, keyRadius, keyRadius, borderPaint)
-        }
+        keyDrawer.drawKey(
+            canvas = canvas,
+            bounds = keyRect,
+            shape = theme.keyShape,
+            cornerRadiusPx = keyRadius,
+            fillColor = fill,
+            borderEnabled = theme.borderEnabled,
+            borderColor = theme.borderColor,
+            borderWidthPx = miniBorderWidth,
+            shadowEnabled = theme.shadowEnabled,
+            keyOpacity = theme.keyOpacity,
+            isPressed = false,
+            isAccentFill = isAccent,
+            isDarkTheme = theme.isDark,
+            fallbackStrokeColor = fallbackStroke,
+            density = miniDensity,
+            alphaScale = drawableAlpha,
+        )
     }
 
     override fun setAlpha(alpha: Int) {
@@ -147,7 +152,6 @@ class ThemeCardDrawable(
         bgPaint.alpha = drawableAlpha
         bmpPaint.alpha = drawableAlpha
         keyPaint.alpha = drawableAlpha
-        borderPaint.alpha = drawableAlpha
         invalidateSelf()
     }
 
@@ -155,7 +159,6 @@ class ThemeCardDrawable(
         bgPaint.colorFilter = colorFilter
         bmpPaint.colorFilter = colorFilter
         keyPaint.colorFilter = colorFilter
-        borderPaint.colorFilter = colorFilter
         invalidateSelf()
     }
 

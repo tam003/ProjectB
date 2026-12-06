@@ -4,14 +4,18 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Rule
 import org.junit.Test
@@ -20,7 +24,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import vn.projectb.data.ThemeColor
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h914dp")
@@ -135,5 +142,61 @@ class ColorPickerDialogTest {
         compose.onNode(hasSetTextAction()).performTextInput("#801A73E8")
         compose.onNodeWithText("Mã màu không hợp lệ").assertExists()
         compose.onNodeWithText("Chọn").assertIsNotEnabled()
+    }
+
+    @Test
+    fun visualSvPickerAndHueBarUpdateConfirmedColor() {
+        var confirmed: String? = null
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Màu nhấn",
+                    initialHex = "#FFFFFFFF",
+                    allowAlpha = false,
+                    onDismiss = {},
+                    onConfirm = { confirmed = it },
+                )
+            }
+        }
+        // Chạm giữa thanh sắc độ (~180°, xanh lam ngọc) rồi góc trên-phải bảng SV (S cao, V cao).
+        compose.onNodeWithContentDescription("Thanh chọn sắc độ").performTouchInput {
+            click(Offset(width * 0.5f, height * 0.5f))
+        }
+        compose.onNodeWithContentDescription("Bảng chọn màu").performTouchInput {
+            click(Offset(width * 0.95f, height * 0.05f))
+        }
+        compose.onNodeWithText("Chọn").performClick()
+        assertNotEquals("#FFFFFFFF", confirmed)
+        val parsed = ThemeColor.parse(confirmed!!)!!
+        val hsv = ThemeColor.rgbToHsv(parsed)
+        assertTrue(hsv[1] > 0.8f, "Độ bão hoà phải cao sau khi chạm góc phải: ${hsv[1]}")
+        assertTrue(hsv[2] > 0.8f, "Độ sáng phải cao sau khi chạm mép trên: ${hsv[2]}")
+        assertTrue(hsv[0] in 150f..210f, "Sắc độ phải gần 180°: ${hsv[0]}")
+    }
+
+    @Test
+    fun swatchTabAndAlphaBarUpdateColor() {
+        var confirmed: String? = null
+        compose.setContent {
+            MaterialTheme {
+                ColorPickerDialog(
+                    title = "Màu viền phím",
+                    initialHex = "#FF000000",
+                    allowAlpha = true,
+                    onDismiss = {},
+                    onConfirm = { confirmed = it },
+                )
+            }
+        }
+        compose.onNodeWithText("Màu mẫu").performClick()
+        compose.onNodeWithContentDescription("Màu gợi ý #0F62FE").performClick()
+        compose.onNodeWithContentDescription("Thanh chọn độ mờ đục").performTouchInput {
+            click(Offset(width * 0.5f, height * 0.5f))
+        }
+        compose.onNodeWithText("Chọn").performClick()
+        val parsed = ThemeColor.parse(confirmed!!)!!
+        assertEquals(0x0F62FE, parsed and 0x00FFFFFF)
+        val alpha = ThemeColor.alpha(parsed)
+        assertTrue(alpha in 105..150, "Alpha phải gần 50% (~128): $alpha")
     }
 }

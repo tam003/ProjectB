@@ -231,4 +231,37 @@ class ThemeSpecTest {
         assertEquals(draft, decoded)
         assertNull(ThemeSpec.decodeRaw("{invalid"))
     }
+
+    @Test
+    fun keyShapeDefaultsOnMissingOrUnknownAndTemplatesPreservePalette() {
+        val missingShape = ThemeSpec.parse("""{"formatVersion":1,"name":"Cũ","key":{"fillColor":"#FFFFFFFF"}}""")
+        assertTrue(missingShape is ThemeSpecParseResult.Success)
+        assertEquals(KeyShape.ROUNDED, missingShape.spec.key.shape)
+
+        val unknownShape = ThemeSpec.parse("""{"formatVersion":1,"name":"Mới","key":{"shape":"HEXAGON_99"}}""")
+        assertTrue(unknownShape is ThemeSpecParseResult.Success)
+        assertEquals(KeyShape.ROUNDED, unknownShape.spec.key.shape)
+
+        val custom = BuiltInThemes.LIGHT_SPEC.copy(
+            key = BuiltInThemes.LIGHT_SPEC.key.copy(fillColor = "#FF123456", accentColor = "#FF654321"),
+            colors = BuiltInThemes.LIGHT_SPEC.colors.copy(text = "#FFFAFAFA"),
+        )
+        for (template in KeyTemplates.ALL) {
+            val applied = template.applyTo(custom)
+            assertEquals(template.shape, applied.key.shape, template.id)
+            assertEquals("#FF123456", applied.key.fillColor, template.id)
+            assertEquals("#FF654321", applied.key.accentColor, template.id)
+            assertEquals("#FFFAFAFA", applied.colors.text, template.id)
+            assertTrue(template.matches(applied.key), template.id)
+            val roundTrip = ThemeSpec.parse(applied.encode())
+            assertTrue(roundTrip is ThemeSpecParseResult.Success, template.id)
+            assertEquals(template.shape, roundTrip.spec.key.shape, template.id)
+        }
+
+        // Mẫu OUTLINE / UNDERLINE tự nâng độ tương phản viền khi viền cũ quá nhạt trên nền sáng.
+        val outline = KeyTemplates.ALL.first { it.id == "outline" }.applyTo(BuiltInThemes.LIGHT_SPEC)
+        val bg = ThemeColor.parse(outline.background.color)!!
+        val border = ThemeColor.blendOver(ThemeColor.parse(outline.key.borderColor)!!, bg)
+        assertTrue(ThemeColor.contrastRatio(border, bg) >= 1.8)
+    }
 }
