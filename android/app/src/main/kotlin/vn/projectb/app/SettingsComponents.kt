@@ -10,28 +10,26 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +40,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 
-/** Khung của mọi màn hình con: thanh tiêu đề có nút quay lại, nội dung cuộn được và tránh bàn phím. */
+/** Màu thanh tiêu đề phẳng đồng nhất với nền màn hình (không đổi tông xám/tím khi cuộn). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun cleanTopBarColors() = TopAppBarDefaults.topAppBarColors(
+    containerColor = MaterialTheme.colorScheme.background,
+    scrolledContainerColor = MaterialTheme.colorScheme.background,
+    navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+    titleContentColor = MaterialTheme.colorScheme.onBackground,
+    actionIconContentColor = MaterialTheme.colorScheme.onBackground,
+)
+
+/** Khung của mọi màn hình con: thanh tiêu đề phẳng có nút quay lại SVG, nội dung cuộn được và tránh bàn phím. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SubScreen(
@@ -55,15 +64,17 @@ fun SubScreen(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text(title) },
+                title = { Text(title, style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                        Icon(AppIcons.arrowBack, contentDescription = "Quay lại", modifier = Modifier.size(22.dp))
                     }
                 },
                 actions = actions,
+                colors = cleanTopBarColors(),
             )
         },
         bottomBar = bottomBar,
@@ -71,41 +82,64 @@ fun SubScreen(
     ) { padding ->
         // consumeWindowInsets: phần thanh điều hướng Scaffold đã chừa không bị imePadding cộng thêm lần nữa.
         val base = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
-        Column(if (scrollable) base.verticalScroll(rememberScrollState()) else base, content = content)
+        Column(if (scrollable) base.verticalScroll(rememberScrollState()) else base) {
+            content()
+            if (scrollable) Spacer(Modifier.height(20.dp))
+        }
     }
 }
 
 @Composable
 fun SectionHeader(text: String) {
     Text(
-        text,
-        color = MaterialTheme.colorScheme.primary,
+        text = text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         style = MaterialTheme.typography.titleSmall,
         modifier = Modifier
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
+            .padding(start = 18.dp, end = 18.dp, top = 13.dp, bottom = 4.dp)
             .semantics { heading() },
     )
 }
 
-/** Một mục dẫn sang màn hình con: biểu tượng, tên, dòng mô tả xám. */
+/** Một mục dẫn sang màn hình con: icon SVG mảnh, tên, dòng mô tả phụ và mũi tên mờ bên phải (không divider). */
 @Composable
-fun SettingsRow(icon: Painter?, title: String, summary: String?, onClick: () -> Unit) {
+fun SettingsRow(
+    icon: Painter?,
+    title: String,
+    summary: String?,
+    showChevron: Boolean = true,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 9.5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.width(24.dp))
+            Icon(
+                painter = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(14.dp))
         }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             if (summary != null) {
                 Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+        if (showChevron) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                painter = AppIcons.chevronRight,
+                contentDescription = null,
+                tint = LocalProjectBColors.current.faintIcon,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }
@@ -120,17 +154,18 @@ fun SettingSwitch(label: String, checked: Boolean, enabled: Boolean = true, note
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             if (note != null) {
                 Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+        Spacer(Modifier.width(14.dp))
+        ProjectBSwitch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 
-/** Thanh trượt đổi giá trị liên tục khi kéo; [onDone] (thả tay) mới lưu, khỏi ghi DataStore hàng chục lần. */
+/** Thanh trượt Ultra-Slim đổi giá trị liên tục khi kéo; [onDone] (thả tay) mới lưu, khỏi ghi DataStore hàng chục lần. */
 @Composable
 fun SliderRow(
     label: String,
@@ -141,18 +176,19 @@ fun SliderRow(
     onChange: (Float) -> Unit,
     onDone: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(valueText, style = MaterialTheme.typography.bodyLarge)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(valueText, style = monoValueStyle(13f), color = MaterialTheme.colorScheme.primary)
         }
-        Slider(
+        Spacer(Modifier.height(4.dp))
+        ProjectBSlider(
             value = value,
             onValueChange = onChange,
             onValueChangeFinished = onDone,
             valueRange = range,
             steps = steps,
-            modifier = Modifier.semantics { stateDescription = valueText },
+            modifier = Modifier.fillMaxWidth().semantics { stateDescription = valueText },
         )
     }
 }
@@ -160,21 +196,23 @@ fun SliderRow(
 @Composable
 fun Note(text: String) {
     Text(
-        text,
+        text = text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
     )
 }
 
-/** Thẻ thiết lập ở đầu trang Cài đặt; chỉ hiện bước đang làm, xong cả hai bước thì ẩn. */
+/** Thẻ thiết lập bo `6dp` ở đầu trang Cài đặt; chỉ hiện bước đang làm, xong cả hai bước thì ẩn. */
 @Composable
 fun SetupBanner(step: SetupStep, onOpenImeSettings: () -> Unit, onShowImePicker: () -> Unit) {
     if (step == SetupStep.DONE) return
     val enable = step == SetupStep.ENABLE
-    Card(
-        Modifier.fillMaxWidth().padding(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = ProjectBCornerShape,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -185,7 +223,11 @@ fun SetupBanner(step: SetupStep, onOpenImeSettings: () -> Unit, onShowImePicker:
                 if (enable) "Bật ProjectB Keyboard trong danh sách bàn phím của hệ thống." else "Chọn ProjectB Keyboard trong hộp chọn bàn phím.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Button(onClick = if (enable) onOpenImeSettings else onShowImePicker) {
+            Spacer(Modifier.height(2.dp))
+            Button(
+                onClick = if (enable) onOpenImeSettings else onShowImePicker,
+                shape = ProjectBCornerShape,
+            ) {
                 Text(if (enable) "Mở cài đặt bàn phím" else "Chọn bàn phím")
             }
         }

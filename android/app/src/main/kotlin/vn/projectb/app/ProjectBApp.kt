@@ -1,12 +1,27 @@
 package vn.projectb.app
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -99,7 +114,7 @@ fun ProjectBApp(
     }
 
     // Ngoài cùng là Column chứ không phải Scaffold: mỗi màn hình có Scaffold riêng, lồng nhau sẽ chừa thanh hệ thống hai lần.
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         NavHost(navController, startDestination = Routes.SETTINGS, modifier = Modifier.weight(1f)) {
             composable(Routes.SETTINGS) { HomeScreen(setupStep, loaded, shortcuts.size, mediaCount, actions, open) }
             composable(Routes.STORE) {
@@ -207,37 +222,79 @@ fun ProjectBApp(
     }
 }
 
+/** Thanh điều hướng đáy tối giản: không đường kẻ, không hộp pill — tab đang chọn chỉ đổi sang màu `primary`. */
 @Composable
 private fun BottomTabs(navController: NavHostController) {
     val route = navController.currentBackStackEntryAsState().value?.destination?.route
-    NavigationBar {
-        NavigationBarItem(
-            selected = route == Routes.STORE,
-            onClick = {
-                navController.navigate(Routes.STORE) {
-                    popUpTo(Routes.SETTINGS)
-                    launchSingleTop = true
-                }
-            },
-            icon = { Icon(AppIcons.store, contentDescription = null) },
-            label = { Text("Cửa hàng") },
-        )
-        NavigationBarItem(
-            selected = route == Routes.THEMES,
-            onClick = {
-                navController.navigate(Routes.THEMES) {
-                    popUpTo(Routes.SETTINGS)
-                    launchSingleTop = true
-                }
-            },
-            icon = { Icon(AppIcons.themes, contentDescription = null) },
-            label = { Text("Chủ đề") },
-        )
-        NavigationBarItem(
-            selected = route != Routes.THEMES && route != Routes.STORE,
-            onClick = { navController.popBackStack(Routes.SETTINGS, inclusive = false) },
-            icon = { Icon(AppIcons.settings, contentDescription = null) },
-            label = { Text("Cài đặt") },
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .height(60.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BottomTabItem(
+                label = "Cửa hàng",
+                icon = AppIcons.store,
+                selected = route == Routes.STORE,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    navController.navigate(Routes.STORE) {
+                        popUpTo(Routes.SETTINGS)
+                        launchSingleTop = true
+                    }
+                },
+            )
+            BottomTabItem(
+                label = "Chủ đề",
+                icon = AppIcons.themes,
+                selected = route == Routes.THEMES,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    navController.navigate(Routes.THEMES) {
+                        popUpTo(Routes.SETTINGS)
+                        launchSingleTop = true
+                    }
+                },
+            )
+            BottomTabItem(
+                label = "Cài đặt",
+                icon = AppIcons.settings,
+                selected = route != Routes.THEMES && route != Routes.STORE,
+                modifier = Modifier.weight(1f),
+                onClick = { navController.popBackStack(Routes.SETTINGS, inclusive = false) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomTabItem(
+    label: String,
+    icon: Painter,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val color by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 120),
+        label = "bottomTabColor",
+    )
+    Column(
+        modifier = modifier
+            .height(56.dp)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+    ) {
+        Icon(painter = icon, contentDescription = null, tint = color, modifier = Modifier.size(21.dp))
+        Text(
+            text = label,
+            color = color,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }
