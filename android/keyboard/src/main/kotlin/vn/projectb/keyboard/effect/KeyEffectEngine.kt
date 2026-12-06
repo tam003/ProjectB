@@ -18,6 +18,8 @@ class KeyEffectEngine {
         var ageMs: Float = 0f
         var lifeMs: Float = RIPPLE_LIFE_MS
         var active: Boolean = false
+        internal var kind: KeyEffectType = KeyEffectType.RIPPLE
+        internal var secondary: Boolean = false
         internal var seq: Long = 0L
     }
 
@@ -49,6 +51,7 @@ class KeyEffectEngine {
         var ageMs: Float = 0f
         var lifeMs: Float = GLOW_LIFE_MS
         var active: Boolean = false
+        internal var kind: KeyEffectType = KeyEffectType.KEY_GLOW
         internal var seq: Long = 0L
     }
 
@@ -109,7 +112,11 @@ class KeyEffectEngine {
             KeyEffectType.BUBBLE -> spawnFloatingUpParticles(effect, left, top, keyW, keyH, scale, isBubble = true)
             KeyEffectType.SPARKLE -> spawnSparkleParticles(cx, cy, keyW, keyH, scale)
             KeyEffectType.RAIN -> spawnRainParticles(left, top, keyW, keyH, scale)
-            KeyEffectType.KEY_GLOW -> spawnGlow(left, top, right, bottom)
+            KeyEffectType.KEY_GLOW -> spawnGlow(left, top, right, bottom, KeyEffectType.KEY_GLOW, GLOW_LIFE_MS)
+            KeyEffectType.GOLD_DUST -> spawnGoldDustParticles(left, top, keyW, keyH, scale)
+            KeyEffectType.INK_BLOOM -> spawnInkBloom(cx, cy, keyW, keyH)
+            KeyEffectType.AURORA_SILK -> spawnAuroraSilk(left, top, right, bottom, keyW, keyH, scale)
+            KeyEffectType.METEOR -> spawnMeteorParticles(left, top, keyW, keyH, scale)
             KeyEffectType.NONE, KeyEffectType.RGB_BORDER -> Unit
         }
     }
@@ -176,6 +183,8 @@ class KeyEffectEngine {
             val r = ripples[i]
             r.active = false
             r.ageMs = 0f
+            r.kind = KeyEffectType.RIPPLE
+            r.secondary = false
             r.seq = 0L
         }
         for (i in particles.indices) {
@@ -192,6 +201,7 @@ class KeyEffectEngine {
             val g = glows[i]
             g.active = false
             g.ageMs = 0f
+            g.kind = KeyEffectType.KEY_GLOW
             g.seq = 0L
         }
         rgbPhase = 0f
@@ -207,8 +217,36 @@ class KeyEffectEngine {
         slot.maxRadius = (hypot(keyW, keyH) * 0.85f).coerceAtLeast(MIN_RIPPLE_RADIUS)
         slot.ageMs = 0f
         slot.lifeMs = RIPPLE_LIFE_MS
+        slot.kind = KeyEffectType.RIPPLE
+        slot.secondary = false
         slot.active = true
         slot.seq = ++seqCounter
+    }
+
+    /** Vòng loang mực đồng tâm kép êm dịu kiểu thuỷ mặc (0% hao pin khi nghỉ). */
+    private fun spawnInkBloom(cx: Float, cy: Float, keyW: Float, keyH: Float) {
+        val baseR = (hypot(keyW, keyH) * 0.96f).coerceAtLeast(MIN_RIPPLE_RADIUS)
+        val outer = acquireRippleSlot()
+        outer.cx = cx
+        outer.cy = cy
+        outer.maxRadius = baseR
+        outer.ageMs = 0f
+        outer.lifeMs = INK_BLOOM_LIFE_MS
+        outer.kind = KeyEffectType.INK_BLOOM
+        outer.secondary = false
+        outer.active = true
+        outer.seq = ++seqCounter
+
+        val inner = acquireRippleSlot()
+        inner.cx = cx
+        inner.cy = cy
+        inner.maxRadius = baseR * 0.60f
+        inner.ageMs = 0f
+        inner.lifeMs = INK_BLOOM_INNER_LIFE_MS
+        inner.kind = KeyEffectType.INK_BLOOM
+        inner.secondary = true
+        inner.active = true
+        inner.seq = ++seqCounter
     }
 
     private fun spawnBurstParticles(
@@ -413,14 +451,117 @@ class KeyEffectEngine {
         }
     }
 
-    private fun spawnGlow(left: Float, top: Float, right: Float, bottom: Float) {
+    /** Hạt bụi vàng sâm-panh siêu mịn bay lơ lửng chậm, giữ độ rõ chữ tối đa. */
+    private fun spawnGoldDustParticles(
+        left: Float,
+        top: Float,
+        keyW: Float,
+        keyH: Float,
+        scale: Float,
+    ) {
+        val dir = if ((pressCounter and 1) == 0) 1f else -1f
+        for (i in 0 until PARTICLES_PER_PRESS) {
+            val p = acquireParticleSlot()
+            p.x = left + keyW * (0.14f + i * 0.145f)
+            p.y = top + keyH * (0.30f + (i % 3) * 0.22f)
+            p.vx = ((i % 3) - 1) * 10f * dir * scale
+            p.vy = -(24f + (i % 3) * 11f) * scale
+            p.gravity = -5f * scale
+            p.swayAmp = 14f * scale
+            p.swayFreq = 3.6f
+            p.swayPhase = i * 1.1f + (pressCounter % 5) * 0.7f
+            p.size = (2.6f + (i % 3) * 0.9f) * scale
+            p.rotation = i * 25f
+            p.vRot = if (i % 2 == 0) 55f else -55f
+            p.ageMs = 0f
+            p.lifeMs = 600f + (i % 3) * 75f
+            p.colorIndex = (pressCounter + i) % PALETTE_SIZE
+            p.kind = KeyEffectType.GOLD_DUST
+            p.active = true
+            p.seq = ++seqCounter
+        }
+    }
+
+    /** Dải lụa cực quang quét ngang thân phím kèm 4 hạt sương sáng nhỏ (chỉ chạy khi gõ). */
+    private fun spawnAuroraSilk(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        keyW: Float,
+        keyH: Float,
+        scale: Float,
+    ) {
+        spawnGlow(left, top, right, bottom, KeyEffectType.AURORA_SILK, AURORA_SILK_LIFE_MS)
+        for (i in 0 until 4) {
+            val p = acquireParticleSlot()
+            p.x = left + keyW * (0.18f + i * 0.21f)
+            p.y = top + keyH * (0.28f + (i % 2) * 0.34f)
+            p.vx = (14f + (i % 2) * 10f) * scale
+            p.vy = -(18f + (i % 3) * 8f) * scale
+            p.gravity = -2f * scale
+            p.swayAmp = 10f * scale
+            p.swayFreq = 3.2f
+            p.swayPhase = i * 1.4f + (pressCounter % 4) * 0.5f
+            p.size = (2.4f + (i % 2) * 0.9f) * scale
+            p.rotation = 0f
+            p.vRot = 0f
+            p.ageMs = 0f
+            p.lifeMs = 460f + (i % 2) * 90f
+            p.colorIndex = (pressCounter + i) % PALETTE_SIZE
+            p.kind = KeyEffectType.AURORA_SILK
+            p.active = true
+            p.seq = ++seqCounter
+        }
+    }
+
+    /** 3 vệt sao băng mảnh lướt chéo gọn nhẹ quanh phím vừa chạm. */
+    private fun spawnMeteorParticles(
+        left: Float,
+        top: Float,
+        keyW: Float,
+        keyH: Float,
+        scale: Float,
+    ) {
+        for (i in 0 until METEORS_PER_PRESS) {
+            val p = acquireParticleSlot()
+            p.x = left + keyW * (0.55f + i * 0.20f)
+            p.y = top + keyH * (0.04f + i * 0.22f)
+            val speed = (155f + i * 28f) * scale
+            p.vx = -speed * 0.848f // cos(32°)
+            p.vy = speed * 0.530f  // sin(32°)
+            p.gravity = 0f
+            p.swayAmp = 0f
+            p.swayFreq = 0f
+            p.swayPhase = 0f
+            p.size = (13f + i * 3.2f) * scale
+            p.rotation = -32f
+            p.vRot = 0f
+            p.ageMs = 0f
+            p.lifeMs = 270f + i * 42f
+            p.colorIndex = (pressCounter + i) % PALETTE_SIZE
+            p.kind = KeyEffectType.METEOR
+            p.active = true
+            p.seq = ++seqCounter
+        }
+    }
+
+    private fun spawnGlow(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        kind: KeyEffectType = KeyEffectType.KEY_GLOW,
+        lifeMs: Float = GLOW_LIFE_MS,
+    ) {
         val slot = acquireGlowSlot()
         slot.left = left
         slot.top = top
         slot.right = right
         slot.bottom = bottom
         slot.ageMs = 0f
-        slot.lifeMs = GLOW_LIFE_MS
+        slot.lifeMs = lifeMs
+        slot.kind = kind
         slot.active = true
         slot.seq = ++seqCounter
     }
@@ -466,9 +607,13 @@ class KeyEffectEngine {
         const val PARTICLE_POOL_SIZE = 60
         const val GLOW_POOL_SIZE = 12
         const val PARTICLES_PER_PRESS = 6
+        const val METEORS_PER_PRESS = 3
         const val PALETTE_SIZE = 6
         const val RIPPLE_LIFE_MS = 320f
+        const val INK_BLOOM_LIFE_MS = 460f
+        const val INK_BLOOM_INNER_LIFE_MS = 330f
         const val GLOW_LIFE_MS = 260f
+        const val AURORA_SILK_LIFE_MS = 380f
         const val RGB_PERIOD_MS = 3000f
         const val MAX_STEP_MS = 64L
         private const val REFERENCE_KEY_HEIGHT_PX = 54f

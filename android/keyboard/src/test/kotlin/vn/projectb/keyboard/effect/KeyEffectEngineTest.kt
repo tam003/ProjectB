@@ -249,4 +249,52 @@ class KeyEffectEngineTest {
         }
         assertFalse(sparkle.hasActiveEffects)
     }
+
+    @Test
+    fun signatureLowBatteryEffectsSpawnMoveAndExpireCleanly() {
+        val gold = KeyEffectEngine()
+        gold.onKeyPress(KeyEffectType.GOLD_DUST, 100f, 180f, 70f, 150f, 130f, 210f, nowMs = 500L)
+        val goldParticles = gold.particles.filter { it.active }
+        assertEquals(KeyEffectEngine.PARTICLES_PER_PRESS, goldParticles.size)
+        assertTrue(goldParticles.all { it.vy < 0f }, "GOLD_DUST phải trôi nhẹ lên trên")
+        var t = 500L
+        repeat(70) {
+            t += 16L
+            gold.step(KeyEffectType.GOLD_DUST, t)
+        }
+        assertFalse(gold.hasActiveEffects, "GOLD_DUST phải tắt hẳn khi không gõ")
+
+        val ink = KeyEffectEngine()
+        ink.onKeyPress(KeyEffectType.INK_BLOOM, 100f, 120f, 70f, 90f, 130f, 150f, nowMs = 500L)
+        assertEquals(2, ink.ripples.count { it.active && it.kind == KeyEffectType.INK_BLOOM })
+        t = 500L
+        repeat(40) {
+            t += 16L
+            ink.step(KeyEffectType.INK_BLOOM, t)
+        }
+        assertFalse(ink.hasActiveEffects, "INK_BLOOM phải tắt hẳn khi hết vòng loang")
+
+        val aurora = KeyEffectEngine()
+        aurora.onKeyPress(KeyEffectType.AURORA_SILK, 100f, 120f, 70f, 90f, 130f, 150f, nowMs = 500L)
+        assertEquals(1, aurora.glows.count { it.active && it.kind == KeyEffectType.AURORA_SILK })
+        assertEquals(4, aurora.particles.count { it.active && it.kind == KeyEffectType.AURORA_SILK })
+        t = 500L
+        repeat(50) {
+            t += 16L
+            aurora.step(KeyEffectType.AURORA_SILK, t)
+        }
+        assertFalse(aurora.hasActiveEffects, "AURORA_SILK phải tắt hẳn khi không gõ")
+
+        val meteor = KeyEffectEngine()
+        meteor.onKeyPress(KeyEffectType.METEOR, 100f, 120f, 70f, 90f, 130f, 150f, nowMs = 500L)
+        val streaks = meteor.particles.filter { it.active }
+        assertEquals(KeyEffectEngine.METEORS_PER_PRESS, streaks.size)
+        assertTrue(streaks.all { it.vx < 0f && it.vy > 0f }, "METEOR phải lướt chéo xuống-trái")
+        t = 500L
+        repeat(35) {
+            t += 16L
+            meteor.step(KeyEffectType.METEOR, t)
+        }
+        assertFalse(meteor.hasActiveEffects, "METEOR phải tắt hẳn sau khi lướt xong")
+    }
 }

@@ -55,8 +55,10 @@ class FontCatalogTest {
                 assertTrue(paint.hasGlyph(ch), "${font.id} thiếu glyph '$ch'")
             }
         }
-        // Nunito được đóng gói từ file variable font nên phải ép wght=500 để đồng bộ trọng lượng Medium.
-        assertEquals(500, FontCatalog.typeface(serviceLikeContext, ThemeFont.NUNITO.id).weight)
+        // Các bộ font variable đóng gói phải được ép đúng trục wght=500 để đồng bộ trọng lượng Medium.
+        for (font in ThemeFont.entries.filter { it.variableWeight != null }) {
+            assertEquals(font.variableWeight, FontCatalog.typeface(serviceLikeContext, font.id).weight, font.id)
+        }
     }
 
     @Test

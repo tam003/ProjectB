@@ -3,11 +3,13 @@ package vn.projectb.keyboard.view
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -86,6 +88,18 @@ class EffectOverlayView(context: Context) : View(context) {
     private val maplePath = buildMapleLeafPath()
     private val sparklePath = buildSparklePath()
     private val shaderMatrix = Matrix()
+    private val auroraShader = LinearGradient(
+        0f, 0f, 1f, 0f,
+        intArrayOf(
+            0x005EEAD4,
+            0xAA5EEAD4.toInt(),
+            0xCC38BDF8.toInt(),
+            0xAAA78BFA.toInt(),
+            0x00A78BFA,
+        ),
+        floatArrayOf(0f, 0.25f, 0.50f, 0.78f, 1f),
+        Shader.TileMode.CLAMP,
+    )
     private var rgbShader: SweepGradient? = null
     private val here = IntArray(2)
     private val there = IntArray(2)
@@ -99,6 +113,9 @@ class EffectOverlayView(context: Context) : View(context) {
     private val sparklePalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
     private val bubblePalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
     private val rainPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val goldDustPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val auroraPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
+    private val meteorPalette = IntArray(KeyEffectEngine.PALETTE_SIZE)
 
     private var previewLabel: String? = null
     private var previewKeyLeft = 0f
@@ -264,6 +281,28 @@ class EffectOverlayView(context: Context) : View(context) {
                 else -> cornerRadius
             }
 
+            if (g.kind == KeyEffectType.AURORA_SILK) {
+                val w = rect.width().coerceAtLeast(1f)
+                val bandW = w * 1.45f
+                val sweepX = rect.left - bandW * 0.65f + (w + bandW * 0.90f) * t
+                val softFade = sin(t * PI).toFloat().coerceIn(0f, 1f)
+                shaderMatrix.setScale(bandW, 1f)
+                shaderMatrix.postTranslate(sweepX, rect.top)
+                auroraShader.setLocalMatrix(shaderMatrix)
+                effectPaint.shader = auroraShader
+                effectPaint.style = Paint.Style.FILL
+                effectPaint.alpha = (softFade * 76f).toInt().coerceIn(0, 255)
+                canvas.drawRoundRect(rect, glowRadius, glowRadius, effectPaint)
+
+                effectPaint.style = Paint.Style.STROKE
+                effectPaint.strokeWidth = 1.6f * density
+                effectPaint.alpha = (softFade * 155f).toInt().coerceIn(0, 255)
+                canvas.drawRoundRect(rect, glowRadius, glowRadius, effectPaint)
+                effectPaint.shader = null
+                effectPaint.alpha = 255
+                continue
+            }
+
             effectPaint.style = Paint.Style.FILL
             effectPaint.color = theme.accent
             effectPaint.alpha = (fade * 80f).toInt().coerceIn(0, 255)
@@ -281,9 +320,23 @@ class EffectOverlayView(context: Context) : View(context) {
             val r = engine.ripples[i]
             if (!r.active) continue
             val t = (r.ageMs / r.lifeMs).coerceIn(0f, 1f)
-            val eased = 1f - (1f - t) * (1f - t)
+            val eased = 1f - (1f - t) * (1f - t) * (if (r.kind == KeyEffectType.INK_BLOOM) (1f - t) else 1f)
             val radius = r.maxRadius * eased
             val fade = 1f - t
+
+            if (r.kind == KeyEffectType.INK_BLOOM) {
+                effectPaint.color = theme.accent
+                if (!r.secondary) {
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.alpha = (fade * fade * 34f).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(r.cx, r.cy, radius * 0.92f, effectPaint)
+                }
+                effectPaint.style = Paint.Style.STROKE
+                effectPaint.strokeWidth = ((if (r.secondary) 1.0f else 1.55f) * density * (1f - 0.45f * t)).coerceAtLeast(0.75f)
+                effectPaint.alpha = (fade * (if (r.secondary) 92f else 128f)).toInt().coerceIn(0, 255)
+                canvas.drawCircle(r.cx, r.cy, radius, effectPaint)
+                continue
+            }
 
             effectPaint.color = theme.accent
             effectPaint.style = Paint.Style.FILL
@@ -418,6 +471,52 @@ class EffectOverlayView(context: Context) : View(context) {
                     canvas.drawLine(0f, -p.size * 0.6f, 0f, p.size * 0.6f, effectPaint)
                     canvas.restoreToCount(save)
                 }
+                KeyEffectType.GOLD_DUST -> {
+                    val twinkle = (0.42f + 0.58f * sin(t * PI * 2.5).toFloat()).coerceIn(0.22f, 1f)
+                    val col = goldDustPalette[colorIdx]
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = col
+                    effectPaint.alpha = (alpha * 0.22f * twinkle).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(p.x, p.y, p.size * 1.85f, effectPaint)
+                    effectPaint.alpha = (alpha * 0.84f * twinkle).toInt().coerceIn(0, 255)
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    canvas.scale(p.size * 0.95f, p.size * 0.95f)
+                    canvas.drawPath(sparklePath, effectPaint)
+                    canvas.restoreToCount(save)
+                }
+                KeyEffectType.AURORA_SILK -> {
+                    val pulse = sin(t * PI).toFloat().coerceIn(0f, 1f)
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = auroraPalette[colorIdx]
+                    effectPaint.alpha = (alpha * 0.30f * pulse).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(p.x, p.y, p.size * 1.9f, effectPaint)
+                    effectPaint.color = 0xFFE6FFFA.toInt()
+                    effectPaint.alpha = (alpha * 0.78f * pulse).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(p.x, p.y, p.size * 0.55f, effectPaint)
+                }
+                KeyEffectType.METEOR -> {
+                    val tailLen = p.size * (0.65f + 0.55f * (1f - t))
+                    val col = meteorPalette[colorIdx]
+                    val save = canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.rotation)
+                    effectPaint.style = Paint.Style.STROKE
+                    effectPaint.strokeCap = Paint.Cap.ROUND
+                    effectPaint.color = col
+                    effectPaint.strokeWidth = (1.1f * density).coerceAtLeast(1f)
+                    effectPaint.alpha = (alpha * 0.30f).toInt().coerceIn(0, 255)
+                    canvas.drawLine(0f, 0f, tailLen, 0f, effectPaint)
+                    effectPaint.strokeWidth = (1.6f * density).coerceAtLeast(1.2f)
+                    effectPaint.alpha = (alpha * 0.74f).toInt().coerceIn(0, 255)
+                    canvas.drawLine(0f, 0f, tailLen * 0.45f, 0f, effectPaint)
+                    effectPaint.style = Paint.Style.FILL
+                    effectPaint.color = 0xFFFFFFFF.toInt()
+                    effectPaint.alpha = (alpha * 0.92f).toInt().coerceIn(0, 255)
+                    canvas.drawCircle(0f, 0f, (1.45f * density).coerceAtLeast(1.2f), effectPaint)
+                    canvas.restoreToCount(save)
+                }
                 else -> Unit
             }
         }
@@ -526,6 +625,27 @@ class EffectOverlayView(context: Context) : View(context) {
         rainPalette[3] = 0xFFE0F2FE.toInt()
         rainPalette[4] = 0xFFCBD5E1.toInt()
         rainPalette[5] = t.accent
+
+        goldDustPalette[0] = 0xFFF7E3A3.toInt()
+        goldDustPalette[1] = 0xFFE6C267.toInt()
+        goldDustPalette[2] = 0xFFD6B25E.toInt()
+        goldDustPalette[3] = 0xFFFFF6D6.toInt()
+        goldDustPalette[4] = 0xFFC99D3D.toInt()
+        goldDustPalette[5] = t.accent
+
+        auroraPalette[0] = 0xFF5EEAD4.toInt()
+        auroraPalette[1] = 0xFF38BDF8.toInt()
+        auroraPalette[2] = 0xFFA78BFA.toInt()
+        auroraPalette[3] = 0xFF99F6E4.toInt()
+        auroraPalette[4] = 0xFFBAE6FD.toInt()
+        auroraPalette[5] = t.accent
+
+        meteorPalette[0] = 0xFFFFFFFF.toInt()
+        meteorPalette[1] = 0xFFE0F2FE.toInt()
+        meteorPalette[2] = 0xFFBAE6FD.toInt()
+        meteorPalette[3] = 0xFFFDE68A.toInt()
+        meteorPalette[4] = 0xFFC4B5FD.toInt()
+        meteorPalette[5] = t.accent
     }
 
     private companion object {

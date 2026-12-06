@@ -51,6 +51,10 @@ enum class KeyEffectType(val displayName: String) {
     RAIN("Mưa rơi"),
     KEY_GLOW("Phím sáng"),
     RGB_BORDER("Viền RGB"),
+    GOLD_DUST("Bụi vàng"),
+    INK_BLOOM("Loang mực"),
+    AURORA_SILK("Dải cực quang"),
+    METEOR("Sao băng"),
 }
 
 enum class SoundPack(val id: String, val displayName: String) {
@@ -66,12 +70,22 @@ enum class SoundPack(val id: String, val displayName: String) {
     }
 }
 
-enum class ThemeFont(val id: String, val displayName: String, val assetPath: String?) {
-    SYSTEM("system", "Mặc định hệ thống", null),
-    BE_VIETNAM("be_vietnam", "Be Vietnam Pro", "fonts/BeVietnamPro-Medium.ttf"),
-    NUNITO("nunito", "Nunito", "fonts/Nunito-Medium.ttf"),
+enum class ThemeFont(
+    val id: String,
+    val displayName: String,
+    val assetPath: String?,
+    val shortName: String = displayName,
+    val variableWeight: Int? = null,
+) {
+    SYSTEM("system", "Mặc định hệ thống", null, shortName = "Mặc định"),
+    BE_VIETNAM("be_vietnam", "Be Vietnam Pro", "fonts/BeVietnamPro-Medium.ttf", shortName = "Be Vietnam"),
+    NUNITO("nunito", "Nunito", "fonts/Nunito-Medium.ttf", variableWeight = 500),
+    QUICKSAND("quicksand", "Quicksand", "fonts/Quicksand-Variable.ttf", variableWeight = 500),
+    SPACE_GROTESK("space_grotesk", "Space Grotesk", "fonts/SpaceGrotesk-Variable.ttf", shortName = "Space", variableWeight = 500),
     LORA("lora", "Lora", "fonts/Lora-Medium.ttf"),
-    JETBRAINS_MONO("jetbrains_mono", "JetBrains Mono", "fonts/JetBrainsMono-Medium.ttf"),
+    PLAYFAIR("playfair", "Playfair Display", "fonts/PlayfairDisplay-Variable.ttf", shortName = "Playfair", variableWeight = 500),
+    JETBRAINS_MONO("jetbrains_mono", "JetBrains Mono", "fonts/JetBrainsMono-Medium.ttf", shortName = "Mono"),
+    MALI("mali", "Mali", "fonts/Mali-Medium.ttf"),
     ;
 
     companion object {
@@ -133,6 +147,14 @@ data class ThemeKeySpec(
     val borderWidthDp: Float = DEFAULT_BORDER_WIDTH_DP,
     val shadowEnabled: Boolean = true,
     val shape: KeyShape = KeyShape.ROUNDED,
+    /** Hệ số chiều cao hàng phím riêng của chủ đề (`100` = giữ nguyên theo cài đặt Bố cục). */
+    val heightPercent: Int = DEFAULT_SIZE_PERCENT,
+    /** Hệ số cỡ chữ/icon trên phím riêng của chủ đề (`100` = giữ nguyên theo cài đặt Bố cục). */
+    val textSizePercent: Int = DEFAULT_SIZE_PERCENT,
+    /** Khe ngang lùi mỗi cạnh khi vẽ phím (`null` = theo cài đặt Bố cục). */
+    val gapHorizontalDp: Int? = null,
+    /** Khe dọc lùi mỗi cạnh khi vẽ phím (`null` = theo cài đặt Bố cục). */
+    val gapVerticalDp: Int? = null,
 ) {
     fun sanitized(defaults: ThemeKeySpec): ThemeKeySpec = copy(
         fillColor = normalizeHex(fillColor, defaults.fillColor),
@@ -148,6 +170,10 @@ data class ThemeKeySpec(
         } else {
             borderWidthDp.coerceIn(MIN_BORDER_WIDTH_DP, MAX_BORDER_WIDTH_DP)
         },
+        heightPercent = heightPercent.coerceIn(MIN_HEIGHT_PERCENT, MAX_HEIGHT_PERCENT),
+        textSizePercent = textSizePercent.coerceIn(MIN_TEXT_SIZE_PERCENT, MAX_TEXT_SIZE_PERCENT),
+        gapHorizontalDp = gapHorizontalDp?.coerceIn(MIN_GAP_DP, MAX_GAP_DP),
+        gapVerticalDp = gapVerticalDp?.coerceIn(MIN_GAP_DP, MAX_GAP_DP),
     )
 
     companion object {
@@ -156,6 +182,14 @@ data class ThemeKeySpec(
         const val MIN_BORDER_WIDTH_DP = 0.5f
         const val MAX_BORDER_WIDTH_DP = 2.0f
         const val DEFAULT_BORDER_WIDTH_DP = 1.0f
+        const val DEFAULT_SIZE_PERCENT = 100
+        const val MIN_HEIGHT_PERCENT = 80
+        const val MAX_HEIGHT_PERCENT = 125
+        const val MIN_TEXT_SIZE_PERCENT = 75
+        const val MAX_TEXT_SIZE_PERCENT = 130
+        const val SIZE_PERCENT_STEP = 5
+        const val MIN_GAP_DP = 0
+        const val MAX_GAP_DP = 8
     }
 }
 

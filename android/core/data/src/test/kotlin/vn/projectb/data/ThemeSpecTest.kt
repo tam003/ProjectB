@@ -54,6 +54,10 @@ class ThemeSpecTest {
                 "Mưa rơi",
                 "Phím sáng",
                 "Viền RGB",
+                "Bụi vàng",
+                "Loang mực",
+                "Dải cực quang",
+                "Sao băng",
             ),
             KeyEffectType.entries.map { it.displayName },
         )
@@ -92,6 +96,10 @@ class ThemeSpecTest {
                 borderColor = "#66FFFFFF",
                 borderWidthDp = 1.5f,
                 shadowEnabled = false,
+                heightPercent = 110,
+                textSizePercent = 105,
+                gapHorizontalDp = 2,
+                gapVerticalDp = 4,
             ),
             colors = ThemeColorsSpec(
                 text = "#FFFFFFFF",
@@ -140,7 +148,12 @@ class ThemeSpecTest {
         assertEquals(ThemeBackgroundType.SOLID, parsedM4a.spec.background.type)
         assertFalse(parsedM4a.spec.background.animatedImage)
         assertEquals(100, parsedM4a.spec.key.opacity)
+        assertEquals(100, parsedM4a.spec.key.heightPercent)
+        assertEquals(100, parsedM4a.spec.key.textSizePercent)
+        assertNull(parsedM4a.spec.key.gapHorizontalDp)
+        assertNull(parsedM4a.spec.key.gapVerticalDp)
         assertEquals(ThemeFont.SYSTEM.id, parsedM4a.spec.font)
+        assertEquals(9, ThemeFont.entries.size)
         assertEquals(KeyEffectType.NONE, parsedM4a.spec.effect)
         assertEquals(SoundPack.SYSTEM.id, parsedM4a.spec.soundPack)
 
@@ -193,6 +206,10 @@ class ThemeSpecTest {
                 opacity = 150,
                 cornerRadiusDp = -2,
                 borderWidthDp = 5.0f,
+                heightPercent = 200,
+                textSizePercent = 20,
+                gapHorizontalDp = -3,
+                gapVerticalDp = 99,
             ),
             font = "unknown_font",
             soundPack = "unknown_pack",
@@ -207,6 +224,10 @@ class ThemeSpecTest {
         assertEquals(100, dirty.key.opacity)
         assertEquals(0, dirty.key.cornerRadiusDp)
         assertEquals(2.0f, dirty.key.borderWidthDp)
+        assertEquals(ThemeKeySpec.MAX_HEIGHT_PERCENT, dirty.key.heightPercent)
+        assertEquals(ThemeKeySpec.MIN_TEXT_SIZE_PERCENT, dirty.key.textSizePercent)
+        assertEquals(ThemeKeySpec.MIN_GAP_DP, dirty.key.gapHorizontalDp)
+        assertEquals(ThemeKeySpec.MAX_GAP_DP, dirty.key.gapVerticalDp)
         assertEquals(ThemeFont.SYSTEM.id, dirty.font)
         assertEquals(SoundPack.SYSTEM.id, dirty.soundPack)
 

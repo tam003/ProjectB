@@ -155,7 +155,9 @@ class KeyboardView(context: Context) : View(context) {
     private var rowHeight = baseRowHeight
     private var textScale = 1f
     private val popupCellHeight = resources.getDimension(R.dimen.popup_cell_height)
-    private var gap = KeyboardSettings.DEFAULT_KEY_GAP_DP * density
+    private var gapX = KeyboardSettings.DEFAULT_KEY_GAP_DP * density
+    private var gapY = KeyboardSettings.DEFAULT_KEY_GAP_DP * density
+    private var hasPreviewAnimated = false
     private var theme = ResolvedKeyboardTheme.default(context)
     private var attachedCache: BackgroundBitmapCache? = null
     private var ownBackground = KeyboardBackgroundDrawable(assets = context.assets).apply {
@@ -242,7 +244,13 @@ class KeyboardView(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (hasPreviewAnimated) ownBackground.setAnimatedRunning(isShown)
         ViewCompat.requestApplyInsets(this)
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (hasPreviewAnimated) ownBackground.setAnimatedRunning(isVisible)
     }
 
     /**
@@ -290,13 +298,16 @@ class KeyboardView(context: Context) : View(context) {
         newTheme: ResolvedKeyboardTheme,
         backgroundCache: BackgroundBitmapCache? = null,
         previewBitmap: Bitmap? = null,
+        previewAnimatedDrawable: Drawable? = null,
     ) {
+        val heightChanged = theme.keyHeightPercent != newTheme.keyHeightPercent
         theme = newTheme
         radius = newTheme.cornerRadiusDp * density
         val tf = FontCatalog.typeface(context, newTheme.fontId)
         textPaint.typeface = tf
         hintPaint.typeface = tf
         hintPaint.color = newTheme.hint
+        syncSizeMetrics()
         rebuildKeyIcons(newTheme)
         if (backgroundCache != null && backgroundCache !== attachedCache) {
             attachedCache = backgroundCache
@@ -309,8 +320,28 @@ class KeyboardView(context: Context) : View(context) {
         }
         ownBackground.setTheme(newTheme)
         when {
-            newTheme.background.type != ThemeBackgroundType.IMAGE -> ownBackground.setPreviewBitmap(null)
-            newTheme.background.imageFile == null && newTheme.background.assetPath == null -> ownBackground.setPreviewBitmap(previewBitmap)
+            newTheme.background.type != ThemeBackgroundType.IMAGE -> {
+                hasPreviewAnimated = false
+                ownBackground.setAnimatedRunning(false)
+                ownBackground.setPreviewBitmap(null)
+            }
+            newTheme.background.imageFile == null && newTheme.background.assetPath == null -> {
+                if (previewAnimatedDrawable != null) {
+                    hasPreviewAnimated = true
+                    ownBackground.setPreviewAnimatedDrawable(previewAnimatedDrawable)
+                    ownBackground.setAnimatedRunning(isAttachedToWindow && isShown)
+                } else {
+                    hasPreviewAnimated = false
+                    ownBackground.setAnimatedRunning(false)
+                    ownBackground.setPreviewBitmap(previewBitmap)
+                }
+            }
+            else -> hasPreviewAnimated = false
+        }
+        if (heightChanged) {
+            geometry = null
+            requestLayout()
+            accessibility.invalidateRoot()
         }
         invalidate()
     }
@@ -318,9 +349,7 @@ class KeyboardView(context: Context) : View(context) {
     fun setAppearance(value: Appearance) {
         if (value == appearance) return
         appearance = value
-        gap = value.keyGapDp * density
-        textScale = value.textPercent / 100f
-        hintPaint.textSize = HINT_TEXT_DP * density * textScale
+        syncSizeMetrics()
         geometry = null
         requestLayout()
         invalidate()
@@ -328,13 +357,29 @@ class KeyboardView(context: Context) : View(context) {
         accessibility.invalidateRoot()
     }
 
+    private fun syncSizeMetrics() {
+        gapX = (theme.keyGapHorizontalDp ?: appearance.keyGapDp) * density
+        gapY = (theme.keyGapVerticalDp ?: appearance.keyGapDp) * density
+        textScale = (appearance.textPercent / 100f) * (theme.keyTextPercent / 100f)
+        hintPaint.textSize = HINT_TEXT_DP * density * textScale
+    }
+
+    private fun safeInsetX(cellWidth: Float): Float =
+        gapX.coerceAtMost(((cellWidth - 4f * density).coerceAtLeast(0f)) * 0.5f)
+
+    private fun safeInsetY(cellHeight: Float): Float =
+        gapY.coerceAtMost(((cellHeight - 4f * density).coerceAtLeast(0f)) * 0.5f)
+
     // Số hàng đổi theo trang (có hàng số thì 5) nên chiều cao hàng tính lại mỗi lần đo, theo cùng hàm với app cài đặt.
     private fun rowHeightFor(rows: Int): Float {
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val minRow = (if (landscape) KeyboardSizing.MIN_ROW_DP_LANDSCAPE else KeyboardSizing.MIN_ROW_DP_PORTRAIT) * density
+        val combinedHeight = (appearance.heightPercent * theme.keyHeightPercent / 100f)
+            .roundToInt()
+            .coerceIn(70, 145)
         return KeyboardSizing.rowHeight(
             baseRow = baseRowHeight,
-            heightPercent = appearance.heightPercent,
+            heightPercent = combinedHeight,
             rows = rows,
             windowHeight = resources.displayMetrics.heightPixels.toFloat(),
             topBar = topBarHeight,
@@ -383,7 +428,9 @@ class KeyboardView(context: Context) : View(context) {
         val fallbackStroke = (0x73 shl 24) or (theme.text and 0x00FFFFFF)
         for (key in g.keys) {
             val b = key.bounds
-            rect.set(b.left + gap, b.top + gap, b.right - gap, b.bottom - gap)
+            val ix = safeInsetX(b.right - b.left)
+            val iy = safeInsetY(b.bottom - b.top)
+            rect.set(b.left + ix, b.top + iy, b.right - ix, b.bottom - iy)
             val isPressed = key == pressed
             val isAccentFill = isAccented(key.spec, isPressed, s)
             val labelDy = keyDrawer.drawKey(
@@ -647,10 +694,12 @@ class KeyboardView(context: Context) : View(context) {
         val overlay = effectOverlay ?: return
         val offset = overlay.offsetOf(this)
         val b = key.bounds
-        val left = offset.x + b.left + gap
-        val top = offset.y + b.top + gap
-        val right = (offset.x + b.right - gap).coerceAtLeast(left + 1f)
-        val bottom = (offset.y + b.bottom - gap).coerceAtLeast(top + 1f)
+        val ix = safeInsetX(b.right - b.left)
+        val iy = safeInsetY(b.bottom - b.top)
+        val left = offset.x + b.left + ix
+        val top = offset.y + b.top + iy
+        val right = (offset.x + b.right - ix).coerceAtLeast(left + 1f)
+        val bottom = (offset.y + b.bottom - iy).coerceAtLeast(top + 1f)
         block(overlay, offset, left, top, right, bottom)
     }
 
@@ -759,6 +808,7 @@ class KeyboardView(context: Context) : View(context) {
         closePopup()
         effectOverlay?.hideKeyPreview()
         effectOverlay?.clearEffects()
+        if (hasPreviewAnimated) ownBackground.setAnimatedRunning(false)
         super.onDetachedFromWindow()
     }
 

@@ -984,6 +984,72 @@ class ProjectBAppTest {
         assertEquals("#FF0F62FE", savedSpec.colors.popupText)
     }
 
+    @Test
+    fun themeEditorKeySizingSlidersResetAndFontGridPersist() {
+        val repository = SettingsRepository.get(context)
+        val userData = UserData.get(context)
+        var done = false
+        compose.setContent {
+            MaterialTheme {
+                val editor = rememberSettingsEditor(repository)
+                ThemeEditorScreen(
+                    editId = null,
+                    fromId = null,
+                    slot = null,
+                    settings = KeyboardSettings(),
+                    themeRepo = userData.themes,
+                    editor = editor,
+                    onDone = { done = true },
+                )
+            }
+        }
+
+        // Tab Phím -> Kích thước phím: chỉnh chiều cao & khe ngang, kiểm tra nút Mặc định xuất hiện rồi đặt lại.
+        compose.onNodeWithText("Phím").performClick()
+        compose.onNodeWithText("Kích thước phím").performScrollTo().assertExists()
+        compose.onNode(hasStateDescription("100% (mặc định)")).performScrollTo().performTouchInput {
+            click(percentOffset(0.85f, 0.5f))
+        }
+        compose.onNodeWithText("Mặc định").performScrollTo().performClick()
+        compose.onNode(hasStateDescription("100% (mặc định)")).performScrollTo().assertExists()
+
+        // Chỉnh lại chiều cao phím > 100%, khe ngang & khe dọc để lưu vào theme.json.
+        compose.onNode(hasStateDescription("100% (mặc định)")).performScrollTo().performTouchInput {
+            click(percentOffset(0.78f, 0.5f))
+        }
+        compose.onAllNodes(hasStateDescription("Theo bố cục (3 dp)"))[0].performScrollTo().performTouchInput {
+            click(percentOffset(0.25f, 0.5f))
+        }
+        compose.onNode(hasStateDescription("Theo bố cục (3 dp)")).performScrollTo().performTouchInput {
+            click(percentOffset(0.65f, 0.5f))
+        }
+
+        // Tab Chữ & Font -> lưới font 3x3 kiểu Laban Key + cỡ chữ trên phím.
+        compose.onNodeWithText("Chữ & Font").performClick()
+        compose.onNodeWithContentDescription("Mặc định hệ thống").assertIsSelected()
+        compose.onNodeWithContentDescription("Playfair Display").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithContentDescription("Quicksand").assertExists()
+        compose.onNodeWithContentDescription("Space Grotesk").assertExists()
+        compose.onNodeWithContentDescription("Mali").assertExists()
+        compose.onNode(hasStateDescription("100% (mặc định)")).performScrollTo().performTouchInput {
+            click(percentOffset(0.70f, 0.5f))
+        }
+
+        compose.onNodeWithText("Lưu").performClick()
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            done && runBlocking { userData.themes.themes.first().isNotEmpty() }
+        }
+        val saved = runBlocking { userData.themes.themes.first().first() }
+        val savedSpec = runBlocking { userData.themes.loadSpec(saved.id) }
+        assertNotNull(savedSpec)
+        assertEquals("playfair", savedSpec.font)
+        assertTrue(savedSpec.key.heightPercent > 100, "heightPercent phải > 100, nhận ${savedSpec.key.heightPercent}")
+        assertTrue(savedSpec.key.textSizePercent > 100, "textSizePercent phải > 100, nhận ${savedSpec.key.textSizePercent}")
+        assertNotNull(savedSpec.key.gapHorizontalDp)
+        assertNotNull(savedSpec.key.gapVerticalDp)
+    }
+
     private fun sampleTwoFrameGifBytes(): ByteArray =
         "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(
             0x02, 0x00, 0x02, 0x00, 0x80.toByte(), 0x00, 0x00,

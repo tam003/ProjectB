@@ -26,11 +26,11 @@ object FontCatalog {
         font: ThemeFont,
         path: String,
     ): Typeface = try {
-        if (font == ThemeFont.NUNITO) {
-            // Nunito trên Google Fonts hiện chỉ phát hành dạng variable font (mặc định wght 400),
-            // nên cần ép trục 'wght' = 500 để đồng bộ độ đậm Medium với 3 bộ font tĩnh còn lại.
+        val wght = font.variableWeight
+        if (wght != null) {
+            // Các bộ font variable trên Google Fonts mặc định wght=400; ép trục 'wght' để đồng bộ độ đậm Medium với font tĩnh.
             Typeface.Builder(appContext.assets, path)
-                .setFontVariationSettings("'wght' 500")
+                .setFontVariationSettings("'wght' $wght")
                 .build()
                 ?: Typeface.createFromAsset(appContext.assets, path)
         } else {

@@ -6,7 +6,10 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.RectF
+import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
@@ -148,6 +151,7 @@ import vn.projectb.keyboard.layout.LayoutRepository
 import vn.projectb.keyboard.layout.Page
 import vn.projectb.keyboard.sound.KeySoundKind
 import vn.projectb.keyboard.sound.KeySoundPlayer
+import vn.projectb.keyboard.theme.BackgroundBitmapCache
 import vn.projectb.keyboard.theme.FontCatalog
 import vn.projectb.keyboard.theme.KeyShapeDrawer
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
@@ -423,6 +427,7 @@ private fun ThemeEditorContent(
     var pendingAnimated by remember { mutableStateOf<PendingAnimatedBackground?>(null) }
     var previewRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewBlurredBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var previewAnimatedDrawable by remember { mutableStateOf<Drawable?>(null) }
     var tabIndex by rememberSaveable(editId, fromId) { mutableIntStateOf(0) }
     var committedPreview by rememberSaveable(editId, fromId) { mutableStateOf("") }
     var composingPreview by remember(editId, fromId) { mutableStateOf("") }
@@ -468,6 +473,31 @@ private fun ThemeEditorContent(
         previewRawBitmap = decoded
     }
 
+    // Giải mã nền động GIF/WebP (API 28+) để xem trước chuyển động trực tiếp ngay trong trình sửa chủ đề.
+    LaunchedEffect(tempBgPath, originalBgFile, draft.background.animatedImage) {
+        if (!draft.background.animatedImage || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            previewAnimatedDrawable = null
+            return@LaunchedEffect
+        }
+        val pathSnapshot = tempBgPath
+        val origSnapshot = originalBgFile
+        val decoded = withContext(Dispatchers.IO) {
+            val file = when {
+                pathSnapshot != null -> File(pathSnapshot)
+                origSnapshot?.isFile == true -> origSnapshot
+                else -> null
+            }
+            if (file != null && file.isFile) BackgroundBitmapCache.decodeAnimatedDrawable(file) else null
+        }
+        previewAnimatedDrawable = decoded?.takeIf { it is Animatable }
+    }
+    DisposableEffect(previewAnimatedDrawable) {
+        val current = previewAnimatedDrawable
+        onDispose {
+            (current as? Animatable)?.stop()
+        }
+    }
+
     // Tạo bản làm mờ mỗi khi blurRadius hoặc ảnh nguồn thay đổi.
     LaunchedEffect(previewRawBitmap, draft.background.blurRadius) {
         val raw = previewRawBitmap
@@ -509,7 +539,8 @@ private fun ThemeEditorContent(
 
     BackHandler(onBack = ::requestClose)
 
-    val effectiveHasImage = previewBlurredBitmap != null
+    val activePreviewAnimated = if (draft.background.animatedImage) previewAnimatedDrawable else null
+    val effectiveHasImage = previewBlurredBitmap != null || activePreviewAnimated != null
     val resolvedPreview = remember(draft, effectiveHasImage) {
         ResolvedKeyboardTheme.fromSpec(
             id = editId ?: "draft",
@@ -705,6 +736,7 @@ private fun ThemeEditorContent(
                 settings = settings,
                 theme = resolvedPreview,
                 previewBitmap = previewBlurredBitmap,
+                previewAnimatedDrawable = activePreviewAnimated,
                 page = previewPage,
                 shiftMode = previewShiftMode,
                 vietnameseActive = previewVietnamese,
@@ -758,6 +790,7 @@ private fun ThemeEditorContent(
                         )
                         1 -> KeyStyleTab(
                             spec = draft,
+                            defaultKeyGapDp = settings.keyGapDp,
                             previewBitmap = previewBlurredBitmap,
                             onUpdate = ::updateDraft,
                             onPickColor = { colorTarget = it },
@@ -1011,6 +1044,7 @@ private fun EditorKeyboardPreview(
     settings: KeyboardSettings,
     theme: ResolvedKeyboardTheme,
     previewBitmap: Bitmap?,
+    previewAnimatedDrawable: Drawable?,
     page: Page,
     shiftMode: ShiftState.Mode,
     vietnameseActive: Boolean,
@@ -1088,7 +1122,11 @@ private fun EditorKeyboardPreview(
             views.keyboard.longPressMs = settings.longPressMs.toLong()
             views.keyboard.haptics.enabled = settings.hapticsEnabled
             views.keyboard.setAppearance(KeyboardView.Appearance.from(settings))
-            views.keyboard.setTheme(theme, previewBitmap = previewBitmap)
+            views.keyboard.setTheme(
+                newTheme = theme,
+                previewBitmap = previewBitmap,
+                previewAnimatedDrawable = previewAnimatedDrawable,
+            )
             views.effectOverlay.setTheme(theme)
             views.effectOverlay.setEffect(theme.effect)
             views.popupOverlay.setTheme(theme)
@@ -1222,6 +1260,7 @@ private fun BackgroundTab(
 @Composable
 private fun KeyStyleTab(
     spec: ThemeSpec,
+    defaultKeyGapDp: Int,
     previewBitmap: Bitmap?,
     onUpdate: (ThemeSpec) -> Unit,
     onPickColor: (ColorTarget) -> Unit,
@@ -1397,6 +1436,84 @@ private fun KeyStyleTab(
             onDone = {},
         )
     }
+    val hasCustomKeySize = k.heightPercent != ThemeKeySpec.DEFAULT_SIZE_PERCENT ||
+        k.gapHorizontalDp != null ||
+        k.gapVerticalDp != null
+    val heightSteps = (ThemeKeySpec.MAX_HEIGHT_PERCENT - ThemeKeySpec.MIN_HEIGHT_PERCENT) / ThemeKeySpec.SIZE_PERCENT_STEP - 1
+    val gapSteps = ThemeKeySpec.MAX_GAP_DP - ThemeKeySpec.MIN_GAP_DP - 1
+    val shownGapX = k.gapHorizontalDp ?: defaultKeyGapDp
+    val shownGapY = k.gapVerticalDp ?: defaultKeyGapDp
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 8.dp, top = 13.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Kích thước phím",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        if (hasCustomKeySize) {
+            TextButton(
+                onClick = {
+                    onUpdate(
+                        spec.copy(
+                            key = k.copy(
+                                heightPercent = ThemeKeySpec.DEFAULT_SIZE_PERCENT,
+                                gapHorizontalDp = null,
+                                gapVerticalDp = null,
+                            ),
+                        ),
+                    )
+                },
+            ) {
+                Text("Mặc định", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+    SliderRow(
+        label = "Chiều cao phím",
+        valueText = if (k.heightPercent == ThemeKeySpec.DEFAULT_SIZE_PERCENT) "100% (mặc định)" else "${k.heightPercent}%",
+        value = k.heightPercent.toFloat(),
+        range = ThemeKeySpec.MIN_HEIGHT_PERCENT.toFloat()..ThemeKeySpec.MAX_HEIGHT_PERCENT.toFloat(),
+        steps = heightSteps,
+        onChange = {
+            val snapped = ((it / ThemeKeySpec.SIZE_PERCENT_STEP).roundToInt() * ThemeKeySpec.SIZE_PERCENT_STEP)
+                .coerceIn(ThemeKeySpec.MIN_HEIGHT_PERCENT, ThemeKeySpec.MAX_HEIGHT_PERCENT)
+            onUpdate(spec.copy(key = k.copy(heightPercent = snapped)))
+        },
+        onDone = {},
+    )
+    SliderRow(
+        label = "Khe ngang giữa phím",
+        valueText = k.gapHorizontalDp?.let { "$it dp" } ?: "Theo bố cục ($defaultKeyGapDp dp)",
+        value = shownGapX.toFloat(),
+        range = ThemeKeySpec.MIN_GAP_DP.toFloat()..ThemeKeySpec.MAX_GAP_DP.toFloat(),
+        steps = gapSteps,
+        onChange = {
+            val next = it.roundToInt().coerceIn(ThemeKeySpec.MIN_GAP_DP, ThemeKeySpec.MAX_GAP_DP)
+            onUpdate(spec.copy(key = k.copy(gapHorizontalDp = next)))
+        },
+        onDone = {},
+        note = "Giảm để phím rộng hơn, tăng để thoáng ảnh nền",
+    )
+    SliderRow(
+        label = "Khe dọc giữa hàng",
+        valueText = k.gapVerticalDp?.let { "$it dp" } ?: "Theo bố cục ($defaultKeyGapDp dp)",
+        value = shownGapY.toFloat(),
+        range = ThemeKeySpec.MIN_GAP_DP.toFloat()..ThemeKeySpec.MAX_GAP_DP.toFloat(),
+        steps = gapSteps,
+        onChange = {
+            val next = it.roundToInt().coerceIn(ThemeKeySpec.MIN_GAP_DP, ThemeKeySpec.MAX_GAP_DP)
+            onUpdate(spec.copy(key = k.copy(gapVerticalDp = next)))
+        },
+        onDone = {},
+    )
+
+    SectionHeader("Màu sắc phím")
     ColorRow("Màu phím chữ", k.fillColor, enabled = fillEnabled, note = fillNote) {
         onPickColor(
             ColorTarget(
@@ -1455,27 +1572,102 @@ private fun TextFontTab(
     val context = LocalContext.current
     val c = spec.colors
     SectionHeader("Font chữ")
-    ThemeFont.entries.forEach { font ->
-        val family = remember(font.id) { FontFamily(FontCatalog.typeface(context, font.id)) }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable { onUpdate(spec.copy(font = font.id)) }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ProjectBRadioDot(selected = spec.font == font.id)
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(font.displayName, style = MaterialTheme.typography.bodyLarge, fontFamily = family)
-                Text(
-                    "Tiếng Việt · ĂÂÊÔƠƯĐ",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = family,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val ext = LocalProjectBColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ThemeFont.entries.chunked(3).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { font ->
+                    val family = remember(font.id) { FontFamily(FontCatalog.typeface(context, font.id)) }
+                    val selected = spec.font == font.id
+                    val cardBorder = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    val cardBg = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else ext.groupSurface
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(ProjectBCornerShape)
+                            .background(cardBg)
+                            .border(width = if (selected) 1.75.dp else 1.dp, color = cardBorder, shape = ProjectBCornerShape)
+                            .semantics { contentDescription = font.displayName }
+                            .selectable(selected = selected, role = Role.RadioButton) {
+                                onUpdate(spec.copy(font = font.id))
+                            }
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Aa",
+                            fontFamily = family,
+                            fontSize = 22.sp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "ĂÂĐ",
+                            fontFamily = family,
+                            fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = font.shortName,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                repeat(3 - row.size) {
+                    Spacer(Modifier.weight(1f))
+                }
             }
         }
     }
+    val textSizePercent = spec.key.textSizePercent
+    val textSizeSteps = (ThemeKeySpec.MAX_TEXT_SIZE_PERCENT - ThemeKeySpec.MIN_TEXT_SIZE_PERCENT) / ThemeKeySpec.SIZE_PERCENT_STEP - 1
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 8.dp, top = 11.dp, bottom = 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Cỡ chữ trên phím",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        if (textSizePercent != ThemeKeySpec.DEFAULT_SIZE_PERCENT) {
+            TextButton(
+                onClick = { onUpdate(spec.copy(key = spec.key.copy(textSizePercent = ThemeKeySpec.DEFAULT_SIZE_PERCENT))) },
+            ) {
+                Text("Mặc định", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+    SliderRow(
+        label = "Tỉ lệ chữ & biểu tượng",
+        valueText = if (textSizePercent == ThemeKeySpec.DEFAULT_SIZE_PERCENT) "100% (mặc định)" else "$textSizePercent%",
+        value = textSizePercent.toFloat(),
+        range = ThemeKeySpec.MIN_TEXT_SIZE_PERCENT.toFloat()..ThemeKeySpec.MAX_TEXT_SIZE_PERCENT.toFloat(),
+        steps = textSizeSteps,
+        onChange = {
+            val snapped = ((it / ThemeKeySpec.SIZE_PERCENT_STEP).roundToInt() * ThemeKeySpec.SIZE_PERCENT_STEP)
+                .coerceIn(ThemeKeySpec.MIN_TEXT_SIZE_PERCENT, ThemeKeySpec.MAX_TEXT_SIZE_PERCENT)
+            onUpdate(spec.copy(key = spec.key.copy(textSizePercent = snapped)))
+        },
+        onDone = {},
+    )
     val textContrastBg = if (spec.key.shape.capabilities().keyFillColors && spec.key.opacity >= 60) {
         spec.key.fillColor
     } else {
@@ -1605,6 +1797,11 @@ private fun GeneralTab(
                 )
             }
         }
+        Text(
+            text = "Hiệu ứng chạm phím chỉ chạy lúc gõ (không hao pin khi nghỉ); riêng Viền RGB chạy liên tục khi mở bàn phím.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Text(
             text = "Bộ âm mặc định của chủ đề",
             style = MaterialTheme.typography.titleSmall,

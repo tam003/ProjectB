@@ -293,11 +293,11 @@ class BackgroundBitmapCache(
         return scaled
     }
 
-    internal companion object {
+    companion object {
         private const val MAX_ANIMATED_DIMENSION_PX = 1280
 
         @RequiresApi(Build.VERSION_CODES.P)
-        internal fun decodeAnimatedDrawable(file: File): Drawable? {
+        fun decodeAnimatedDrawable(file: File): Drawable? {
             if (!file.isFile) return null
             return try {
                 Api28Decoder.decode(file)
