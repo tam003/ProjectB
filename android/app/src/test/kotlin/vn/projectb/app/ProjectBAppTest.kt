@@ -342,10 +342,16 @@ class ProjectBAppTest {
 
         compose.onNodeWithText("Phím").performClick()
         compose.onNodeWithText("Mẫu phím phổ biến").assertExists()
-        // Chủ đề mới mặc định chọn Nền mờ; danh sách gọn ban đầu ẩn các mẫu mở rộng cho tới khi bấm Xem thêm.
+        // Chủ đề mới mặc định chọn Nền mờ (30%); hiện đủ nhóm phổ biến gồm Viền nổi 3D, Chuyển sắc, Khói mờ, Kính chéo.
         compose.onNodeWithText("Nền mờ").assertIsSelected()
+        compose.onNodeWithText("Chuyển sắc").assertExists()
+        compose.onNodeWithText("Khói mờ").assertExists()
+        compose.onNodeWithText("Kính chéo").assertExists()
+        compose.onNodeWithText("Viền nổi 3D").performScrollTo().assertExists()
         assertTrue(compose.onAllNodesWithText("Tai mèo").fetchSemanticsNodes().isEmpty())
-        compose.onNodeWithText("Xem thêm (16)").performClick()
+        compose.onNodeWithText("Xem thêm (15)").performScrollTo().performClick()
+        assertTrue(compose.onAllNodesWithText("Kim cương").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Lục giác").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Tai mèo").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithText("Thu gọn").performScrollTo().performClick()
         compose.onNodeWithText("Phím cơ 3D").performScrollTo().performClick().assertIsSelected()

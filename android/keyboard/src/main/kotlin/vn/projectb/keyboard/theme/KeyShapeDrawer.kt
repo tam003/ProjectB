@@ -1,16 +1,19 @@
 package vn.projectb.keyboard.theme
 
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import kotlin.math.min
 import kotlin.math.roundToInt
 import vn.projectb.data.KeyShape
 
 /**
  * Bộ vẽ hình khối phím dùng chung giữa `KeyboardView`, `ThemeCardDrawable` và ô xem trước mẫu phím.
- * Tái sử dụng toàn bộ `Path`, `RectF`, `FloatArray` và `Paint` để không cấp phát bộ nhớ trong `onDraw`.
+ * Tái sử dụng toàn bộ `Path`, `RectF`, `FloatArray`, `Matrix`, `Shader` và `Paint` để không cấp phát bộ nhớ trong `onDraw`.
  */
 class KeyShapeDrawer {
     private val path = Path()
@@ -18,6 +21,7 @@ class KeyShapeDrawer {
     private val auxRect = RectF()
     private val borderRect = RectF()
     private val radii = FloatArray(8)
+    private val shaderMatrix = Matrix()
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -28,10 +32,47 @@ class KeyShapeDrawer {
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    private val bevelOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    // Các shader đơn vị [0..1] được ánh xạ qua Matrix theo kích thước từng phím để không cấp phát đối tượng mới khi vẽ.
+    private val depthShader = LinearGradient(
+        0f, 0f, 0f, 1f,
+        intArrayOf(0x40FFFFFF, 0x06FFFFFF, 0x45000000),
+        floatArrayOf(0f, 0.42f, 1f),
+        Shader.TileMode.CLAMP,
+    )
+    private val satinShader = LinearGradient(
+        0f, 0f, 1f, 1f,
+        intArrayOf(0x3DFFFFFF, 0x1EFFFFFF, 0x0A000000),
+        floatArrayOf(0f, 0.52f, 1f),
+        Shader.TileMode.CLAMP,
+    )
+    private val glossyDiagShader = LinearGradient(
+        0f, 0f, 1f, 1f,
+        intArrayOf(0x4CFFFFFF, 0x1EFFFFFF, 0x04000000, 0x33000000),
+        floatArrayOf(0f, 0.47f, 0.51f, 1f),
+        Shader.TileMode.CLAMP,
+    )
+    private val bevelRimShader = LinearGradient(
+        0f, 0f, 0f, 1f,
+        intArrayOf(0xA6FFFFFF.toInt(), 0x3DFFFFFF, 0x26000000, 0x85000000.toInt()),
+        floatArrayOf(0f, 0.28f, 0.72f, 1f),
+        Shader.TileMode.CLAMP,
+    )
+    private val bevelInnerShader = LinearGradient(
+        0f, 0f, 0f, 1f,
+        intArrayOf(0x61FFFFFF, 0x24FFFFFF, 0x00000000, 0x36000000),
+        floatArrayOf(0f, 0.25f, 0.65f, 1f),
+        Shader.TileMode.CLAMP,
+    )
 
     /**
      * Vẽ một phím trong [bounds] và trả về độ lệch trục Y (px) để căn nhãn/icon khớp với mặt phím
-     * (khác `0f` ở kiểu `KEYCAP_3D` có gờ đáy nổi).
+     * (khác `0f` ở `KEYCAP_3D` có gờ đáy nổi và `CAT_EAR` có tai mèo phía trên).
      */
     fun drawKey(
         canvas: Canvas,
@@ -53,8 +94,9 @@ class KeyShapeDrawer {
     ): Float {
         if (bounds.width() <= 0f || bounds.height() <= 0f) return 0f
         val safeAlpha = alphaScale.coerceIn(0, 255)
-        val shadowOffset = 1f * density
-        val maxShadow = (keyOpacity.coerceIn(0, 100) * 0x28 / 100).coerceIn(0, 0x28)
+        val shadowOffset = 1.35f * density
+        // Giữ bóng đáy đủ sắc nét ngay cả ở độ mờ nền mặc định 30%.
+        val maxShadow = if (keyOpacity <= 0) 0 else (0x26 + keyOpacity.coerceIn(0, 100) * 0x22 / 100).coerceIn(0, 0x48)
         val scaledShadow = (maxShadow * safeAlpha) / 255
         val drawShadow = shadowEnabled && keyOpacity > 0 && !isPressed && scaledShadow > 0
         val effectiveBorder = borderWidthPx.coerceAtLeast(0.5f * density)
@@ -63,6 +105,80 @@ class KeyShapeDrawer {
             KeyShape.ROUNDED -> {
                 val r = clampedRadius(bounds, cornerRadiusPx)
                 drawRoundShape(canvas, bounds, r, fillColor, borderEnabled && !isAccentFill, borderColor, effectiveBorder, drawShadow, shadowOffset, scaledShadow, safeAlpha)
+                0f
+            }
+
+            KeyShape.GRADIENT_DEPTH -> {
+                drawGradientDepthKey(
+                    canvas = canvas,
+                    bounds = bounds,
+                    cornerRadiusPx = cornerRadiusPx,
+                    fillColor = fillColor,
+                    borderEnabled = borderEnabled,
+                    borderColor = borderColor,
+                    fallbackStrokeColor = fallbackStrokeColor,
+                    borderWidthPx = effectiveBorder,
+                    drawShadow = drawShadow,
+                    shadowOffset = shadowOffset,
+                    scaledShadow = scaledShadow,
+                    isPressed = isPressed,
+                    isAccentFill = isAccentFill,
+                    keyOpacity = keyOpacity,
+                    alphaScale = safeAlpha,
+                )
+                0f
+            }
+
+            KeyShape.SMOKE -> {
+                val r = clampedRadius(bounds, cornerRadiusPx)
+                val smokeFill = if (isPressed || isAccentFill) {
+                    fillColor
+                } else {
+                    smokedTranslucent(fillColor, keyOpacity, extraDarkAlpha = 0x2E)
+                }
+                drawRoundShape(canvas, bounds, r, smokeFill, borderEnabled && !isAccentFill, borderColor, effectiveBorder, drawShadow, shadowOffset, scaledShadow, safeAlpha)
+                0f
+            }
+
+            KeyShape.GLOSSY_GLASS -> {
+                drawGlossyGlassKey(
+                    canvas = canvas,
+                    bounds = bounds,
+                    cornerRadiusPx = cornerRadiusPx,
+                    fillColor = fillColor,
+                    borderEnabled = borderEnabled,
+                    borderColor = borderColor,
+                    borderWidthPx = effectiveBorder,
+                    drawShadow = drawShadow,
+                    shadowOffset = shadowOffset,
+                    scaledShadow = scaledShadow,
+                    isPressed = isPressed,
+                    isAccentFill = isAccentFill,
+                    isDarkTheme = isDarkTheme,
+                    keyOpacity = keyOpacity,
+                    density = density,
+                    alphaScale = safeAlpha,
+                )
+                0f
+            }
+
+            KeyShape.BEVEL_RIM -> {
+                drawBevelRimKey(
+                    canvas = canvas,
+                    bounds = bounds,
+                    cornerRadiusPx = cornerRadiusPx,
+                    fillColor = fillColor,
+                    borderEnabled = borderEnabled,
+                    borderColor = borderColor,
+                    fallbackStrokeColor = fallbackStrokeColor,
+                    borderWidthPx = effectiveBorder,
+                    shadowEnabled = shadowEnabled && !isPressed,
+                    isPressed = isPressed,
+                    isAccentFill = isAccentFill,
+                    keyOpacity = keyOpacity,
+                    density = density,
+                    alphaScale = safeAlpha,
+                )
                 0f
             }
 
@@ -106,6 +222,7 @@ class KeyShapeDrawer {
                     drawShadow = drawShadow,
                     shadowOffset = shadowOffset,
                     scaledShadow = scaledShadow,
+                    isPressed = isPressed,
                     isAccentFill = isAccentFill,
                     isDarkTheme = isDarkTheme,
                     density = density,
@@ -247,42 +364,6 @@ class KeyShapeDrawer {
                 0f
             }
 
-            KeyShape.HEXAGON -> {
-                drawPathShape(
-                    canvas = canvas,
-                    bounds = bounds,
-                    fillColor = fillColor,
-                    drawBorder = borderEnabled && !isAccentFill,
-                    borderColor = borderColor,
-                    borderWidth = effectiveBorder,
-                    drawShadow = drawShadow,
-                    shadowOffset = shadowOffset,
-                    scaledShadow = scaledShadow,
-                    alphaScale = safeAlpha,
-                ) { rect, _, out ->
-                    buildHexagonPath(rect, out)
-                }
-                0f
-            }
-
-            KeyShape.DIAMOND -> {
-                drawPathShape(
-                    canvas = canvas,
-                    bounds = bounds,
-                    fillColor = fillColor,
-                    drawBorder = borderEnabled && !isAccentFill,
-                    borderColor = borderColor,
-                    borderWidth = effectiveBorder,
-                    drawShadow = drawShadow,
-                    shadowOffset = shadowOffset,
-                    scaledShadow = scaledShadow,
-                    alphaScale = safeAlpha,
-                ) { rect, _, out ->
-                    buildDiamondPath(rect, out)
-                }
-                0f
-            }
-
             KeyShape.ARCH -> {
                 drawPathShape(
                     canvas = canvas,
@@ -394,12 +475,214 @@ class KeyShapeDrawer {
 
             KeyShape.GHOST -> {
                 if (isPressed || isAccentFill) {
-                    val r = clampedRadius(bounds, cornerRadiusPx.coerceAtLeast(6f * density))
+                    val r = clampedRadius(bounds, cornerRadiusPx.coerceAtLeast(4f * density))
                     fillPaint.color = scaleAlpha(fillColor, safeAlpha)
                     canvas.drawRoundRect(bounds, r, r, fillPaint)
                 }
                 0f
             }
+        }
+    }
+
+    private fun drawGradientDepthKey(
+        canvas: Canvas,
+        bounds: RectF,
+        cornerRadiusPx: Float,
+        fillColor: Int,
+        borderEnabled: Boolean,
+        borderColor: Int,
+        fallbackStrokeColor: Int,
+        borderWidthPx: Float,
+        drawShadow: Boolean,
+        shadowOffset: Float,
+        scaledShadow: Int,
+        isPressed: Boolean,
+        isAccentFill: Boolean,
+        keyOpacity: Int,
+        alphaScale: Int,
+    ) {
+        val r = clampedRadius(bounds, cornerRadiusPx)
+        if (drawShadow) {
+            auxRect.set(bounds.left, bounds.top + shadowOffset, bounds.right, bounds.bottom + shadowOffset)
+            shadowPaint.color = scaledShadow shl 24
+            canvas.drawRoundRect(auxRect, r, r, shadowPaint)
+        }
+        if (isPressed || isAccentFill) {
+            fillPaint.color = scaleAlpha(fillColor, alphaScale)
+            canvas.drawRoundRect(bounds, r, r, fillPaint)
+        } else {
+            // Lớp nền màu nhạt (theo fillColor) kết hợp chuyển sắc dọc trên sáng -> dưới tối đầm.
+            fillPaint.color = scaleAlpha(scaleAlpha(fillColor, 110), alphaScale)
+            canvas.drawRoundRect(bounds, r, r, fillPaint)
+            val gradStrength = ((145 + keyOpacity.coerceIn(0, 100) * 110 / 100) * alphaScale / 255).coerceIn(0, 255)
+            shaderMatrix.setScale(1f, bounds.height().coerceAtLeast(1f))
+            shaderMatrix.postTranslate(0f, bounds.top)
+            depthShader.setLocalMatrix(shaderMatrix)
+            sheenPaint.shader = depthShader
+            sheenPaint.alpha = gradStrength
+            canvas.drawRoundRect(bounds, r, r, sheenPaint)
+            sheenPaint.shader = null
+            sheenPaint.alpha = 255
+        }
+        if (borderEnabled && !isAccentFill) {
+            val inset = borderWidthPx * 0.5f
+            borderRect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
+            borderPaint.color = scaleAlpha(if (borderColor != 0) borderColor else fallbackStrokeColor, alphaScale)
+            borderPaint.strokeWidth = borderWidthPx
+            canvas.drawRoundRect(borderRect, (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), borderPaint)
+        }
+    }
+
+    private fun drawGlossyGlassKey(
+        canvas: Canvas,
+        bounds: RectF,
+        cornerRadiusPx: Float,
+        fillColor: Int,
+        borderEnabled: Boolean,
+        borderColor: Int,
+        borderWidthPx: Float,
+        drawShadow: Boolean,
+        shadowOffset: Float,
+        scaledShadow: Int,
+        isPressed: Boolean,
+        isAccentFill: Boolean,
+        isDarkTheme: Boolean,
+        keyOpacity: Int,
+        density: Float,
+        alphaScale: Int,
+    ) {
+        val r = clampedRadius(bounds, cornerRadiusPx)
+        if (drawShadow) {
+            auxRect.set(bounds.left, bounds.top + shadowOffset * 0.9f, bounds.right, bounds.bottom + shadowOffset * 0.9f)
+            shadowPaint.color = scaledShadow shl 24
+            canvas.drawRoundRect(auxRect, r, r, shadowPaint)
+        }
+        if (isPressed || isAccentFill) {
+            fillPaint.color = scaleAlpha(fillColor, alphaScale)
+            canvas.drawRoundRect(bounds, r, r, fillPaint)
+            return
+        }
+
+        val darkBase = smokedTranslucent(fillColor, keyOpacity, extraDarkAlpha = 0x36)
+        fillPaint.color = scaleAlpha(darkBase, alphaScale)
+        canvas.drawRoundRect(bounds, r, r, fillPaint)
+
+        // Dải phản sáng kính chéo 45° (trên-trái sáng trong, dưới-phải tối khói mờ).
+        shaderMatrix.setScale(bounds.width().coerceAtLeast(1f), bounds.height().coerceAtLeast(1f))
+        shaderMatrix.postTranslate(bounds.left, bounds.top)
+        glossyDiagShader.setLocalMatrix(shaderMatrix)
+        sheenPaint.shader = glossyDiagShader
+        sheenPaint.alpha = alphaScale
+        canvas.drawRoundRect(bounds, r, r, sheenPaint)
+        sheenPaint.shader = null
+        sheenPaint.alpha = 255
+
+        val inset = borderWidthPx * 0.5f
+        borderRect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
+        val rim = if (borderEnabled) borderColor else if (isDarkTheme) 0x66FFFFFF else 0x55111318
+        borderPaint.color = scaleAlpha(rim, alphaScale)
+        borderPaint.strokeWidth = borderWidthPx
+        canvas.drawRoundRect(borderRect, (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), borderPaint)
+
+        // Gờ tối rất mảnh ở đáy tăng chiều sâu kính bóng.
+        val botInset = (borderWidthPx + 0.5f * density).coerceAtMost(bounds.height() * 0.2f)
+        val padX = r.coerceAtLeast(3f * density)
+        if (bounds.right - padX > bounds.left + padX) {
+            highlightPaint.color = ((0x48 * alphaScale / 255).coerceIn(0, 255) shl 24)
+            highlightPaint.strokeWidth = (0.9f * density).coerceAtLeast(1f)
+            val y = bounds.bottom - botInset * 0.45f
+            canvas.drawLine(bounds.left + padX, y, bounds.right - padX, y, highlightPaint)
+        }
+    }
+
+    private fun drawBevelRimKey(
+        canvas: Canvas,
+        bounds: RectF,
+        cornerRadiusPx: Float,
+        fillColor: Int,
+        borderEnabled: Boolean,
+        borderColor: Int,
+        fallbackStrokeColor: Int,
+        borderWidthPx: Float,
+        shadowEnabled: Boolean,
+        isPressed: Boolean,
+        isAccentFill: Boolean,
+        keyOpacity: Int,
+        density: Float,
+        alphaScale: Int,
+    ) {
+        val r = clampedRadius(bounds, cornerRadiusPx)
+        val drop = (1.6f * density).coerceAtMost(bounds.height() * 0.12f)
+        if (shadowEnabled) {
+            // Bóng đáy 2 lớp tạo cảm giác khung phím kim loại/pha lê nổi tách khỏi ảnh nền.
+            auxRect.set(bounds.left + 0.3f * density, bounds.top + drop * 0.5f, bounds.right - 0.3f * density, bounds.bottom + drop)
+            shadowPaint.color = ((0x34 * alphaScale / 255).coerceIn(0, 255) shl 24)
+            canvas.drawRoundRect(auxRect, r, r, shadowPaint)
+
+            auxRect.set(bounds.left, bounds.top + drop * 0.25f, bounds.right, bounds.bottom + drop * 0.55f)
+            shadowPaint.color = ((0x5C * alphaScale / 255).coerceIn(0, 255) shl 24)
+            canvas.drawRoundRect(auxRect, r, r, shadowPaint)
+        }
+
+        if (isAccentFill) {
+            fillPaint.color = scaleAlpha(fillColor, alphaScale)
+            canvas.drawRoundRect(bounds, r, r, fillPaint)
+            return
+        }
+
+        // Lõi phím tối mờ bán trong suốt (mặc định 30%) giúp nhìn rõ hình nền mà chữ vẫn nổi.
+        val bodyFill = if (isPressed) {
+            fillColor
+        } else {
+            smokedTranslucent(fillColor, keyOpacity, extraDarkAlpha = 0x26)
+        }
+        fillPaint.color = scaleAlpha(bodyFill, alphaScale)
+        canvas.drawRoundRect(bounds, r, r, fillPaint)
+
+        // 1) Viền ngoài tối mảnh ôm sát thân phím.
+        val outerW = (0.75f * density).coerceAtLeast(0.8f)
+        val outerInset = outerW * 0.5f
+        borderRect.set(bounds.left + outerInset, bounds.top + outerInset, bounds.right - outerInset, bounds.bottom - outerInset)
+        borderPaint.color = ((0x70 * alphaScale / 255).coerceIn(0, 255) shl 24)
+        borderPaint.strokeWidth = outerW
+        canvas.drawRoundRect(borderRect, (r - outerInset).coerceAtLeast(0f), (r - outerInset).coerceAtLeast(0f), borderPaint)
+
+        // 2) Vòng viền vát nổi chính mang màu borderColor + lớp bóng ánh sáng dọc (sáng đỉnh/2 cạnh, đậm đáy).
+        val rimW = borderWidthPx.coerceAtLeast(1.2f * density)
+        val rimInset = outerW + rimW * 0.45f
+        if (bounds.width() > rimInset * 2.5f && bounds.height() > rimInset * 2.5f) {
+            borderRect.set(bounds.left + rimInset, bounds.top + rimInset, bounds.right - rimInset, bounds.bottom - rimInset)
+            val rimR = (r - rimInset * 0.85f).coerceAtLeast(0f)
+            val baseRim = if (borderEnabled) borderColor else fallbackStrokeColor
+            borderPaint.color = scaleAlpha(baseRim, alphaScale)
+            borderPaint.strokeWidth = rimW
+            canvas.drawRoundRect(borderRect, rimR, rimR, borderPaint)
+
+            shaderMatrix.setScale(1f, borderRect.height().coerceAtLeast(1f))
+            shaderMatrix.postTranslate(0f, borderRect.top)
+            bevelRimShader.setLocalMatrix(shaderMatrix)
+            bevelOverlayPaint.shader = bevelRimShader
+            bevelOverlayPaint.strokeWidth = rimW
+            bevelOverlayPaint.alpha = alphaScale
+            canvas.drawRoundRect(borderRect, rimR, rimR, bevelOverlayPaint)
+            bevelOverlayPaint.shader = null
+            bevelOverlayPaint.alpha = 255
+        }
+
+        // 3) Vòng ánh kính mảnh bên trong cách một khe nhỏ tạo chiều sâu viền đôi nổi.
+        val innerInset = outerW + rimW + 1.15f * density
+        if (bounds.width() > innerInset * 3.2f && bounds.height() > innerInset * 3.2f) {
+            borderRect.set(bounds.left + innerInset, bounds.top + innerInset, bounds.right - innerInset, bounds.bottom - innerInset)
+            val innerR = (r - innerInset * 0.85f).coerceAtLeast(0f)
+            shaderMatrix.setScale(1f, borderRect.height().coerceAtLeast(1f))
+            shaderMatrix.postTranslate(0f, borderRect.top)
+            bevelInnerShader.setLocalMatrix(shaderMatrix)
+            bevelOverlayPaint.shader = bevelInnerShader
+            bevelOverlayPaint.strokeWidth = (0.9f * density).coerceAtLeast(0.8f)
+            bevelOverlayPaint.alpha = alphaScale
+            canvas.drawRoundRect(borderRect, innerR, innerR, bevelOverlayPaint)
+            bevelOverlayPaint.shader = null
+            bevelOverlayPaint.alpha = 255
         }
     }
 
@@ -490,12 +773,12 @@ class KeyShapeDrawer {
         val fillAlpha = (baseFill ushr 24) and 0xFF
         if (fillAlpha > 0) {
             if (shadowEnabled && !isPressed) {
-                val shadowA = (fillAlpha * 0x26 / 255).coerceIn(0, 0x26)
+                val shadowA = (0x18 + fillAlpha * 0x22 / 255).coerceIn(0, 0x3A)
                 auxRect.set(bounds.left, bounds.top + fullLip + 0.8f * density, bounds.right, bounds.bottom + 0.8f * density)
                 shadowPaint.color = shadowA shl 24
                 canvas.drawRoundRect(auxRect, r, r, shadowPaint)
             }
-            // Gờ đáy phím nổi tạo chiều sâu cơ học mà không dùng setShadowLayer.
+            // Gờ đáy phím nổi giữ đủ độ rõ ngay cả ở mức mờ 30%.
             val lipColor = shadeKeycapBase(baseFill, isDarkTheme)
             auxRect.set(bounds.left, bounds.top + sink + activeLip * 0.35f, bounds.right, bounds.bottom)
             fillPaint.color = lipColor
@@ -508,8 +791,8 @@ class KeyShapeDrawer {
         canvas.drawRoundRect(faceRect, faceR, faceR, fillPaint)
 
         // Dải sáng mảnh ở cạnh trên mặt phím giúp nhận diện bề mặt keycap rõ ở cả nền sáng lẫn tối.
-        if (fillAlpha > 20) {
-            val topAlpha = ((if (isDarkTheme) 0x28 else 0x7A) * fillAlpha / 255).coerceIn(0, 255)
+        if (fillAlpha > 16) {
+            val topAlpha = ((if (isDarkTheme) 0x38 else 0x80) * alphaScale / 255).coerceIn(0, 255)
             highlightPaint.color = (topAlpha shl 24) or 0x00FFFFFF
             highlightPaint.strokeWidth = (1f * density).coerceAtLeast(1f)
             val pad = (faceR * 0.65f).coerceAtLeast(2f * density)
@@ -541,6 +824,7 @@ class KeyShapeDrawer {
         drawShadow: Boolean,
         shadowOffset: Float,
         scaledShadow: Int,
+        isPressed: Boolean,
         isAccentFill: Boolean,
         isDarkTheme: Boolean,
         density: Float,
@@ -556,21 +840,26 @@ class KeyShapeDrawer {
         fillPaint.color = scaleAlpha(fillColor, alphaScale)
         canvas.drawRoundRect(bounds, r, r, fillPaint)
 
-        // Dải phản sáng mờ ở nửa trên tạo hiệu ứng nền kính mờ, cắt theo đúng bo góc của phím.
-        path.reset()
-        path.addRoundRect(bounds, r, r, Path.Direction.CW)
-        val save = canvas.save()
-        canvas.clipPath(path)
-        val sheenAlpha = ((if (isDarkTheme) 0x16 else 0x2E) * alphaScale / 255).coerceIn(0, 255)
-        sheenPaint.color = (sheenAlpha shl 24) or 0x00FFFFFF
-        auxRect.set(bounds.left, bounds.top, bounds.right, bounds.top + bounds.height() * 0.44f)
-        canvas.drawRect(auxRect, sheenPaint)
-        val rimAlpha = ((if (isDarkTheme) 0x42 else 0x80) * alphaScale / 255).coerceIn(0, 255)
-        highlightPaint.color = (rimAlpha shl 24) or 0x00FFFFFF
-        highlightPaint.strokeWidth = (1f * density).coerceAtLeast(1f)
-        val rimY = bounds.top + highlightPaint.strokeWidth * 0.6f
-        canvas.drawLine(bounds.left, rimY, bounds.right, rimY, highlightPaint)
-        canvas.restoreToCount(save)
+        // Lớp sương mờ mịn tán đều từ góc trên-trái sang dưới-phải thay cho đường cắt ngang cứng.
+        if (!isPressed && !isAccentFill) {
+            shaderMatrix.setScale(bounds.width().coerceAtLeast(1f), bounds.height().coerceAtLeast(1f))
+            shaderMatrix.postTranslate(bounds.left, bounds.top)
+            satinShader.setLocalMatrix(shaderMatrix)
+            sheenPaint.shader = satinShader
+            sheenPaint.alpha = ((if (isDarkTheme) 190 else 235) * alphaScale / 255).coerceIn(0, 255)
+            canvas.drawRoundRect(bounds, r, r, sheenPaint)
+            sheenPaint.shader = null
+            sheenPaint.alpha = 255
+
+            val pad = r.coerceAtLeast(2.5f * density)
+            if (bounds.right - pad > bounds.left + pad) {
+                val rimAlpha = ((if (isDarkTheme) 0x42 else 0x7A) * alphaScale / 255).coerceIn(0, 255)
+                highlightPaint.color = (rimAlpha shl 24) or 0x00FFFFFF
+                highlightPaint.strokeWidth = (0.9f * density).coerceAtLeast(1f)
+                val rimY = bounds.top + highlightPaint.strokeWidth * 0.7f
+                canvas.drawLine(bounds.left + pad * 0.5f, rimY, bounds.right - pad * 0.5f, rimY, highlightPaint)
+            }
+        }
 
         if (!isAccentFill) {
             val inset = borderWidthPx * 0.5f
@@ -619,13 +908,9 @@ class KeyShapeDrawer {
 
         val leg = min(min(ri - l, b - t) * 0.30f, 8.5f * density)
         path.reset()
-        // Góc trên-trái.
         path.moveTo(l, t + leg); path.lineTo(l, t); path.lineTo(l + leg, t)
-        // Góc trên-phải.
         path.moveTo(ri - leg, t); path.lineTo(ri, t); path.lineTo(ri, t + leg)
-        // Góc dưới-phải.
         path.moveTo(ri, b - leg); path.lineTo(ri, b); path.lineTo(ri - leg, b)
-        // Góc dưới-trái.
         path.moveTo(l + leg, b); path.lineTo(l, b); path.lineTo(l, b - leg)
 
         borderPaint.color = scaleAlpha(if (borderEnabled) borderColor else fallbackStrokeColor, alphaScale)
@@ -737,7 +1022,7 @@ class KeyShapeDrawer {
         resolveCircleBounds(bounds, faceRect)
         val r = min(faceRect.width(), faceRect.height()) * 0.5f
         if (drawShadow) {
-            auxRect.set(faceRect.left, faceRect.top + shadowOffset * 1.3f, faceRect.right, faceRect.bottom + shadowOffset * 1.3f)
+            auxRect.set(faceRect.left, faceRect.top + shadowOffset * 1.15f, faceRect.right, faceRect.bottom + shadowOffset * 1.15f)
             shadowPaint.color = scaledShadow shl 24
             canvas.drawRoundRect(auxRect, r, r, shadowPaint)
         }
@@ -819,7 +1104,6 @@ class KeyShapeDrawer {
         val b = rect.bottom
         val minSide = min(r - l, b - t)
         val span = (cornerRadiusPx * 1.45f).coerceIn(minSide * 0.24f, minSide * 0.48f)
-        // Tay cầm ngắn hơn cung tròn chuẩn giúp vai góc chuyển tiếp mượt kiểu super-ellipse.
         val handle = span * 0.20f
         out.reset()
         out.moveTo(l + span, t)
@@ -832,66 +1116,6 @@ class KeyShapeDrawer {
         out.lineTo(l, t + span)
         out.cubicTo(l, t + handle, l + handle, t, l + span, t)
         out.close()
-    }
-
-    private fun buildHexagonPath(rect: RectF, out: Path) {
-        val l = rect.left
-        val t = rect.top
-        val r = rect.right
-        val b = rect.bottom
-        val w = r - l
-        val h = b - t
-        val cy = (t + b) * 0.5f
-        val cutX = min(w * 0.22f, h * 0.26f)
-        val sm = min(cutX, h * 0.25f) * 0.16f
-        out.reset()
-        out.moveTo(l + cutX + sm, t)
-        out.lineTo(r - cutX - sm, t)
-        out.quadTo(r - cutX, t, r - cutX + sm * 0.7f, t + sm)
-        out.lineTo(r - sm * 0.5f, cy - sm)
-        out.quadTo(r, cy, r - sm * 0.5f, cy + sm)
-        out.lineTo(r - cutX + sm * 0.7f, b - sm)
-        out.quadTo(r - cutX, b, r - cutX - sm, b)
-        out.lineTo(l + cutX + sm, b)
-        out.quadTo(l + cutX, b, l + cutX - sm * 0.7f, b - sm)
-        out.lineTo(l + sm * 0.5f, cy + sm)
-        out.quadTo(l, cy, l + sm * 0.5f, cy - sm)
-        out.lineTo(l + cutX - sm * 0.7f, t + sm)
-        out.quadTo(l + cutX, t, l + cutX + sm, t)
-        out.close()
-    }
-
-    private fun buildDiamondPath(rect: RectF, out: Path) {
-        val l = rect.left
-        val t = rect.top
-        val r = rect.right
-        val b = rect.bottom
-        val w = r - l
-        val h = b - t
-        val cx = (l + r) * 0.5f
-        val cy = (t + b) * 0.5f
-        out.reset()
-        if (w > h * 1.35f) {
-            // Phím rộng (Space/Shift/Enter) giữ thân ngang với 2 đầu nhọn cân đối để dễ đọc nhãn.
-            val tip = min(h * 0.36f, w * 0.16f)
-            out.moveTo(l + tip, t)
-            out.lineTo(r - tip, t)
-            out.lineTo(r, cy)
-            out.lineTo(r - tip, b)
-            out.lineTo(l + tip, b)
-            out.lineTo(l, cy)
-            out.close()
-        } else {
-            // Phình nhẹ 4 cạnh để chữ rộng như W/M/Ă vẫn nằm gọn trong hình thoi.
-            val bx = w * 0.16f
-            val by = h * 0.16f
-            out.moveTo(cx, t)
-            out.quadTo(r - bx, t + by, r, cy)
-            out.quadTo(r - bx, b - by, cx, b)
-            out.quadTo(l + bx, b - by, l, cy)
-            out.quadTo(l + bx, t + by, cx, t)
-            out.close()
-        }
     }
 
     private fun buildCloudPath(rect: RectF, out: Path) {
@@ -922,14 +1146,12 @@ class KeyShapeDrawer {
             val peak = if (topLobes == 2 && i == 0) topLift * 1.05f else topLift
             out.cubicTo(sx + topStep * 0.18f, it - peak, ex - topStep * 0.18f, it - peak, ex, it)
         }
-        // Phồng cạnh phải.
         out.cubicTo(r + padX * 0.15f, it + (ib - it) * 0.15f, r + padX * 0.15f, ib - (ib - it) * 0.15f, ir, ib)
         for (i in botLobes - 1 downTo 0) {
             val ex = il + i * botStep
             val sx = ex + botStep
             out.cubicTo(sx - botStep * 0.18f, ib + botDrop, ex + botStep * 0.18f, ib + botDrop, ex, ib)
         }
-        // Phồng cạnh trái.
         out.cubicTo(l - padX * 0.15f, ib - (ib - it) * 0.15f, l - padX * 0.15f, it + (ib - it) * 0.15f, il, it)
         out.close()
     }
@@ -957,18 +1179,14 @@ class KeyShapeDrawer {
         out.reset()
         out.moveTo(l, bodyTop + br * 0.7f)
         out.quadTo(l, bodyTop + earH * 0.15f, lEarStart, bodyTop)
-        // Tai trái bo mềm ở đỉnh.
         out.lineTo(lEarPeakX - earW * 0.08f, t + earH * 0.18f)
         out.quadTo(lEarPeakX, t - earH * 0.06f, lEarPeakX + earW * 0.14f, t + earH * 0.18f)
         out.lineTo(lEarEnd, bodyTop)
-        // Trán giữa 2 tai.
         out.lineTo(rEarStart, bodyTop)
-        // Tai phải đối xứng.
         out.lineTo(rEarPeakX - earW * 0.14f, t + earH * 0.18f)
         out.quadTo(rEarPeakX, t - earH * 0.06f, rEarPeakX + earW * 0.08f, t + earH * 0.18f)
         out.lineTo(rEarEnd, bodyTop)
         out.quadTo(r, bodyTop + earH * 0.15f, r, bodyTop + br * 0.7f)
-        // Thân bo tròn.
         out.lineTo(r, b - br)
         out.quadTo(r, b, r - br, b)
         out.lineTo(l + br, b)
@@ -986,7 +1204,6 @@ class KeyShapeDrawer {
         val cx = (l + r) * 0.5f
         out.reset()
         if (w > h * 1.45f) {
-            // Phím rộng giữ thân viên thuốc kèm lõm tim nhỏ ở giữa để không bị méo khi kéo dài.
             val capR = min(w * 0.25f, h * 0.48f)
             val dip = h * 0.16f
             val dipSpan = min(h * 0.55f, w * 0.22f)
@@ -1002,10 +1219,8 @@ class KeyShapeDrawer {
         } else {
             val cleftY = t + h * 0.21f
             out.moveTo(cx, cleftY)
-            // Thùy phải rộng để giữ trọn chữ cái tiếng Việt có dấu ở tâm phím.
             out.cubicTo(cx + w * 0.10f, t - h * 0.04f, r + w * 0.02f, t + h * 0.02f, r, t + h * 0.35f)
             out.cubicTo(r, t + h * 0.68f, cx + w * 0.22f, b - h * 0.08f, cx, b)
-            // Thùy trái đối xứng.
             out.cubicTo(cx - w * 0.22f, b - h * 0.08f, l, t + h * 0.68f, l, t + h * 0.35f)
             out.cubicTo(l - w * 0.02f, t + h * 0.02f, cx - w * 0.10f, t - h * 0.04f, cx, cleftY)
             out.close()
@@ -1024,15 +1239,28 @@ class KeyShapeDrawer {
         return (a shl 24) or (argb and 0x00FFFFFF)
     }
 
+    /** Pha tối màu phím theo tỷ lệ `keyOpacity` để các mẫu khói mờ/kính bóng/viền nổi giữ đúng chất tối trong dù nền phím gốc là trắng. */
+    private fun smokedTranslucent(argb: Int, keyOpacity: Int, extraDarkAlpha: Int): Int {
+        val op = keyOpacity.coerceIn(0, 100)
+        if (op == 0) return 0
+        val r = (((argb ushr 16) and 0xFF) * 0.12f).roundToInt().coerceIn(0, 255)
+        val g = (((argb ushr 8) and 0xFF) * 0.12f).roundToInt().coerceIn(0, 255)
+        val b = ((argb and 0xFF) * 0.14f).roundToInt().coerceIn(0, 255)
+        val baseA = (op * 255) / 100
+        val a = (baseA * 0.72f + extraDarkAlpha * (op / 100f + 0.55f)).roundToInt().coerceIn(0, 235)
+        return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
     private fun shadeKeycapBase(argb: Int, isDarkTheme: Boolean): Int {
         val a = (argb ushr 24) and 0xFF
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF
         val b = argb and 0xFF
-        val factor = if (isDarkTheme) 0.48f else 0.74f
+        val factor = if (isDarkTheme) 0.44f else 0.70f
         val nr = (r * factor).roundToInt().coerceIn(0, 255)
         val ng = (g * factor).roundToInt().coerceIn(0, 255)
         val nb = (b * factor).roundToInt().coerceIn(0, 255)
-        return (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+        val lipA = if (a in 1..160) (a * 1.45f).roundToInt().coerceIn(a, 185) else a
+        return (lipA shl 24) or (nr shl 16) or (ng shl 8) or nb
     }
 }

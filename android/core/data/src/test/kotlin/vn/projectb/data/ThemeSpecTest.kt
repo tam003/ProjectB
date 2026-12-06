@@ -278,41 +278,55 @@ class ThemeSpecTest {
         val border = ThemeColor.blendOver(ThemeColor.parse(outline.key.borderColor)!!, bg)
         assertTrue(ThemeColor.contrastRatio(border, bg) >= 1.8)
 
-        // Mọi hình dạng KeyShape đều có ít nhất 1 mẫu; nhóm phổ biến gọn 8 mẫu, mặc định nền mờ.
-        assertEquals(21, KeyShape.entries.size)
-        assertEquals(8, KeyTemplates.POPULAR.size)
-        assertEquals(16, KeyTemplates.EXTRA.size)
-        assertEquals(24, KeyTemplates.ALL.size)
+        // Mọi hình dạng KeyShape đều có ít nhất 1 mẫu; đã bỏ Kim cương/Lục giác; mặc định nền mờ 30%.
+        assertEquals(23, KeyShape.entries.size)
+        assertEquals(12, KeyTemplates.POPULAR.size)
+        assertEquals(15, KeyTemplates.EXTRA.size)
+        assertEquals(27, KeyTemplates.ALL.size)
         assertEquals(KeyShape.entries.toSet(), KeyTemplates.ALL.map { it.shape }.toSet())
-        assertEquals("frosted", KeyTemplates.DEFAULT.id)
-        assertEquals(KeyShape.GLASS, KeyTemplates.DEFAULT.shape)
-        assertEquals(KeyTemplates.DEFAULT_FROSTED_OPACITY, KeyTemplates.DEFAULT.opacity)
+        assertTrue(KeyTemplates.ALL.none { it.id == "diamond" || it.id == "hexagon" })
+        val removedHex = assertIs<ThemeSpecParseResult.Success>(
+            ThemeSpec.parse("""{"formatVersion":1,"name":"Cũ","key":{"shape":"HEXAGON"}}"""),
+        )
+        assertEquals(KeyShape.ROUNDED, removedHex.spec.key.shape)
+        val removedDia = assertIs<ThemeSpecParseResult.Success>(
+            ThemeSpec.parse("""{"formatVersion":1,"name":"Cũ","key":{"shape":"DIAMOND"}}"""),
+        )
+        assertEquals(KeyShape.ROUNDED, removedDia.spec.key.shape)
 
-        // Chủ đề mới mặc định dùng phím nền mờ; mọi mẫu có nền (trừ solid/outline/underline) đều bán trong suốt (< 100%).
+        assertEquals("frosted", KeyTemplates.DEFAULT.id)
+        assertEquals(KeyShape.ROUNDED, KeyTemplates.DEFAULT.shape)
+        assertEquals(30, KeyTemplates.DEFAULT_FROSTED_OPACITY)
+        assertEquals(30, KeyTemplates.DEFAULT.opacity)
+
+        // Chủ đề mới mặc định dùng phím nền mờ 30%; mọi mẫu có nền (trừ solid/outline/underline/ghost) mặc định đúng 30%.
         val newDraft = KeyTemplates.newThemeDraft(BuiltInThemes.LIGHT_SPEC)
-        assertEquals(KeyShape.GLASS, newDraft.key.shape)
-        assertEquals(KeyTemplates.DEFAULT_FROSTED_OPACITY, newDraft.key.opacity)
+        assertEquals(KeyShape.ROUNDED, newDraft.key.shape)
+        assertEquals(30, newDraft.key.opacity)
         for (tpl in KeyTemplates.ALL) {
-            if (tpl.id != "solid" && tpl.shape != KeyShape.OUTLINE && tpl.shape != KeyShape.UNDERLINE) {
-                assertTrue(tpl.opacity < 100, "${tpl.id} cần mặc định nền mờ (<100%), nhận ${tpl.opacity}")
+            if (tpl.id != "solid" && tpl.shape != KeyShape.OUTLINE && tpl.shape != KeyShape.UNDERLINE && tpl.shape != KeyShape.GHOST) {
+                assertEquals(30, tpl.opacity, "${tpl.id} cần mặc định độ mờ 30%, nhận ${tpl.opacity}")
             }
         }
 
-        // Gắn ảnh nền tự động hạ phím đặc về nền mờ nhưng giữ nguyên hình dạng đặc biệt (vd: CAT_EAR).
+        // Gắn ảnh nền tự động hạ phím đặc về nền mờ 30% nhưng giữ nguyên hình dạng đặc biệt (vd: CAT_EAR).
         val opaqueRounded = BuiltInThemes.LIGHT_SPEC.copy(key = BuiltInThemes.LIGHT_SPEC.key.copy(opacity = 100, shape = KeyShape.ROUNDED))
         val frostedFromImage = KeyTemplates.applyFrostedDefaultForImage(opaqueRounded)
-        assertEquals(KeyShape.GLASS, frostedFromImage.key.shape)
-        assertEquals(KeyTemplates.DEFAULT_FROSTED_OPACITY, frostedFromImage.key.opacity)
+        assertEquals(KeyShape.ROUNDED, frostedFromImage.key.shape)
+        assertEquals(30, frostedFromImage.key.opacity)
 
         val opaqueCat = BuiltInThemes.LIGHT_SPEC.copy(key = BuiltInThemes.LIGHT_SPEC.key.copy(opacity = 100, shape = KeyShape.CAT_EAR))
         val frostedCat = KeyTemplates.applyFrostedDefaultForImage(opaqueCat)
         assertEquals(KeyShape.CAT_EAR, frostedCat.key.shape)
-        assertEquals(KeyTemplates.DEFAULT_FROSTED_OPACITY, frostedCat.key.opacity)
+        assertEquals(30, frostedCat.key.opacity)
 
-        // Mẫu NEON lấy màu nhấn chủ đề làm màu viền phát sáng.
+        // Mẫu NEON lấy màu nhấn chủ đề làm màu viền phát sáng; 4 kiểu Laban mới nằm trong nhóm phổ biến.
         val neon = KeyTemplates.ALL.first { it.id == "neon" }.applyTo(custom)
         assertEquals("#E6654321", neon.key.borderColor)
         assertTrue(KeyTemplates.isInExtra(neon.key))
         assertFalse(KeyTemplates.isInExtra(newDraft.key))
+        for (shape in listOf(KeyShape.GRADIENT_DEPTH, KeyShape.SMOKE, KeyShape.GLOSSY_GLASS, KeyShape.BEVEL_RIM)) {
+            assertTrue(KeyTemplates.POPULAR.any { it.shape == shape }, "$shape phải nằm trong POPULAR")
+        }
     }
 }

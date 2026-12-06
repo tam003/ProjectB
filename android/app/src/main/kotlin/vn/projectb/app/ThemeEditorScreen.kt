@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1432,6 +1433,9 @@ private fun KeyTemplateGridRows(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                repeat(4 - row.size) {
+                    Spacer(Modifier.weight(1f))
+                }
             }
         }
     }
@@ -1449,19 +1453,29 @@ private fun KeyTemplateTile(
 ) {
     val ext = LocalProjectBColors.current
     val previewSpec = remember(template, spec) { template.applyTo(spec) }
-    val bgStart = ThemeColor.parseOrDefault(
+    val rawBgStart = ThemeColor.parseOrDefault(
         spec.background.color,
         if (spec.isDark) 0xFF0C0D10.toInt() else 0xFFF1F2F5.toInt(),
     )
-    val bgEnd = if (spec.background.type == ThemeBackgroundType.GRADIENT) {
-        ThemeColor.parseOrDefault(spec.background.gradientEnd, bgStart)
-    } else {
-        bgStart
-    }
     val fillBase = ThemeColor.parseOrDefault(
         previewSpec.key.fillColor,
         if (spec.isDark) 0xFF191C23.toInt() else 0xFFFFFFFF.toInt(),
     )
+    // Khi đang ở nền đơn quá gần màu phím (vd trắng 30% trên xám nhạt), tạo nền xanh dịu nhẹ trong ô mẫu để phân biệt rõ các kiểu mờ/kính.
+    val lowSolidContrast = spec.background.type == ThemeBackgroundType.SOLID &&
+        ThemeColor.contrastRatio(fillBase, rawBgStart) < 1.18
+    val bgStart = when {
+        lowSolidContrast && !spec.isDark -> 0xFFD2DCE8.toInt()
+        lowSolidContrast && spec.isDark -> 0xFF1E2633.toInt()
+        else -> rawBgStart
+    }
+    val bgEnd = when {
+        spec.background.type == ThemeBackgroundType.GRADIENT ->
+            ThemeColor.parseOrDefault(spec.background.gradientEnd, rawBgStart)
+        lowSolidContrast && !spec.isDark -> 0xFFB8C9DC.toInt()
+        lowSolidContrast && spec.isDark -> 0xFF141A24.toInt()
+        else -> rawBgStart
+    }
     val effectiveFill = ThemeColor.withOpacityPercent(fillBase, previewSpec.key.opacity)
     val borderArgb = ThemeColor.parseOrDefault(
         previewSpec.key.borderColor,
