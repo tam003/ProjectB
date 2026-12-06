@@ -3,30 +3,47 @@ package vn.projectb.keyboard.view
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
+import androidx.annotation.DrawableRes
 import androidx.core.view.ViewCompat
+import vn.projectb.keyboard.R
 import vn.projectb.keyboard.emoji.EmojiGroup
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 sealed interface EmojiTab {
     val icon: String
+    @get:DrawableRes
+    val iconRes: Int
     val description: String
 
     data object Recent : EmojiTab {
         override val icon = "🕘"
+        override val iconRes = R.drawable.ic_kb_clock
         override val description = "Dùng gần đây"
     }
 
     data class Group(val group: EmojiGroup) : EmojiTab {
         override val icon get() = group.icon
+        override val iconRes get() = when (group) {
+            EmojiGroup.SMILEYS -> R.drawable.ic_kb_smile
+            EmojiGroup.PEOPLE -> R.drawable.ic_kb_hand
+            EmojiGroup.ANIMALS -> R.drawable.ic_kb_leaf
+            EmojiGroup.FOOD -> R.drawable.ic_kb_coffee
+            EmojiGroup.TRAVEL -> R.drawable.ic_kb_car
+            EmojiGroup.ACTIVITIES -> R.drawable.ic_kb_trophy
+            EmojiGroup.OBJECTS -> R.drawable.ic_kb_bulb
+            EmojiGroup.SYMBOLS -> R.drawable.ic_kb_hash
+            EmojiGroup.FLAGS -> R.drawable.ic_kb_flag
+        }
         override val description get() = group.label
     }
 
     data object Faces : EmojiTab {
         override val icon = ":-)"
+        override val iconRes = R.drawable.ic_kb_kaomoji
         override val description = "Mặt chữ"
     }
 
@@ -35,7 +52,7 @@ sealed interface EmojiTab {
     }
 }
 
-/** Hàng biểu tượng nhóm phía trên lưới emoji; nhóm đang mở có gạch dưới. */
+/** Hàng biểu tượng vector SVG các nhóm phía trên lưới emoji; nhóm đang mở chỉ đổi sang màu nhấn (không kẻ gạch chân). */
 class EmojiTabsView(context: Context) : View(context) {
     fun interface Listener {
         fun onTabSelected(tab: EmojiTab)
@@ -45,6 +62,7 @@ class EmojiTabsView(context: Context) : View(context) {
 
     var selected: EmojiTab = EmojiTab.Recent
         set(value) {
+            if (field == value) return
             field = value
             invalidate()
         }
@@ -52,22 +70,27 @@ class EmojiTabsView(context: Context) : View(context) {
     private val tabs = EmojiTab.ALL
     private val density = resources.displayMetrics.density
     private val barHeight = (TAB_HEIGHT_DP * density).toInt()
+    private val iconSize = 18f * density
     private var theme = ResolvedKeyboardTheme.default(context)
-    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
-        textSize = 18f * density
-    }
-    private val fill = Paint()
+    private var normalIcons: List<Drawable?> = emptyList()
+    private var selectedIcons: List<Drawable?> = emptyList()
 
     private val accessibility = CellAccessibility(this, ::cells) { listener?.onTabSelected(tabs[it]) }
 
     init {
         ViewCompat.setAccessibilityDelegate(this, accessibility)
+        rebuildIcons()
     }
 
     fun setTheme(newTheme: ResolvedKeyboardTheme) {
         theme = newTheme
+        rebuildIcons()
         invalidate()
+    }
+
+    private fun rebuildIcons() {
+        normalIcons = tabs.map { VectorIcons.loadTinted(context, it.iconRes, theme.text, alpha = 140) }
+        selectedIcons = tabs.map { VectorIcons.loadTinted(context, it.iconRes, theme.accent, alpha = 255) }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -77,18 +100,12 @@ class EmojiTabsView(context: Context) : View(context) {
     private fun cellWidth(): Float = width / tabs.size.toFloat()
 
     override fun onDraw(canvas: Canvas) {
-        // Không tô nền riêng để lớp phủ panelScrim của EmojiPanelView xuyên qua liền mạch.
+        // Không tô nền riêng để lớp phủ panelScrim của EmojiPanelView xuyên qua liền mạch; tab active chỉ đổi màu.
         val cell = cellWidth()
+        val cy = height / 2f
         for ((i, tab) in tabs.withIndex()) {
-            val center = i * cell + cell / 2
-            iconPaint.color = theme.text
-            iconPaint.alpha = if (tab == selected) 255 else 150
-            val baseline = height / 2f - (iconPaint.descent() + iconPaint.ascent()) / 2
-            canvas.drawText(tab.icon, center, baseline, iconPaint)
-            if (tab == selected) {
-                fill.color = theme.accent
-                canvas.drawRect(i * cell, height - 2 * density, (i + 1) * cell, height.toFloat(), fill)
-            }
+            val drawable = if (tab == selected) selectedIcons.getOrNull(i) else normalIcons.getOrNull(i)
+            drawable?.let { VectorIcons.drawCentered(canvas, it, i * cell + cell / 2f, cy, iconSize) }
         }
     }
 

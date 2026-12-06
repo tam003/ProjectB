@@ -106,17 +106,19 @@ class ProjectBImeServicePanelsTest {
         val toggle = assertNotNull(find<ToolbarToggleView>())
         assertEquals(View.VISIBLE, visibility<SuggestionStripView>())
         assertEquals(View.VISIBLE, toggle.visibility)
-        assertEquals("▦", toggle.text.toString())
+        assertEquals(vn.projectb.keyboard.R.drawable.ic_kb_grid, toggle.currentIconRes)
+        assertEquals("Mở thanh công cụ", toggle.contentDescription)
 
         toggle.performClick()
         assertEquals(View.VISIBLE, visibility<ToolbarView>())
         assertEquals(View.GONE, visibility<SuggestionStripView>())
         assertEquals(View.VISIBLE, toggle.visibility)
-        assertEquals("‹", toggle.text.toString())
+        assertEquals(vn.projectb.keyboard.R.drawable.ic_kb_chevron_left, toggle.currentIconRes)
+        assertEquals("Quay lại gợi ý", toggle.contentDescription)
 
         toggle.performClick()
         assertEquals(View.VISIBLE, visibility<SuggestionStripView>())
-        assertEquals("▦", toggle.text.toString())
+        assertEquals(vn.projectb.keyboard.R.drawable.ic_kb_grid, toggle.currentIconRes)
     }
 
     @Test

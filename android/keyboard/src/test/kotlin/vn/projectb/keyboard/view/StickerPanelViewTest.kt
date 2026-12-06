@@ -122,9 +122,10 @@ class StickerPanelViewTest {
         assertEquals(View.VISIBLE, panel.grid.visibility)
         assertEquals(3, panel.grid.childCount)
         val firstCell = panel.grid.getChildAt(0) as ViewGroup
-        val errorView = firstCell.getChildAt(1) as TextView
+        val errorView = firstCell.getChildAt(1) as ImageView
         assertEquals(View.VISIBLE, errorView.visibility)
-        assertEquals("⚠", errorView.text.toString())
+        assertNotNull(errorView.drawable)
+        assertEquals("Không tải được ảnh", errorView.contentDescription)
         // File không có: ô hiện dấu lỗi, chạm vào báo để xoá khỏi kho chứ không gửi.
         firstCell.performClick()
         assertEquals(listOf("missing 1"), events)

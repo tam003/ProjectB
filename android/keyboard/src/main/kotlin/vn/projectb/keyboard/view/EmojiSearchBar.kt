@@ -4,6 +4,7 @@ import android.content.Context
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
@@ -26,6 +27,7 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
     var query: String = ""
         private set
 
+    private val density = resources.displayMetrics.density
     private var theme = ResolvedKeyboardTheme.default(context)
     private val barHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
     private val queryView = TextView(context).apply {
@@ -50,11 +52,11 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
     }
 
     @VisibleForTesting
-    internal val closeButton = TextView(context).apply {
-        text = "✕"
+    internal val closeButton = ImageView(context).apply {
         contentDescription = "Đóng tìm emoji"
-        gravity = Gravity.CENTER
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        scaleType = ImageView.ScaleType.CENTER
+        isClickable = true
+        isFocusable = true
         setOnClickListener { listener?.onSearchClosed() }
     }
 
@@ -69,7 +71,7 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
     fun setTheme(newTheme: ResolvedKeyboardTheme) {
         theme = newTheme
         setBackgroundColor(newTheme.topBarBg)
-        closeButton.setTextColor(newTheme.topBarText)
+        VectorIcons.applyTo(closeButton, R.drawable.ic_kb_close, newTheme.topBarText)
         adapter.setTextColor(newTheme.topBarText)
         showQuery()
     }
@@ -98,12 +100,16 @@ class EmojiSearchBar(context: Context) : LinearLayout(context) {
     }
 
     private fun showQuery() {
+        val iconPx = (16 * density).toInt()
+        val gapPx = (6 * density).toInt()
         if (query.isEmpty()) {
-            queryView.text = "🔍 Tìm emoji"
+            queryView.text = "Tìm emoji"
             queryView.setTextColor(theme.hint)
+            VectorIcons.setStartIcon(queryView, R.drawable.ic_kb_search, iconPx, theme.hint, gapPx)
         } else {
-            queryView.text = "🔍 $query"
+            queryView.text = query
             queryView.setTextColor(theme.topBarText)
+            VectorIcons.setStartIcon(queryView, R.drawable.ic_kb_search, iconPx, theme.topBarText, gapPx)
         }
     }
 }

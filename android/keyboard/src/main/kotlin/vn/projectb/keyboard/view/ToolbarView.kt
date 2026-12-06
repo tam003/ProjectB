@@ -5,23 +5,25 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
-import android.graphics.Typeface
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.view.MotionEvent
 import android.view.View
+import androidx.annotation.DrawableRes
 import androidx.annotation.VisibleForTesting
 import androidx.core.view.ViewCompat
 import vn.projectb.keyboard.R
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 
 /** [ready] = false: tính năng của mốc sau, bấm chỉ báo "sắp có". */
-enum class ToolbarButton(val icon: String, val description: String, val ready: Boolean) {
-    EMOJI("😊", "Biểu tượng cảm xúc", true),
-    CLIPBOARD("📋", "Bộ nhớ tạm", true),
-    STICKER("GIF", "Sticker và GIF", true),
-    THEME("🎨", "Giao diện", true),
-    EDIT("⌶", "Sửa văn bản", true),
-    ONE_HANDED("🤏", "Bàn phím một tay", true),
-    SETTINGS("⚙", "Cài đặt", true),
+enum class ToolbarButton(@DrawableRes val iconRes: Int, val description: String, val ready: Boolean) {
+    EMOJI(R.drawable.ic_kb_smile, "Biểu tượng cảm xúc", true),
+    CLIPBOARD(R.drawable.ic_kb_clipboard, "Bộ nhớ tạm", true),
+    STICKER(R.drawable.ic_kb_gif, "Sticker và GIF", true),
+    THEME(R.drawable.ic_kb_palette, "Giao diện", true),
+    EDIT(R.drawable.ic_kb_cursor_edit, "Sửa văn bản", true),
+    ONE_HANDED(R.drawable.ic_kb_one_handed, "Bàn phím một tay", true),
+    SETTINGS(R.drawable.ic_kb_settings, "Cài đặt", true),
 }
 
 /** Thanh công cụ thay chỗ thanh gợi ý khi không có gì để gợi ý. */
@@ -32,6 +34,14 @@ class ToolbarView(context: Context) : View(context) {
 
     var listener: Listener? = null
 
+    /** Nút đang mở panel (nếu có): chỉ đổi màu sang `theme.accent`, không vẽ đường kẻ gạch chân. */
+    var activeButton: ToolbarButton? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
     val haptics = KeyHaptics(this)
 
     private val buttons = ToolbarButton.entries
@@ -41,20 +51,36 @@ class ToolbarView(context: Context) : View(context) {
     private val barHeight = resources.getDimensionPixelSize(R.dimen.suggestion_strip_height)
     private var theme = ResolvedKeyboardTheme.default(context)
     private val iconSize = 20f * density
-    private val wordSize = 13f * density
-    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val fill = Paint()
+    private val pressRadius = 6f * density
+    private val pressInsetX = 4f * density
+    private val pressInsetY = 4f * density
+    private val pressRect = RectF()
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var normalIcons: List<Drawable?> = emptyList()
+    private var activeIcons: List<Drawable?> = emptyList()
 
     @VisibleForTesting
     internal val accessibility = CellAccessibility(this, ::cells) { index -> listener?.onToolbarButton(buttons[index]) }
 
     init {
         ViewCompat.setAccessibilityDelegate(this, accessibility)
+        rebuildIcons()
     }
 
     fun setTheme(newTheme: ResolvedKeyboardTheme) {
         theme = newTheme
+        rebuildIcons()
         invalidate()
+    }
+
+    private fun rebuildIcons() {
+        // Nạp và tint sẵn khi đổi chủ đề để onDraw() không cấp phát Drawable mỗi khung hình.
+        normalIcons = buttons.map { btn ->
+            VectorIcons.loadTinted(context, btn.iconRes, theme.topBarText, if (btn.ready) 230 else 100)
+        }
+        activeIcons = buttons.map { btn ->
+            VectorIcons.loadTinted(context, btn.iconRes, theme.accent, if (btn.ready) 255 else 110)
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -68,20 +94,16 @@ class ToolbarView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(theme.topBarBg)
         val cell = cellWidth()
+        val cy = height / 2f
         for ((i, button) in buttons.withIndex()) {
             val left = i * cell
             if (i == pressed) {
                 fill.color = theme.pressed
-                canvas.drawRect(left, 0f, left + cell, height.toFloat(), fill)
+                pressRect.set(left + pressInsetX, pressInsetY, left + cell - pressInsetX, height - pressInsetY)
+                canvas.drawRoundRect(pressRect, pressRadius, pressRadius, fill)
             }
-            // "GIF" là chữ, không phải emoji: nhỏ hơn và đậm để cân với các biểu tượng.
-            val word = button.icon.length > 2
-            iconPaint.textSize = if (word) wordSize else iconSize
-            iconPaint.typeface = if (word) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            iconPaint.color = theme.topBarText
-            iconPaint.alpha = if (button.ready) 255 else 110
-            val baseline = height / 2f - (iconPaint.descent() + iconPaint.ascent()) / 2
-            canvas.drawText(button.icon, left + cell / 2, baseline, iconPaint)
+            val drawable = if (button == activeButton) activeIcons.getOrNull(i) else normalIcons.getOrNull(i)
+            drawable?.let { VectorIcons.drawCentered(canvas, it, left + cell / 2f, cy, iconSize) }
         }
     }
 

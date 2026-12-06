@@ -92,11 +92,11 @@ class MediaSearchBar(context: Context) : LinearLayout(context) {
     }
 
     @VisibleForTesting
-    internal val closeButton = TextView(context).apply {
-        text = "✕"
+    internal val closeButton = android.widget.ImageView(context).apply {
         contentDescription = "Đóng tìm sticker và GIF"
-        gravity = Gravity.CENTER
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        scaleType = android.widget.ImageView.ScaleType.CENTER
+        isClickable = true
+        isFocusable = true
         setOnClickListener { listener?.onMediaSearchClosed() }
     }
 
@@ -127,7 +127,7 @@ class MediaSearchBar(context: Context) : LinearLayout(context) {
         theme = newTheme
         setBackgroundColor(newTheme.topBarBg)
         statusView.setTextColor(newTheme.hint)
-        closeButton.setTextColor(newTheme.topBarText)
+        VectorIcons.applyTo(closeButton, R.drawable.ic_kb_close, newTheme.topBarText)
         updateModeChip()
         updateSubmitButton()
         showQuery()
@@ -167,7 +167,7 @@ class MediaSearchBar(context: Context) : LinearLayout(context) {
         val isGif = mode == MediaSearchMode.GIF
         modeChip.text = if (isGif) "GIF" else "Kho"
         modeChip.contentDescription = if (isGif) "Chế độ tìm GIF trực tuyến, chạm để chuyển sang kho" else "Chế độ tìm trong kho, chạm để chuyển sang GIF"
-        modeChip.setTextColor(if (isGif) theme.popupAccent else theme.functionText)
+        modeChip.setTextColor(if (isGif) VectorIcons.contrastOn(theme.accent) else theme.functionText)
         modeChip.background = pillDrawable(if (isGif) theme.accent else theme.effectiveFunctionKeyFill)
     }
 
@@ -176,20 +176,21 @@ class MediaSearchBar(context: Context) : LinearLayout(context) {
         submitButton.background = pillDrawable(theme.effectiveFunctionKeyFill)
     }
 
-    private fun pillDrawable(fillColor: Int): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = 12 * density
-        setColor(fillColor)
-    }
+    private fun pillDrawable(fillColor: Int): GradientDrawable =
+        VectorIcons.roundedBg(fillColor, VectorIcons.CORNER_DP * density)
 
     private fun showQuery() {
-        val placeholder = if (mode == MediaSearchMode.GIF) "🔍 Tìm GIF" else "🔍 Tìm sticker/tag"
+        val placeholder = if (mode == MediaSearchMode.GIF) "Tìm GIF" else "Tìm sticker/tag"
+        val iconPx = (15 * density).toInt()
+        val gapPx = (6 * density).toInt()
         if (query.isEmpty()) {
             queryView.text = placeholder
             queryView.setTextColor(theme.hint)
+            VectorIcons.setStartIcon(queryView, R.drawable.ic_kb_search, iconPx, theme.hint, gapPx)
         } else {
-            queryView.text = "🔍 $query"
+            queryView.text = query
             queryView.setTextColor(theme.topBarText)
+            VectorIcons.setStartIcon(queryView, R.drawable.ic_kb_search, iconPx, theme.topBarText, gapPx)
         }
     }
 }

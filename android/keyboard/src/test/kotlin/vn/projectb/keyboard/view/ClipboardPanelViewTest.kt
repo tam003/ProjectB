@@ -62,19 +62,24 @@ class ClipboardPanelViewTest {
 
     @Test
     fun pinnedItemsAreMarkedAndTapPastes() {
-        assertEquals("📌 địa chỉ nhà", row(0).text.toString())
-        assertEquals("mã đơn 123", row(1).text.toString())
-        row(1).performClick()
+        val pinnedRow = row(0)
+        assertEquals("địa chỉ nhà", pinnedRow.text.toString())
+        assertEquals("Đã ghim: địa chỉ nhà", pinnedRow.contentDescription)
+        kotlin.test.assertNotNull(pinnedRow.compoundDrawablesRelative[0])
+        val plainRow = row(1)
+        assertEquals("mã đơn 123", plainRow.text.toString())
+        kotlin.test.assertNull(plainRow.compoundDrawablesRelative[0])
+        plainRow.performClick()
         assertEquals(listOf("paste mã đơn 123"), events)
     }
 
     @Test
     fun longPressOffersPinAndDelete() {
         row(0).performLongClick()
-        assertEquals(listOf("Bỏ ghim", "🗑 Xoá"), overlay.labels)
+        assertEquals(listOf("Bỏ ghim", "Xoá"), overlay.labels)
         overlay.pick(0)
         row(1).performLongClick()
-        assertEquals(listOf("📌 Ghim", "🗑 Xoá"), overlay.labels)
+        assertEquals(listOf("Ghim", "Xoá"), overlay.labels)
         overlay.pick(1)
         assertEquals(listOf("pin 7 false", "delete 9"), events)
     }

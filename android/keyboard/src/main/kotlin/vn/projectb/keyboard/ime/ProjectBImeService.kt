@@ -956,6 +956,13 @@ class ProjectBImeService :
             remoteGifJob = null
         }
         panel = target
+        toolbarView?.activeButton = when (target) {
+            Panel.EMOJI -> ToolbarButton.EMOJI
+            Panel.CLIPBOARD -> ToolbarButton.CLIPBOARD
+            Panel.STICKER -> ToolbarButton.STICKER
+            Panel.THEME -> ToolbarButton.THEME
+            Panel.KEYBOARD -> null
+        }
         val match = ViewGroup.LayoutParams.MATCH_PARENT
         if (target == Panel.EMOJI) {
             val view = emojiPanel ?: EmojiPanelView(this, popupOverlay).also {

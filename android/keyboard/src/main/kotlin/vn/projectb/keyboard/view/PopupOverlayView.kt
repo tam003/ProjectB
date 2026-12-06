@@ -112,7 +112,7 @@ class PopupOverlayView(context: Context) : View(context) {
             fill.color = if (i == selected) theme.popupAccent else theme.popupBg
             canvas.drawRoundRect(rect, radius, radius, fill)
             val label = l.labels[i]
-            textPaint.color = theme.popupText
+            textPaint.color = if (i == selected) VectorIcons.contrastOn(theme.popupAccent) else theme.popupText
             // Nhãn chữ (Ghim, Xoá) dài hơn một ký tự nên nhỏ hơn để vừa ô.
             textPaint.textSize = if (label.codePointCount(0, label.length) > 2) smallText else bigText
             val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2

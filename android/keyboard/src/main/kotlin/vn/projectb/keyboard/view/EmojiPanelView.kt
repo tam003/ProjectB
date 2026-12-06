@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
@@ -79,10 +80,16 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
     internal val alphabetButton = barButton("ABC", "Về bàn phím chữ") { listener?.onAlphabet() }
 
     @VisibleForTesting
-    internal val searchButton = barButton("🔍 Tìm emoji", "Tìm emoji") { listener?.onSearch() }
+    internal val searchButton = barButton("Tìm emoji", "Tìm emoji") { listener?.onSearch() }
 
     @VisibleForTesting
-    internal val backspaceButton = barButton("⌫", "Xoá") { listener?.onBackspace() }
+    internal val backspaceButton = ImageView(context).apply {
+        contentDescription = "Xoá"
+        scaleType = ImageView.ScaleType.CENTER
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { listener?.onBackspace() }
+    }
 
     init {
         orientation = VERTICAL
@@ -92,10 +99,12 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
             addView(message, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
         addView(middle, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        val pad = (6 * density).toInt()
         val bar = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            addView(alphabetButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-            addView(searchButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
+            setPadding(pad, pad / 2, pad, pad)
+            addView(alphabetButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = pad })
+            addView(searchButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f).apply { marginEnd = pad })
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
@@ -108,10 +117,17 @@ class EmojiPanelView(context: Context, private val overlay: PopupOverlayView) : 
         tabsView.setTheme(newTheme)
         adapter.setTextColor(newTheme.text)
         message.setTextColor(newTheme.text)
-        for (btn in listOf(alphabetButton, searchButton, backspaceButton)) {
-            btn.setTextColor(newTheme.functionText)
-            btn.setBackgroundColor(newTheme.effectiveFunctionKeyFill)
-        }
+        val r = VectorIcons.CORNER_DP * density
+        alphabetButton.setTextColor(newTheme.functionText)
+        alphabetButton.background = VectorIcons.roundedBg(newTheme.effectiveFunctionKeyFill, r)
+        searchButton.setTextColor(newTheme.hint)
+        searchButton.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        val hPad = (12 * density).toInt()
+        searchButton.setPadding(hPad, 0, hPad, 0)
+        searchButton.background = VectorIcons.roundedBg(newTheme.effectiveKeyFill, r)
+        VectorIcons.setStartIcon(searchButton, R.drawable.ic_kb_search, (16 * density).toInt(), newTheme.hint, (8 * density).toInt())
+        backspaceButton.background = VectorIcons.roundedBg(newTheme.effectiveFunctionKeyFill, r)
+        VectorIcons.applyTo(backspaceButton, R.drawable.ic_kb_backspace, newTheme.functionText)
     }
 
     fun setCatalog(catalog: EmojiCatalog) {

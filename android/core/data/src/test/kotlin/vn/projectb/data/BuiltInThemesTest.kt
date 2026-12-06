@@ -22,8 +22,8 @@ class BuiltInThemesTest {
         val dark = BuiltInThemes.specFor(BuiltInThemes.ID_SYSTEM, isSystemDark = true)
         assertFalse(light.isDark)
         assertTrue(dark.isDark)
-        assertEquals("#FFE8EAED", light.background.color)
-        assertEquals("#FF202124", dark.background.color)
+        assertEquals("#FFF1F2F5", light.background.color)
+        assertEquals("#FF0C0D10", dark.background.color)
     }
 
     @Test

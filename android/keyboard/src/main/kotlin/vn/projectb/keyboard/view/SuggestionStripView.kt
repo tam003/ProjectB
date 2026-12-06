@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
@@ -47,7 +48,10 @@ class SuggestionStripView(context: Context) : View(context) {
 
     @get:VisibleForTesting
     internal val labelTextSize: Float get() = textPaint.textSize
-    private val fillPaint = Paint()
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val pressRect = RectF()
+    private val pressRadius = 6f * density
+    private val pressInset = 4f * density
 
     @VisibleForTesting
     internal val accessibility = CellAccessibility(this, ::cells) { slot -> slots.getOrNull(slot)?.let { listener?.onSuggestionPicked(it) } }
@@ -73,7 +77,7 @@ class SuggestionStripView(context: Context) : View(context) {
         val tf = FontCatalog.typeface(context, newTheme.fontId)
         textPaint.color = newTheme.topBarText
         textPaint.typeface = tf
-        boldPaint.color = newTheme.topBarText
+        boldPaint.color = newTheme.accent
         boldPaint.typeface = Typeface.create(tf, Typeface.BOLD)
         updateLabels()
         invalidate()
@@ -109,11 +113,8 @@ class SuggestionStripView(context: Context) : View(context) {
             val left = i * slotWidth
             if (i == pressedSlot) {
                 fillPaint.color = theme.pressed
-                canvas.drawRect(left, 0f, left + slotWidth, height.toFloat(), fillPaint)
-            }
-            if (i > 0) {
-                fillPaint.color = theme.divider
-                canvas.drawRect(left - density / 2, height * 0.25f, left + density / 2, height * 0.75f, fillPaint)
+                pressRect.set(left + pressInset, pressInset, left + slotWidth - pressInset, height - pressInset)
+                canvas.drawRoundRect(pressRect, pressRadius, pressRadius, fillPaint)
             }
             val label = labels[i] ?: continue
             canvas.drawText(label, left + slotWidth / 2, baseline, paintFor(i))

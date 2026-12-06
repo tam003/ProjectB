@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.annotation.ColorInt
@@ -17,6 +18,22 @@ import kotlin.math.roundToInt
 internal object VectorIcons {
     private const val ON_DARK_ACCENT = Color.WHITE
     private const val ON_LIGHT_ACCENT = 0xFF0B0C0E.toInt()
+    const val CORNER_DP = 6f
+
+    /** Tạo nền chữ nhật bo góc nhẹ (`6dp`) đồng bộ ngôn ngữ thiết kế. */
+    fun roundedBg(
+        @ColorInt fillColor: Int,
+        radiusPx: Float,
+        @ColorInt strokeColor: Int = Color.TRANSPARENT,
+        strokeWidthPx: Int = 0,
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radiusPx
+        setColor(fillColor)
+        if (strokeWidthPx > 0 && strokeColor != Color.TRANSPARENT) {
+            setStroke(strokeWidthPx, strokeColor)
+        }
+    }
 
     /** Trả màu chữ/icon tương phản rõ trên nền màu nhấn [bgColor]. */
     @ColorInt

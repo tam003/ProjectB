@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.VisibleForTesting
@@ -72,17 +73,29 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
     internal val alphabetButton = button("ABC", "Về bàn phím chữ", 15f) { listener?.onAlphabet() }
 
     @VisibleForTesting
-    internal val backspaceButton = button("⌫", "Xoá", 15f) { listener?.onBackspace() }
+    internal val backspaceButton = ImageView(context).apply {
+        contentDescription = "Xoá"
+        scaleType = ImageView.ScaleType.CENTER
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { listener?.onBackspace() }
+    }
 
     init {
         orientation = VERTICAL
+        val pad = (6 * density).toInt()
         val headerHeight = (HEADER_DP * density).toInt()
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(pad, 0, pad, 0)
             addView(titleView, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-            addView(clearButton, LayoutParams((96 * density).toInt(), LayoutParams.MATCH_PARENT))
+            addView(clearButton, LayoutParams(LayoutParams.WRAP_CONTENT, (28 * density).toInt()))
         }
+        clearButton.setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, headerHeight))
+        list.setPadding(pad, pad / 2, pad, pad / 2)
+        list.clipToPadding = false
         val middle = FrameLayout(context).apply {
             addView(list, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(message, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -90,6 +103,7 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
         addView(middle, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         val bar = LinearLayout(context).apply {
             orientation = HORIZONTAL
+            setPadding(pad, pad / 2, pad, pad)
             addView(alphabetButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
             addView(View(context), LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
@@ -111,10 +125,13 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
         setBackgroundColor(t.panelScrim)
         titleView.setTextColor(t.text)
         message.setTextColor(t.text)
-        for (btn in listOf(clearButton, alphabetButton, backspaceButton)) {
-            btn.setTextColor(t.functionText)
-            btn.setBackgroundColor(t.effectiveFunctionKeyFill)
-        }
+        val r = VectorIcons.CORNER_DP * density
+        clearButton.setTextColor(t.accent)
+        clearButton.background = null
+        alphabetButton.setTextColor(t.functionText)
+        alphabetButton.background = VectorIcons.roundedBg(t.effectiveFunctionKeyFill, r)
+        backspaceButton.background = VectorIcons.roundedBg(t.effectiveFunctionKeyFill, r)
+        VectorIcons.applyTo(backspaceButton, R.drawable.ic_kb_backspace, t.functionText)
     }
 
     fun setItems(items: List<ClipboardItem>) {
@@ -129,7 +146,7 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
     }
 
     private fun showActions(row: View, item: ClipboardItem): Boolean {
-        val labels = listOf(if (item.pinned) "Bỏ ghim" else "📌 Ghim", "🗑 Xoá")
+        val labels = listOf(if (item.pinned) "Bỏ ghim" else "Ghim", "Xoá")
         val origin = overlay.offsetOf(this)
         val at = overlay.offsetOf(row)
         val left = at.x - origin.x
@@ -174,8 +191,12 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
             val pad = (12 * density).toInt()
+            val vGap = (3 * density).toInt()
             val view = TextView(parent.context).apply {
-                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = vGap
+                    bottomMargin = vGap
+                }
                 minHeight = (ROW_DP * density).toInt()
                 gravity = Gravity.CENTER_VERTICAL
                 maxLines = 2
@@ -191,9 +212,17 @@ class ClipboardPanelView(context: Context, private val overlay: PopupOverlayView
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val item = items[position]
-            holder.text.text = if (item.pinned) "📌 ${item.text}" else item.text
+            holder.text.text = item.text
+            holder.text.contentDescription = if (item.pinned) "Đã ghim: ${item.text}" else item.text
+            VectorIcons.setStartIcon(
+                view = holder.text,
+                resId = if (item.pinned) R.drawable.ic_kb_pin else null,
+                sizePx = (15 * density).toInt(),
+                color = theme.accent,
+                paddingPx = (8 * density).toInt(),
+            )
             holder.text.setTextColor(theme.text)
-            holder.text.setBackgroundColor(theme.effectiveKeyFill)
+            holder.text.background = VectorIcons.roundedBg(theme.effectiveKeyFill, VectorIcons.CORNER_DP * density)
         }
 
         private fun Holder.item(): ClipboardItem? = items.getOrNull(bindingAdapterPosition)

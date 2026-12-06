@@ -39,14 +39,14 @@ class MediaSearchBarTest {
     @Test
     fun typesDeletesGraphemesAndSwitchesPlaceholdersByMode() {
         assertEquals("Kho", bar.modeChip.text.toString())
-        assertEquals("🔍 Tìm sticker/tag", bar.queryView.text.toString())
+        assertEquals("Tìm sticker/tag", bar.queryView.text.toString())
 
         bar.type("m")
         bar.type("è")
         bar.type("o")
         bar.type("🐱")
         assertEquals("mèo🐱", bar.query)
-        assertEquals("🔍 mèo🐱", bar.queryView.text.toString())
+        assertEquals("mèo🐱", bar.queryView.text.toString())
 
         assertTrue(bar.backspace())
         assertEquals("mèo", bar.query)
@@ -56,7 +56,7 @@ class MediaSearchBarTest {
 
         bar.setMode(MediaSearchMode.GIF)
         assertEquals("GIF", bar.modeChip.text.toString())
-        assertEquals("🔍 Tìm GIF", bar.queryView.text.toString())
+        assertEquals("Tìm GIF", bar.queryView.text.toString())
     }
 
     @Test

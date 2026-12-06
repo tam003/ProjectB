@@ -30,7 +30,7 @@ class ThemeCardDrawable(
         color = theme.borderColor
         strokeWidth = (theme.borderWidthDp * density * 0.6f).coerceAtLeast(1f)
     }
-    private val cardRadius = 8f * density
+    private val cardRadius = 6f * density
     private val keyRadius = (theme.cornerRadiusDp * density * 0.38f).coerceAtLeast(1f)
     private var shaderBounds = Rect()
     private var drawableAlpha = 255

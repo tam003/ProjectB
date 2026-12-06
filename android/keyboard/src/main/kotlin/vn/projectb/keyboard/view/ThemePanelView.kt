@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Job
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeSlot
+import vn.projectb.keyboard.R
 import vn.projectb.keyboard.theme.BackgroundBitmapCache
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import vn.projectb.keyboard.theme.ThemeCardDrawable
@@ -129,9 +130,11 @@ class ThemePanelView(
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, (HEADER_DP * density).toInt()))
         addView(lockedNotice, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(grid, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        val pad = (6 * density).toInt()
         val bar = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            addView(alphabetButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            setPadding(pad, pad / 2, pad, pad)
+            addView(alphabetButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = pad })
             addView(customizeButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
@@ -152,9 +155,10 @@ class ThemePanelView(
         setBackgroundColor(t.panelScrim)
         titleView.setTextColor(t.text)
         lockedNotice.setTextColor(t.hint)
+        val r = VectorIcons.CORNER_DP * density
         for (btn in listOf(alphabetButton, customizeButton)) {
             btn.setTextColor(t.functionText)
-            btn.setBackgroundColor(t.effectiveFunctionKeyFill)
+            btn.background = VectorIcons.roundedBg(t.effectiveFunctionKeyFill, r)
         }
         styleSlotButtons()
     }
@@ -223,11 +227,11 @@ class ThemePanelView(
     }
 
     private fun styleChip(view: TextView, selected: Boolean) {
-        view.setTextColor(if (selected) theme.text else theme.hint)
-        view.background = GradientDrawable().apply {
-            cornerRadius = 12f * density
-            setColor(if (selected) theme.accent else theme.effectiveFunctionKeyFill)
-        }
+        view.setTextColor(if (selected) VectorIcons.contrastOn(theme.accent) else theme.hint)
+        view.background = VectorIcons.roundedBg(
+            if (selected) theme.accent else theme.effectiveFunctionKeyFill,
+            VectorIcons.CORNER_DP * density,
+        )
     }
 
     private fun slotButton(label: String, onClick: () -> Unit) = TextView(context).apply {
@@ -252,7 +256,7 @@ class ThemePanelView(
         inner class CardHolder(
             val root: LinearLayout,
             val preview: ImageView,
-            val check: TextView,
+            val check: ImageView,
             val name: TextView,
         ) : RecyclerView.ViewHolder(root) {
             var job: Job? = null
@@ -281,10 +285,11 @@ class ThemePanelView(
             val preview = ImageView(parent.context).apply {
                 scaleType = ImageView.ScaleType.FIT_XY
             }
-            val check = TextView(parent.context).apply {
-                text = "✓"
-                gravity = Gravity.CENTER
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            val checkPad = (4 * density).toInt()
+            val check = ImageView(parent.context).apply {
+                contentDescription = "Đang chọn"
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(checkPad, checkPad, checkPad, checkPad)
                 visibility = View.GONE
             }
             val previewBox = FrameLayout(parent.context).apply {
@@ -330,11 +335,9 @@ class ThemePanelView(
                     h.name.setTextColor(theme.text)
                     val selected = entry.id == selectedId
                     h.check.visibility = if (selected) View.VISIBLE else View.GONE
-                    h.check.setTextColor(theme.text)
-                    h.check.background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(theme.accent)
-                    }
+                    VectorIcons.applyTo(h.check, R.drawable.ic_kb_check, VectorIcons.contrastOn(theme.accent))
+                    h.check.background = VectorIcons.roundedBg(theme.accent, 4f * density)
+                    h.name.setTextColor(if (selected) theme.accent else theme.text)
                     h.root.contentDescription = if (selected) "${entry.name} (đang chọn)" else entry.name
                     bindPreview(h, entry)
                 }

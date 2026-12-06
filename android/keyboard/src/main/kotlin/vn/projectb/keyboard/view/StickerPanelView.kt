@@ -5,9 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Animatable
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -30,6 +28,7 @@ import vn.projectb.data.MediaKind
 import vn.projectb.data.MediaSource
 import vn.projectb.data.PackEntity
 import vn.projectb.data.PackSource
+import vn.projectb.keyboard.R
 import vn.projectb.keyboard.media.OnlinePreviewCache
 import vn.projectb.keyboard.media.ThumbnailCache
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
@@ -153,12 +152,18 @@ class StickerPanelView(
     internal val alphabetButton = button("ABC", "Về bàn phím chữ", 15f) { listener?.onAlphabet() }
 
     @VisibleForTesting
-    internal val searchButton = button("🔍 Tìm", "Tìm sticker và GIF", 14f) {
+    internal val searchButton = button("Tìm", "Tìm sticker và GIF", 14f) {
         listener?.onOpenSearch(currentTab == StickerTab.SearchGif)
     }
 
     @VisibleForTesting
-    internal val backspaceButton = button("⌫", "Xoá", 15f) { listener?.onBackspace() }
+    internal val backspaceButton = ImageView(context).apply {
+        contentDescription = "Xoá"
+        scaleType = ImageView.ScaleType.CENTER
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { listener?.onBackspace() }
+    }
 
     private val emptyBox = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -208,10 +213,12 @@ class StickerPanelView(
             addView(contextMenuOverlay, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
         addView(middle, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        val pad = (6 * density).toInt()
         val bar = LinearLayout(context).apply {
             orientation = HORIZONTAL
-            addView(alphabetButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-            addView(searchButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f))
+            setPadding(pad, pad / 2, pad, pad)
+            addView(alphabetButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = pad })
+            addView(searchButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 3f).apply { marginEnd = pad })
             addView(backspaceButton, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, (BAR_DP * density).toInt()))
@@ -238,16 +245,25 @@ class StickerPanelView(
         tabScroll.setBackgroundColor(t.topBarBg)
         attributionView.setTextColor(t.hint)
         message.setTextColor(t.text)
-        for (btn in listOf(openAppButton, alphabetButton, searchButton, backspaceButton)) {
-            btn.setTextColor(t.functionText)
-            btn.setBackgroundColor(t.effectiveFunctionKeyFill)
-        }
-        contextMenuCard.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 12 * density
-            setColor(t.popupBg)
-            setStroke((1 * density).toInt().coerceAtLeast(1), t.divider)
-        }
+        val r = VectorIcons.CORNER_DP * density
+        openAppButton.setTextColor(VectorIcons.contrastOn(t.accent))
+        openAppButton.background = VectorIcons.roundedBg(t.accent, r)
+        alphabetButton.setTextColor(t.functionText)
+        alphabetButton.background = VectorIcons.roundedBg(t.effectiveFunctionKeyFill, r)
+        searchButton.setTextColor(t.hint)
+        searchButton.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        val hPad = (12 * density).toInt()
+        searchButton.setPadding(hPad, 0, hPad, 0)
+        searchButton.background = VectorIcons.roundedBg(t.effectiveKeyFill, r)
+        VectorIcons.setStartIcon(searchButton, R.drawable.ic_kb_search, (16 * density).toInt(), t.hint, (8 * density).toInt())
+        backspaceButton.background = VectorIcons.roundedBg(t.effectiveFunctionKeyFill, r)
+        VectorIcons.applyTo(backspaceButton, R.drawable.ic_kb_backspace, t.functionText)
+        contextMenuCard.background = VectorIcons.roundedBg(
+            fillColor = t.popupBg,
+            radiusPx = r,
+            strokeColor = t.divider,
+            strokeWidthPx = (1 * density).toInt().coerceAtLeast(1),
+        )
         styleTabs()
         styleContextMenuRows()
     }
@@ -384,21 +400,13 @@ class StickerPanelView(
     }
 
     private fun styleTabs() {
-        val indicatorPx = (2 * density).toInt().coerceAtLeast(1)
         for (i in 0 until tabStrip.childCount) {
             val tabView = tabStrip.getChildAt(i) as? TextView ?: continue
             val selected = tabMatches(tabView.tag as? StickerTab, currentTab)
-            tabView.setTextColor(if (selected) theme.accent else theme.topBarText)
+            // Không vẽ đường kẻ gạch chân: chỉ đổi màu sang màu nhấn và đậm chữ khi tab đang mở.
+            tabView.setTextColor(if (selected) theme.accent else theme.hint)
             tabView.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
-            tabView.background = if (selected) {
-                val underline = ColorDrawable(theme.accent)
-                LayerDrawable(arrayOf(ColorDrawable(Color.TRANSPARENT), underline)).apply {
-                    setLayerGravity(1, Gravity.BOTTOM)
-                    setLayerHeight(1, indicatorPx)
-                }
-            } else {
-                null
-            }
+            tabView.background = null
         }
     }
 
@@ -530,9 +538,9 @@ class StickerPanelView(
         inner class Holder(
             val cell: FrameLayout,
             val image: ImageView,
-            val error: TextView,
-            val cloudBadge: TextView,
-            val favoriteBadge: TextView,
+            val error: ImageView,
+            val cloudBadge: ImageView,
+            val favoriteBadge: ImageView,
         ) : RecyclerView.ViewHolder(cell) {
             var job: Job? = null
             var missing = false
@@ -595,36 +603,42 @@ class StickerPanelView(
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setPadding(pad, pad, pad, pad)
             }
-            val error = TextView(parent.context).apply {
-                text = "⚠"
-                gravity = Gravity.CENTER
-                setTextColor(theme.hint)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            val error = ImageView(parent.context).apply {
+                contentDescription = "Không tải được ảnh"
+                scaleType = ImageView.ScaleType.CENTER
                 visibility = View.GONE
             }
-            val badgePad = (3 * density).toInt()
-            val cloudBadge = TextView(parent.context).apply {
-                text = "☁"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                setPadding(badgePad, 0, badgePad, 0)
+            val badgeSize = (15 * density).toInt()
+            val badgeMargin = (3 * density).toInt()
+            val badgePad = (2 * density).toInt()
+            val cloudBadge = ImageView(parent.context).apply {
+                contentDescription = "Lưu trực tuyến"
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(badgePad, badgePad, badgePad, badgePad)
                 visibility = View.GONE
             }
-            val favoriteBadge = TextView(parent.context).apply {
-                text = "★"
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                setPadding(badgePad, 0, badgePad, 0)
+            val favoriteBadge = ImageView(parent.context).apply {
+                contentDescription = "Yêu thích"
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setPadding(badgePad, badgePad, badgePad, badgePad)
                 visibility = View.GONE
             }
-            // Giữ thứ tự con: [0] = image, [1] = error để tương thích các test truy cập trực tiếp theo chỉ số.
+            // Giữ thứ tự con: [0] = image, [1] = error, [2] = cloudBadge, [3] = favoriteBadge để tương thích các test truy cập theo chỉ số.
             cell.addView(image, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             cell.addView(error, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             cell.addView(
                 cloudBadge,
-                FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END),
+                FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.TOP or Gravity.END).apply {
+                    topMargin = badgeMargin
+                    marginEnd = badgeMargin
+                },
             )
             cell.addView(
                 favoriteBadge,
-                FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START),
+                FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.TOP or Gravity.START).apply {
+                    topMargin = badgeMargin
+                    marginStart = badgeMargin
+                },
             )
             val holder = Holder(cell, image, error, cloudBadge, favoriteBadge)
             cell.setOnClickListener {
@@ -656,10 +670,10 @@ class StickerPanelView(
             // Dừng ảnh động trước khi gỡ drawable phòng trường hợp gán lại tại chỗ (không qua recycle).
             holder.animate(false)
             holder.image.setImageDrawable(null)
-            holder.error.setTextColor(theme.hint)
+            VectorIcons.applyTo(holder.error, R.drawable.ic_kb_warning, theme.hint)
             holder.error.visibility = View.GONE
-            holder.cloudBadge.setTextColor(theme.hint)
-            holder.favoriteBadge.setTextColor(theme.accent)
+            VectorIcons.applyTo(holder.cloudBadge, R.drawable.ic_kb_cloud, theme.hint)
+            VectorIcons.applyTo(holder.favoriteBadge, R.drawable.ic_kb_star_filled, theme.accent)
             holder.missing = false
             holder.boundKey = entry.stableKey
             val size = (holder.cell.width.takeIf { it > 0 } ?: (CELL_DP * density).toInt())

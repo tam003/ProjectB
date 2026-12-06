@@ -216,8 +216,28 @@ class KeyboardView(context: Context) : View(context) {
         currentGeometry()?.keys?.getOrNull(index)?.let { listener?.onKey(it.spec) }
     }
 
+    private var onAccentInk: Int = VectorIcons.contrastOn(theme.accent)
+    private var iconShiftOff: Drawable? = null
+    private var iconShiftOnce: Drawable? = null
+    private var iconShiftOncePressed: Drawable? = null
+    private var iconCapsLock: Drawable? = null
+    private var iconCapsLockPressed: Drawable? = null
+    private var iconBackspace: Drawable? = null
+    private var iconEnter: Drawable? = null
+    private var iconEnterPressed: Drawable? = null
+    private var iconLanguage: Drawable? = null
+    private var iconLeft: Drawable? = null
+    private var iconRight: Drawable? = null
+    private var iconUp: Drawable? = null
+    private var iconDown: Drawable? = null
+    private var iconLineStart: Drawable? = null
+    private var iconLineEnd: Drawable? = null
+    private var iconSwapHoriz: Drawable? = null
+    private var iconExpand: Drawable? = null
+
     init {
         ViewCompat.setAccessibilityDelegate(this, accessibility)
+        rebuildKeyIcons(theme)
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
             updateNavInset(insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
             insets
@@ -283,6 +303,7 @@ class KeyboardView(context: Context) : View(context) {
         hintPaint.color = newTheme.hint
         borderPaint.color = newTheme.borderColor
         borderPaint.strokeWidth = newTheme.borderWidthDp * density
+        rebuildKeyIcons(newTheme)
         if (backgroundCache != null && backgroundCache !== attachedCache) {
             attachedCache = backgroundCache
             // Gỡ callback khỏi drawable cũ trước khi thay thế để tránh job nền cũ gọi invalidate lên view.
@@ -379,41 +400,126 @@ class KeyboardView(context: Context) : View(context) {
             }
             keyPaint.color = fillFor(key, isPressed, s)
             canvas.drawRoundRect(rect, radius, radius, keyPaint)
-            if (theme.borderEnabled) {
+            val isAccentFill = isAccented(key.spec, isPressed, s)
+            if (theme.borderEnabled && !isAccentFill) {
                 borderRect.set(rect.left + borderInset, rect.top + borderInset, rect.right - borderInset, rect.bottom - borderInset)
                 canvas.drawRoundRect(borderRect, radius, radius, borderPaint)
             }
-            drawLabel(canvas, labels[key.spec].orEmpty(), key.spec)
+            drawLabel(canvas, labels[key.spec].orEmpty(), key.spec, isPressed, s)
             if (s.showHints) {
                 key.spec.hint?.let { canvas.drawText(it, rect.right - hintInset, rect.top + hintInset + hintPaint.textSize, hintPaint) }
             }
-            if (key.spec.code == KeyCode.SHIFT && s.shiftMode == ShiftState.Mode.LOCKED) drawLockBar(canvas)
         }
+    }
+
+    private fun rebuildKeyIcons(t: ResolvedKeyboardTheme) {
+        onAccentInk = VectorIcons.contrastOn(t.accent)
+        val fn = t.functionText
+        iconShiftOff = VectorIcons.loadTinted(context, R.drawable.ic_kb_shift, fn)
+        iconShiftOnce = VectorIcons.loadTinted(context, R.drawable.ic_kb_shift_filled, onAccentInk)
+        iconShiftOncePressed = VectorIcons.loadTinted(context, R.drawable.ic_kb_shift_filled, fn)
+        iconCapsLock = VectorIcons.loadTinted(context, R.drawable.ic_kb_caps_lock, onAccentInk)
+        iconCapsLockPressed = VectorIcons.loadTinted(context, R.drawable.ic_kb_caps_lock, fn)
+        iconBackspace = VectorIcons.loadTinted(context, R.drawable.ic_kb_backspace, fn)
+        iconEnter = VectorIcons.loadTinted(context, R.drawable.ic_kb_enter, onAccentInk)
+        iconEnterPressed = VectorIcons.loadTinted(context, R.drawable.ic_kb_enter, fn)
+        iconLanguage = VectorIcons.loadTinted(context, R.drawable.ic_kb_globe, fn)
+        iconLeft = VectorIcons.loadTinted(context, R.drawable.ic_kb_arrow_left, fn)
+        iconRight = VectorIcons.loadTinted(context, R.drawable.ic_kb_arrow_right, fn)
+        iconUp = VectorIcons.loadTinted(context, R.drawable.ic_kb_arrow_up, fn)
+        iconDown = VectorIcons.loadTinted(context, R.drawable.ic_kb_arrow_down, fn)
+        iconLineStart = VectorIcons.loadTinted(context, R.drawable.ic_kb_line_start, fn)
+        iconLineEnd = VectorIcons.loadTinted(context, R.drawable.ic_kb_line_end, fn)
+        iconSwapHoriz = VectorIcons.loadTinted(context, R.drawable.ic_kb_swap_horiz, fn)
+        iconExpand = VectorIcons.loadTinted(context, R.drawable.ic_kb_expand, fn)
+    }
+
+    private fun isAccented(spec: KeySpec, pressed: Boolean, s: State): Boolean = !pressed && when (spec.code) {
+        KeyCode.ENTER -> true
+        KeyCode.SHIFT -> s.shiftMode != ShiftState.Mode.OFF
+        KeyCode.SELECT -> s.selecting
+        else -> false
     }
 
     private fun fillFor(key: PlacedKey, pressed: Boolean, s: State): Int = when {
         pressed -> theme.pressed
+        key.spec.code == KeyCode.ENTER -> theme.accent
         key.spec.code == KeyCode.SHIFT && s.shiftMode != ShiftState.Mode.OFF -> theme.accent
         key.spec.code == KeyCode.SELECT && s.selecting -> theme.accent
         key.spec.code == KeyCode.CHAR || key.spec.code == KeyCode.SPACE -> theme.effectiveKeyFill
         else -> theme.effectiveFunctionKeyFill
     }
 
-    private fun drawLabel(canvas: Canvas, label: String, spec: KeySpec) {
+    private fun drawLabel(canvas: Canvas, label: String, spec: KeySpec, pressed: Boolean, s: State) {
+        val iconSize = (20f * density * textScale).coerceAtMost(minOf(rect.width(), rect.height()) * 0.62f)
+        val icon: Drawable? = when (spec.code) {
+            KeyCode.SHIFT -> when (s.shiftMode) {
+                ShiftState.Mode.OFF -> iconShiftOff
+                ShiftState.Mode.ONCE -> if (pressed) iconShiftOncePressed else iconShiftOnce
+                ShiftState.Mode.LOCKED -> if (pressed) iconCapsLockPressed else iconCapsLock
+            }
+            KeyCode.BACKSPACE -> iconBackspace
+            KeyCode.ENTER -> if (label == "↵") (if (pressed) iconEnterPressed else iconEnter) else null
+            KeyCode.LANGUAGE -> iconLanguage
+            KeyCode.LEFT -> iconLeft
+            KeyCode.RIGHT -> iconRight
+            KeyCode.UP -> iconUp
+            KeyCode.DOWN -> iconDown
+            KeyCode.ONE_HANDED_SWITCH -> iconSwapHoriz
+            KeyCode.ONE_HANDED_EXIT -> iconExpand
+            else -> null
+        }
+        if (icon != null) {
+            VectorIcons.drawCentered(canvas, icon, rect.centerX(), rect.centerY(), iconSize)
+            return
+        }
+        if (spec.code == KeyCode.HOME || spec.code == KeyCode.END) {
+            drawIconWithText(
+                canvas = canvas,
+                icon = if (spec.code == KeyCode.HOME) iconLineStart else iconLineEnd,
+                text = if (spec.code == KeyCode.HOME) "Đầu dòng" else "Cuối dòng",
+                iconFirst = spec.code == KeyCode.HOME,
+            )
+            return
+        }
         val isCharOrSpace = spec.code == KeyCode.CHAR || spec.code == KeyCode.SPACE
-        textPaint.color = if (isCharOrSpace) theme.text else theme.functionText
+        textPaint.color = when {
+            isAccented(spec, pressed, s) -> onAccentInk
+            spec.code == KeyCode.SPACE -> theme.hint
+            isCharOrSpace -> theme.text
+            else -> theme.functionText
+        }
         val big = spec.code == KeyCode.CHAR && label.length == 1
-        textPaint.textSize = (if (big) 22f else 15f) * density * textScale
+        val baseSize = when {
+            big -> 22f
+            spec.code == KeyCode.SPACE -> 13f
+            else -> 14.5f
+        }
+        textPaint.textSize = baseSize * density * textScale
         val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
         canvas.drawText(label, rect.centerX(), baseline, textPaint)
     }
 
-    // Ký hiệu ⇪ khó phân biệt với ⇧ ở cỡ chữ nhỏ, nên Caps Lock thêm một gạch dưới để nhìn là biết.
-    private fun drawLockBar(canvas: Canvas) {
-        val halfWidth = 8f * density
-        val top = rect.centerY() + 11f * density
-        keyPaint.color = theme.functionText
-        canvas.drawRoundRect(rect.centerX() - halfWidth, top, rect.centerX() + halfWidth, top + 2f * density, density, density, keyPaint)
+    private fun drawIconWithText(canvas: Canvas, icon: Drawable?, text: String, iconFirst: Boolean) {
+        textPaint.color = theme.functionText
+        textPaint.textSize = 13.5f * density * textScale
+        val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
+        if (icon == null) {
+            canvas.drawText(text, rect.centerX(), baseline, textPaint)
+            return
+        }
+        val size = 15f * density * textScale
+        val gapPx = 4f * density
+        val textW = textPaint.measureText(text)
+        val total = size + gapPx + textW
+        val startX = rect.centerX() - total / 2f
+        if (iconFirst) {
+            VectorIcons.drawCentered(canvas, icon, startX + size / 2f, rect.centerY(), size)
+            canvas.drawText(text, startX + size + gapPx + textW / 2f, baseline, textPaint)
+        } else {
+            canvas.drawText(text, startX + textW / 2f, baseline, textPaint)
+            VectorIcons.drawCentered(canvas, icon, startX + textW + gapPx + size / 2f, rect.centerY(), size)
+        }
     }
 
     private fun labelFor(spec: KeySpec, s: State): String = when (spec.code) {
