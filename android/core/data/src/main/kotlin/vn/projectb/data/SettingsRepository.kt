@@ -82,6 +82,7 @@ private object Keys {
     val SOUND_VOLUME = intPreferencesKey("sound_volume")
     val SERVER_BASE_URL = stringPreferencesKey("server_base_url")
     val WIFI_ONLY_DOWNLOAD = booleanPreferencesKey("wifi_only_download")
+    val APP_THEME_MODE = stringPreferencesKey("app_theme_mode")
 }
 
 // Giá trị ngoài khoảng (file sửa tay, phiên bản cũ) được kéo về khoảng hợp lệ khi đọc, không làm hỏng bàn phím.
@@ -127,6 +128,7 @@ private fun Preferences.toSettings(): KeyboardSettings {
         serverBaseUrl = this[Keys.SERVER_BASE_URL]?.let { KeyboardApiClient.normalizeBaseUrl(it) }
             ?: defaults.serverBaseUrl,
         wifiOnlyDownload = this[Keys.WIFI_ONLY_DOWNLOAD] ?: defaults.wifiOnlyDownload,
+        appThemeMode = enumOrDefault(this[Keys.APP_THEME_MODE], defaults.appThemeMode),
     )
 }
 
@@ -186,4 +188,5 @@ private fun MutablePreferences.write(settings: KeyboardSettings) {
     this[Keys.SERVER_BASE_URL] = KeyboardApiClient.normalizeBaseUrl(settings.serverBaseUrl)
         ?: KeyboardApiClient.DEFAULT_BASE_URL
     this[Keys.WIFI_ONLY_DOWNLOAD] = settings.wifiOnlyDownload
+    this[Keys.APP_THEME_MODE] = settings.appThemeMode.name
 }

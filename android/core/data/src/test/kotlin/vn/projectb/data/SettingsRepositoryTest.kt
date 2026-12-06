@@ -259,4 +259,20 @@ class SettingsRepositoryTest {
         store.edit { it[stringPreferencesKey("server_base_url")] = "content://evil/path" }
         assertEquals(KeyboardApiClient.DEFAULT_BASE_URL, repository.settings.first().serverBaseUrl)
     }
+
+    @Test
+    fun appThemeModeDefaultsPersistsAndFallsBackOnUnknown() = runTest {
+        val store = store()
+        val repository = SettingsRepository(store)
+        assertEquals(AppThemeMode.SYSTEM, repository.settings.first().appThemeMode)
+
+        repository.update { it.copy(appThemeMode = AppThemeMode.DARK) }
+        assertEquals(AppThemeMode.DARK, repository.settings.first().appThemeMode)
+
+        repository.update { it.copy(appThemeMode = AppThemeMode.LIGHT) }
+        assertEquals(AppThemeMode.LIGHT, repository.settings.first().appThemeMode)
+
+        store.edit { it[stringPreferencesKey("app_theme_mode")] = "NEON" }
+        assertEquals(AppThemeMode.SYSTEM, repository.settings.first().appThemeMode)
+    }
 }

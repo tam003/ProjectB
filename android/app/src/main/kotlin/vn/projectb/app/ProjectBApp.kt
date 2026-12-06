@@ -1,7 +1,12 @@
 package vn.projectb.app
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -115,8 +120,61 @@ fun ProjectBApp(
 
     // Ngoài cùng là Column chứ không phải Scaffold: mỗi màn hình có Scaffold riêng, lồng nhau sẽ chừa thanh hệ thống hai lần.
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        NavHost(navController, startDestination = Routes.SETTINGS, modifier = Modifier.weight(1f)) {
-            composable(Routes.SETTINGS) { HomeScreen(setupStep, loaded, shortcuts.size, mediaCount, actions, open) }
+        NavHost(
+            navController = navController,
+            startDestination = Routes.SETTINGS,
+            modifier = Modifier.weight(1f),
+            enterTransition = {
+                val fromTab = bottomTabIndex(initialState.destination.route)
+                val toTab = bottomTabIndex(targetState.destination.route)
+                val forward = if (fromTab != null && toTab != null) toTab >= fromTab else true
+                val spec = tween<androidx.compose.ui.unit.IntOffset>(NAV_SLIDE_MS, easing = FastOutSlowInEasing)
+                slideInHorizontally(spec) { if (forward) it else -it } + fadeIn(tween(NAV_FADE_IN_MS))
+            },
+            exitTransition = {
+                val fromTab = bottomTabIndex(initialState.destination.route)
+                val toTab = bottomTabIndex(targetState.destination.route)
+                val forward = if (fromTab != null && toTab != null) toTab >= fromTab else true
+                val spec = tween<androidx.compose.ui.unit.IntOffset>(NAV_SLIDE_MS, easing = FastOutSlowInEasing)
+                slideOutHorizontally(spec) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(NAV_FADE_OUT_MS))
+            },
+            popEnterTransition = {
+                val fromTab = bottomTabIndex(initialState.destination.route)
+                val toTab = bottomTabIndex(targetState.destination.route)
+                // Chuyển về tab Cài đặt dùng popBackStack nên vẫn xét thứ tự tab để trượt đúng chiều vật lý.
+                val forward = if (fromTab != null && toTab != null) toTab >= fromTab else false
+                val spec = tween<androidx.compose.ui.unit.IntOffset>(NAV_SLIDE_MS, easing = FastOutSlowInEasing)
+                val offset: (Int) -> Int = if (fromTab != null && toTab != null) {
+                    { if (forward) it else -it }
+                } else {
+                    { -it / 4 }
+                }
+                slideInHorizontally(spec, offset) + fadeIn(tween(NAV_FADE_IN_MS))
+            },
+            popExitTransition = {
+                val fromTab = bottomTabIndex(initialState.destination.route)
+                val toTab = bottomTabIndex(targetState.destination.route)
+                val forward = if (fromTab != null && toTab != null) toTab >= fromTab else false
+                val spec = tween<androidx.compose.ui.unit.IntOffset>(NAV_SLIDE_MS, easing = FastOutSlowInEasing)
+                val offset: (Int) -> Int = if (fromTab != null && toTab != null) {
+                    { if (forward) -it / 3 else it / 3 }
+                } else {
+                    { it }
+                }
+                slideOutHorizontally(spec, offset) + fadeOut(tween(NAV_FADE_OUT_MS))
+            },
+        ) {
+            composable(Routes.SETTINGS) {
+                HomeScreen(
+                    setupStep = setupStep,
+                    settings = loaded,
+                    shortcutCount = shortcuts.size,
+                    mediaCount = mediaCount,
+                    actions = actions,
+                    navigate = open,
+                    onSelectAppThemeMode = { mode -> editor.update { it.copy(appThemeMode = mode) } },
+                )
+            }
             composable(Routes.STORE) {
                 loaded?.let { settings ->
                     StoreScreen(
@@ -220,6 +278,17 @@ fun ProjectBApp(
             }
         }
     }
+}
+
+private const val NAV_SLIDE_MS = 220
+private const val NAV_FADE_IN_MS = 160
+private const val NAV_FADE_OUT_MS = 120
+
+private fun bottomTabIndex(route: String?): Int? = when (route) {
+    Routes.STORE -> 0
+    Routes.THEMES -> 1
+    Routes.SETTINGS -> 2
+    else -> null
 }
 
 /** Thanh điều hướng đáy tối giản: không đường kẻ, không hộp pill — tab đang chọn chỉ đổi sang màu `primary`. */

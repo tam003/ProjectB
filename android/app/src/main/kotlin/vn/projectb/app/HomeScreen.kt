@@ -15,13 +15,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +37,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import vn.projectb.data.AppThemeMode
 import vn.projectb.data.KeyboardSettings
 
 @Composable
@@ -40,7 +48,10 @@ fun HomeScreen(
     mediaCount: Int,
     actions: AppActions,
     navigate: (String) -> Unit,
+    onSelectAppThemeMode: (AppThemeMode) -> Unit = {},
 ) {
+    var showAppThemeDialog by rememberSaveable { mutableStateOf(false) }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -94,12 +105,71 @@ fun HomeScreen(
             item { SectionHeader("Khác") }
             item {
                 SettingsGroup {
+                    if (settings != null) {
+                        SettingsRow(
+                            icon = AppIcons.themes,
+                            title = "Giao diện ứng dụng",
+                            summary = SettingsSummaries.appThemeMode(settings.appThemeMode),
+                        ) { showAppThemeDialog = true }
+                    }
                     SettingsRow(AppIcons.about, "Giới thiệu và giấy phép", null) { navigate(Routes.ABOUT) }
                 }
             }
             item { Spacer(Modifier.height(4.dp)) }
         }
     }
+
+    if (showAppThemeDialog && settings != null) {
+        AppThemeModeDialog(
+            current = settings.appThemeMode,
+            onSelect = { mode ->
+                onSelectAppThemeMode(mode)
+                showAppThemeDialog = false
+            },
+            onDismiss = { showAppThemeDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun AppThemeModeDialog(
+    current: AppThemeMode,
+    onSelect: (AppThemeMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = ProjectBCornerShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("Giao diện ứng dụng", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                AppThemeMode.entries.forEach { mode ->
+                    val selected = mode == current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(ProjectBCornerShape)
+                            .selectable(selected = selected, role = Role.RadioButton) { onSelect(mode) }
+                            .padding(horizontal = 8.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ProjectBRadioDot(selected = selected)
+                        Text(
+                            text = SettingsSummaries.appThemeMode(mode),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss, shape = ProjectBCornerShape) { Text("Đóng") }
+        },
+    )
 }
 
 @Composable

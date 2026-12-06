@@ -6,6 +6,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.widget.FrameLayout
@@ -13,9 +14,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +37,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,19 +68,22 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.ByteArrayOutputStream
@@ -98,20 +114,26 @@ import vn.projectb.data.ThemeKeySpec
 import vn.projectb.data.ThemeRepository
 import vn.projectb.data.ThemeSlot
 import vn.projectb.data.ThemeSpec
+import vn.projectb.keyboard.input.Graphemes
 import vn.projectb.keyboard.input.ShiftState
-import vn.projectb.keyboard.layout.KeyBounds
+import vn.projectb.keyboard.layout.KeyCode
+import vn.projectb.keyboard.layout.KeySpec
 import vn.projectb.keyboard.layout.LayoutChooser
 import vn.projectb.keyboard.layout.LayoutRepository
 import vn.projectb.keyboard.layout.Page
-import vn.projectb.keyboard.layout.PopupLayout
+import vn.projectb.keyboard.sound.KeySoundKind
+import vn.projectb.keyboard.sound.KeySoundPlayer
 import vn.projectb.keyboard.theme.FontCatalog
 import vn.projectb.keyboard.theme.ResolvedKeyboardTheme
 import vn.projectb.keyboard.theme.StackBlur
 import vn.projectb.keyboard.theme.ThemeResolver
+import vn.projectb.keyboard.view.EffectOverlayView
 import vn.projectb.keyboard.view.KeyboardView
 import vn.projectb.keyboard.view.PopupOverlayView
+import vn.projectb.vietnamese.VietnameseEngine
 
 private const val TAG = "ThemeEditorScreen"
+private const val MAX_PREVIEW_CHARS = 120
 
 // Dọn file ảnh nháp trên IO độc lập để không bị huỷ dở khi màn hình đóng và huỷ rememberCoroutineScope.
 private val tempFileCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -122,16 +144,15 @@ private fun deleteTempFileAsync(path: String) {
     }
 }
 
-private enum class PreviewMode(val label: String) {
-    ALPHABET("Chữ"),
-    SYMBOLS("Ký hiệu"),
-    POPUP("Popup"),
-}
+private fun trimPreviewText(text: String): String =
+    if (text.length <= MAX_PREVIEW_CHARS) text else text.takeLast(MAX_PREVIEW_CHARS)
 
-private val PreviewModeSaver = Saver<PreviewMode, String>(
-    save = { it.name },
-    restore = { name -> PreviewMode.entries.firstOrNull { it.name == name } ?: PreviewMode.ALPHABET },
-)
+private fun dropLastPreviewWord(text: String): String {
+    var end = text.length
+    while (end > 0 && text[end - 1].isWhitespace()) end--
+    while (end > 0 && !text[end - 1].isWhitespace()) end--
+    return text.substring(0, end)
+}
 
 private data class ColorTarget(
     val title: String,
@@ -318,7 +339,29 @@ private fun ThemeEditorContent(
     var previewRawBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewBlurredBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var tabIndex by rememberSaveable(editId, fromId) { mutableIntStateOf(0) }
-    var previewMode by rememberSaveable(editId, fromId, stateSaver = PreviewModeSaver) { mutableStateOf(PreviewMode.ALPHABET) }
+    var committedPreview by rememberSaveable(editId, fromId) { mutableStateOf("") }
+    var composingPreview by remember(editId, fromId) { mutableStateOf("") }
+    var previewPageName by rememberSaveable(editId, fromId) { mutableStateOf(Page.ALPHABET.name) }
+    val previewPage = Page.entries.firstOrNull { it.name == previewPageName } ?: Page.ALPHABET
+    var previewVietnamese by rememberSaveable(editId, fromId, settings.vietnameseEnabled) {
+        mutableStateOf(settings.vietnameseEnabled)
+    }
+    val previewEngine = remember(editId, fromId) { VietnameseEngine(settings.toEngineConfig()) }
+    LaunchedEffect(settings.inputMethod, settings.newToneStyle, settings.restoreInvalid, settings.telexWAsU, settings.telexBrackets) {
+        previewEngine.config = settings.toEngineConfig()
+    }
+    val previewShift = remember(editId, fromId) { ShiftState() }
+    var previewShiftMode by remember(editId, fromId) { mutableStateOf(ShiftState.Mode.OFF) }
+    val soundPlayer = remember(context.applicationContext) { KeySoundPlayer(context.applicationContext) }
+    DisposableEffect(soundPlayer) {
+        onDispose { soundPlayer.release() }
+    }
+    val draftSoundPack = SoundPack.fromId(draft.soundPack)
+    LaunchedEffect(draftSoundPack, settings.soundEnabled) {
+        if (settings.soundEnabled && draftSoundPack != SoundPack.SYSTEM) {
+            soundPlayer.preload(draftSoundPack)
+        }
+    }
     var colorTarget by remember { mutableStateOf<ColorTarget?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -458,20 +501,130 @@ private fun ThemeEditorContent(
     ) { padding ->
         // consumeWindowInsets + imePadding giúp ô nhập tên ở tab Chung không bị bàn phím che khi mở.
         Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-            // Khung xem trước ghim cố định trên cùng: dùng chính KeyboardView + PopupOverlayView thật.
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PreviewMode.entries.forEach { mode ->
-                    CleanChip(
-                        label = mode.label,
-                        selected = previewMode == mode,
-                        onClick = { previewMode = mode },
-                    )
+            // Khung xem trước ghim cố định trên cùng: hiển thị kết quả gõ thử trực tiếp từ KeyboardView + Effect/Popup overlay thật.
+            fun commitPreviewComposing() {
+                if (composingPreview.isNotEmpty()) {
+                    committedPreview = trimPreviewText(committedPreview + previewEngine.finishWord())
+                    composingPreview = ""
                 }
             }
-            EditorKeyboardPreview(settings, resolvedPreview, previewBlurredBitmap, previewMode)
+
+            fun playPreviewSound(kind: KeySoundKind) {
+                soundPlayer.play(draftSoundPack, kind, settings.soundVolume, settings.soundEnabled)
+            }
+
+            val previewListener = object : KeyboardView.Listener {
+                override fun onKey(key: KeySpec) {
+                    when (key.code) {
+                        KeyCode.CHAR -> {
+                            val raw = key.label.orEmpty()
+                            if (raw.isEmpty()) return
+                            val typed = if (previewShift.isUpper) raw.uppercase(Locale.ROOT) else raw
+                            playPreviewSound(KeySoundKind.STANDARD)
+                            if (previewVietnamese && typed.length == 1 && previewEngine.accepts(typed[0])) {
+                                composingPreview = previewEngine.type(typed[0])
+                            } else {
+                                commitPreviewComposing()
+                                committedPreview = trimPreviewText(committedPreview + typed)
+                            }
+                            previewShift.onCharacterTyped()
+                            previewShiftMode = previewShift.mode
+                        }
+                        KeyCode.SHIFT -> {
+                            playPreviewSound(KeySoundKind.STANDARD)
+                            previewShift.onShiftTap(SystemClock.uptimeMillis())
+                            previewShiftMode = previewShift.mode
+                        }
+                        KeyCode.BACKSPACE -> {
+                            playPreviewSound(KeySoundKind.DELETE)
+                            if (composingPreview.isNotEmpty()) {
+                                composingPreview = previewEngine.backspace()
+                            } else if (committedPreview.isNotEmpty()) {
+                                val count = Graphemes.lastLength(committedPreview).coerceAtLeast(1)
+                                committedPreview = committedPreview.dropLast(count)
+                            }
+                        }
+                        KeyCode.SPACE -> {
+                            playPreviewSound(KeySoundKind.SPACE)
+                            commitPreviewComposing()
+                            committedPreview = trimPreviewText("$committedPreview ")
+                        }
+                        KeyCode.ENTER -> {
+                            playPreviewSound(KeySoundKind.ENTER)
+                            commitPreviewComposing()
+                            committedPreview = trimPreviewText("$committedPreview ↵ ")
+                        }
+                        KeyCode.SYMBOLS -> {
+                            playPreviewSound(KeySoundKind.STANDARD)
+                            commitPreviewComposing()
+                            previewPageName = Page.SYMBOLS.name
+                        }
+                        KeyCode.SYMBOLS_SHIFT -> {
+                            playPreviewSound(KeySoundKind.STANDARD)
+                            previewPageName = Page.SYMBOLS_SHIFT.name
+                        }
+                        KeyCode.ALPHABET -> {
+                            playPreviewSound(KeySoundKind.STANDARD)
+                            previewPageName = Page.ALPHABET.name
+                        }
+                        KeyCode.LANGUAGE -> {
+                            playPreviewSound(KeySoundKind.STANDARD)
+                            commitPreviewComposing()
+                            previewVietnamese = !previewVietnamese
+                        }
+                        else -> Unit
+                    }
+                }
+
+                override fun onKeyLongPress(key: KeySpec): Boolean {
+                    if (key.code == KeyCode.SHIFT) {
+                        previewShift.lock()
+                        previewShiftMode = previewShift.mode
+                        return true
+                    }
+                    return false
+                }
+
+                override fun onPopupCharacter(key: KeySpec, text: String) {
+                    playPreviewSound(KeySoundKind.STANDARD)
+                    commitPreviewComposing()
+                    committedPreview = trimPreviewText(committedPreview + text)
+                    previewShift.onCharacterTyped()
+                    previewShiftMode = previewShift.mode
+                }
+
+                override fun onCursorSwipe(steps: Int) = Unit
+
+                override fun onDeleteWordSwipe() {
+                    playPreviewSound(KeySoundKind.DELETE)
+                    if (composingPreview.isNotEmpty()) {
+                        previewEngine.reset()
+                        composingPreview = ""
+                    } else if (committedPreview.isNotEmpty()) {
+                        committedPreview = dropLastPreviewWord(committedPreview)
+                    }
+                }
+            }
+
+            PreviewResultBar(
+                committed = committedPreview,
+                composing = composingPreview,
+                theme = resolvedPreview,
+                onClear = {
+                    previewEngine.reset()
+                    committedPreview = ""
+                    composingPreview = ""
+                },
+            )
+            EditorKeyboardPreview(
+                settings = settings,
+                theme = resolvedPreview,
+                previewBitmap = previewBlurredBitmap,
+                page = previewPage,
+                shiftMode = previewShiftMode,
+                vietnameseActive = previewVietnamese,
+                listener = previewListener,
+            )
 
             val tabs = listOf("Nền", "Phím", "Chữ & Font", "Chung")
             CleanTabBar(
@@ -483,42 +636,55 @@ private fun ThemeEditorContent(
 
             val hasBackgroundImage = previewRawBitmap != null ||
                 (draft.background.animatedImage && (tempBgPath != null || originalBgFile?.isFile == true))
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-                when (tabIndex) {
-                    0 -> BackgroundTab(
-                        spec = draft,
-                        hasImage = hasBackgroundImage,
-                        onUpdate = ::updateDraft,
-                        onPickImage = {
-                            try {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            } catch (_: ActivityNotFoundException) {
-                                scope.launch { snackbar.showSnackbar("Thiết bị không có trình chọn ảnh") }
-                            }
-                        },
-                        onRecrop = {
-                            previewRawBitmap?.takeUnless { it.isRecycled }?.let { raw ->
-                                val copy = raw.copy(Bitmap.Config.ARGB_8888, false)
-                                if (copy != null) {
-                                    cropBitmap = copy
+            AnimatedContent(
+                targetState = tabIndex,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val forward = targetState >= initialState
+                    val slideSpec = tween<IntOffset>(220, easing = FastOutSlowInEasing)
+                    (slideInHorizontally(slideSpec) { if (forward) it else -it } + fadeIn(tween(160)))
+                        .togetherWith(slideOutHorizontally(slideSpec) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(120)))
+                        .using(SizeTransform(clip = true))
+                },
+                label = "editorTabSlide",
+            ) { activeTab ->
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                    when (activeTab) {
+                        0 -> BackgroundTab(
+                            spec = draft,
+                            hasImage = hasBackgroundImage,
+                            onUpdate = ::updateDraft,
+                            onPickImage = {
+                                try {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                } catch (_: ActivityNotFoundException) {
+                                    scope.launch { snackbar.showSnackbar("Thiết bị không có trình chọn ảnh") }
                                 }
-                            }
-                        },
-                        onPickColor = { colorTarget = it },
-                    )
-                    1 -> KeyStyleTab(spec = draft, onUpdate = ::updateDraft, onPickColor = { colorTarget = it })
-                    2 -> TextFontTab(spec = draft, onUpdate = ::updateDraft, onPickColor = { colorTarget = it })
-                    3 -> GeneralTab(
-                        spec = draft,
-                        canReset = editingExisting,
-                        onUpdate = ::updateDraft,
-                        onReset = {
-                            val pathToDelete = tempBgPath
-                            draftJson = originalSpec.encodeRaw()
-                            tempBgPath = null
-                            if (pathToDelete != null) deleteTempFileAsync(pathToDelete)
-                        },
-                    )
+                            },
+                            onRecrop = {
+                                previewRawBitmap?.takeUnless { it.isRecycled }?.let { raw ->
+                                    val copy = raw.copy(Bitmap.Config.ARGB_8888, false)
+                                    if (copy != null) {
+                                        cropBitmap = copy
+                                    }
+                                }
+                            },
+                            onPickColor = { colorTarget = it },
+                        )
+                        1 -> KeyStyleTab(spec = draft, onUpdate = ::updateDraft, onPickColor = { colorTarget = it })
+                        2 -> TextFontTab(spec = draft, onUpdate = ::updateDraft, onPickColor = { colorTarget = it })
+                        3 -> GeneralTab(
+                            spec = draft,
+                            canReset = editingExisting,
+                            onUpdate = ::updateDraft,
+                            onReset = {
+                                val pathToDelete = tempBgPath
+                                draftJson = originalSpec.encodeRaw()
+                                tempBgPath = null
+                                if (pathToDelete != null) deleteTempFileAsync(pathToDelete)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -657,7 +823,85 @@ private fun ThemeEditorContent(
     }
 }
 
-private class PreviewViews(val keyboard: KeyboardView, val overlay: PopupOverlayView)
+private class PreviewViews(
+    val keyboard: KeyboardView,
+    val effectOverlay: EffectOverlayView,
+    val popupOverlay: PopupOverlayView,
+) {
+    var delegate: KeyboardView.Listener? = null
+}
+
+@Composable
+private fun PreviewResultBar(
+    committed: String,
+    composing: String,
+    theme: ResolvedKeyboardTheme,
+    onClear: () -> Unit,
+) {
+    val barBg = Color(ThemeColor.blendOver(theme.topBarBg, theme.background.color))
+    val barText = Color(theme.topBarText)
+    val dividerColor = Color(theme.divider)
+    val fullText = committed + composing
+    val scroll = rememberScrollState()
+    LaunchedEffect(fullText) {
+        scroll.scrollTo(scroll.maxValue)
+    }
+
+    Column(Modifier.fillMaxWidth().background(barBg)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(scroll),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (fullText.isEmpty()) {
+                    Text(
+                        text = "Chạm phím bên dưới để thử…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = barText.copy(alpha = 0.58f),
+                        maxLines = 1,
+                    )
+                } else {
+                    Text(
+                        text = buildAnnotatedString {
+                            append(committed)
+                            if (composing.isNotEmpty()) {
+                                withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) {
+                                    append(composing)
+                                }
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = barText,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (fullText.isNotEmpty()) {
+                IconButton(
+                    onClick = onClear,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        painter = AppIcons.close,
+                        contentDescription = "Xoá chữ thử",
+                        tint = barText.copy(alpha = 0.72f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(dividerColor.copy(alpha = 0.65f)))
+    }
+}
 
 @SuppressLint("ClickableViewAccessibility")
 @Composable
@@ -665,74 +909,102 @@ private fun EditorKeyboardPreview(
     settings: KeyboardSettings,
     theme: ResolvedKeyboardTheme,
     previewBitmap: Bitmap?,
-    mode: PreviewMode,
+    page: Page,
+    shiftMode: ShiftState.Mode,
+    vietnameseActive: Boolean,
+    listener: KeyboardView.Listener,
 ) {
     val context = LocalContext.current
     val layouts = remember(context) { LayoutRepository(context.assets) }
-    val page = if (mode == PreviewMode.SYMBOLS) Page.SYMBOLS else Page.ALPHABET
     val layout = remember(layouts, page, settings.numberRowShown) {
         layouts.get(LayoutChooser.layoutName(page, settings.numberRowShown))
     }
-    var previewWidthPx by remember { mutableIntStateOf(0) }
+    val latestListener by rememberUpdatedState(listener)
 
     AndroidView(
         factory = { ctx ->
             val kb = KeyboardView(ctx).apply {
                 reserveNavigationInset = false
                 drawOwnBackground = true
-                setOnTouchListener { _, _ -> true }
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
-            val overlay = PopupOverlayView(ctx).apply {
+            val effectOverlay = EffectOverlayView(ctx).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+            val popupOverlay = PopupOverlayView(ctx).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+            val views = PreviewViews(kb, effectOverlay, popupOverlay)
+            kb.popupOverlay = popupOverlay
+            kb.effectOverlay = effectOverlay
+            kb.listener = object : KeyboardView.Listener {
+                override fun onKey(key: KeySpec) {
+                    views.delegate?.onKey(key)
+                }
+
+                override fun onKeyLongPress(key: KeySpec): Boolean =
+                    views.delegate?.onKeyLongPress(key) ?: false
+
+                override fun onPopupCharacter(key: KeySpec, text: String) {
+                    views.delegate?.onPopupCharacter(key, text)
+                }
+
+                override fun onCursorSwipe(steps: Int) {
+                    views.delegate?.onCursorSwipe(steps)
+                }
+
+                override fun onDeleteWordSwipe() {
+                    views.delegate?.onDeleteWordSwipe()
+                }
             }
             FrameLayout(ctx).apply {
-                tag = PreviewViews(kb, overlay)
+                tag = views
                 addView(kb, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-                addView(overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                addView(effectOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                addView(popupOverlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             }
         },
         update = { frame ->
             val views = frame.tag as PreviewViews
+            views.delegate = latestListener
+            val spaceLabel = if (vietnameseActive) {
+                "Tiếng Việt · ${SettingsSummaries.methodName(settings.inputMethod)}"
+            } else {
+                "English"
+            }
             views.keyboard.setState(
                 KeyboardView.State(
                     layout = layout,
-                    uppercase = false,
-                    shiftMode = ShiftState.Mode.OFF,
-                    spaceLabel = "Tiếng Việt · ${SettingsSummaries.methodName(settings.inputMethod)}",
+                    uppercase = shiftMode != ShiftState.Mode.OFF,
+                    shiftMode = shiftMode,
+                    spaceLabel = spaceLabel,
                     enterLabel = "↵",
                     showHints = settings.showKeyHints,
                 ),
             )
+            views.keyboard.keyPreviewEnabled = settings.keyPopupEnabled
+            views.keyboard.longPressMs = settings.longPressMs.toLong()
+            views.keyboard.haptics.enabled = settings.hapticsEnabled
             views.keyboard.setAppearance(KeyboardView.Appearance.from(settings))
             views.keyboard.setTheme(theme, previewBitmap = previewBitmap)
-            views.overlay.setTheme(theme)
-            if (mode == PreviewMode.POPUP) {
-                val d = frame.resources.displayMetrics.density
-                val sampleW = (previewWidthPx.takeIf { it > 0 } ?: frame.width.takeIf { it > 0 } ?: (360 * d).toInt()).toFloat()
-                val cellW = 44f * d
-                val popupLayout = PopupLayout(
-                    labels = listOf("á", "à", "ả", "ã", "ạ"),
-                    key = KeyBounds(sampleW * 0.15f, 80f * d, sampleW * 0.15f + cellW, 130f * d),
-                    cellWidth = cellW,
-                    cellHeight = 46f * d,
-                    areaWidth = sampleW,
-                    minTop = 4f * d,
-                )
-                views.overlay.show(popupLayout, 0f, 0f, selected = 0)
-            } else {
-                views.overlay.hide()
-            }
+            views.effectOverlay.setTheme(theme)
+            views.effectOverlay.setEffect(theme.effect)
+            views.popupOverlay.setTheme(theme)
         },
         onRelease = { frame ->
             val views = frame.tag as PreviewViews
-            views.overlay.hide()
+            views.delegate = null
+            views.keyboard.listener = null
+            views.keyboard.popupOverlay = null
+            views.keyboard.effectOverlay = null
+            views.popupOverlay.hide()
+            views.effectOverlay.clearEffects()
+            views.effectOverlay.hideKeyPreview()
             // Gỡ tham chiếu previewBitmap khi view rời cây Compose để giải phóng bộ nhớ ảnh nền tạm.
             views.keyboard.setTheme(ResolvedKeyboardTheme.default(frame.context), previewBitmap = null)
         },
         modifier = Modifier
             .fillMaxWidth()
-            .onSizeChanged { previewWidthPx = it.width }
             .semantics { contentDescription = "Xem trước chủ đề bàn phím" },
     )
 }

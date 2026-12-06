@@ -6,6 +6,8 @@ import vn.projectb.vietnamese.InputMethod
 
 enum class ThemeSlot { LIGHT, DARK }
 
+enum class AppThemeMode { SYSTEM, LIGHT, DARK }
+
 data class KeyboardSettings(
     val vietnameseEnabled: Boolean = true,
     val inputMethod: InputMethod = InputMethod.TELEX,
@@ -42,6 +44,7 @@ data class KeyboardSettings(
     val soundVolume: Int = DEFAULT_SOUND_VOLUME,
     val serverBaseUrl: String = KeyboardApiClient.DEFAULT_BASE_URL,
     val wifiOnlyDownload: Boolean = false,
+    val appThemeMode: AppThemeMode = AppThemeMode.SYSTEM,
 ) {
     fun toEngineConfig() = EngineConfig(
         method = inputMethod,

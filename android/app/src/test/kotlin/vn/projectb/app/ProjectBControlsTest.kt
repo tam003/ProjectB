@@ -74,8 +74,10 @@ class ProjectBControlsTest {
 
         assertEquals(Color(0xFFFFFFFF), lightBg)
         assertEquals(Color(0xFFF6F7F9), lightGroup)
+        assertEquals(Color(0xFF0F62FE), lightPrimary)
         assertEquals(Color(0xFF0B0C0E), darkBg)
         assertEquals(Color(0xFF13151A), darkGroup)
+        assertEquals(Color(0xFF4D94FF), darkPrimary)
         assertTrue(ThemeColor.contrastRatio(lightPrimary.toArgb(), lightBg.toArgb()) >= 4.5)
         assertTrue(ThemeColor.contrastRatio(darkPrimary.toArgb(), darkBg.toArgb()) >= 4.5)
         assertTrue(ThemeColor.contrastRatio(darkOnPrimary.toArgb(), darkPrimary.toArgb()) >= 4.5)

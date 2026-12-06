@@ -1,6 +1,7 @@
 package vn.projectb.app
 
 import kotlin.math.roundToLong
+import vn.projectb.data.AppThemeMode
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.MediaImporter
 import vn.projectb.data.OneHanded
@@ -100,6 +101,12 @@ internal object SettingsSummaries {
         InputMethod.TELEX -> "Telex"
         InputMethod.VNI -> "VNI"
         InputMethod.VIQR -> "VIQR"
+    }
+
+    fun appThemeMode(mode: AppThemeMode): String = when (mode) {
+        AppThemeMode.SYSTEM -> "Theo hệ thống"
+        AppThemeMode.LIGHT -> "Sáng"
+        AppThemeMode.DARK -> "Tối"
     }
 
     private fun onOff(on: Boolean) = if (on) "bật" else "tắt"

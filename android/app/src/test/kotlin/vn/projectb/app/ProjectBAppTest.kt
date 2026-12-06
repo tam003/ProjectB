@@ -16,6 +16,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -63,6 +64,7 @@ import org.robolectric.annotation.Config
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
+import vn.projectb.data.AppThemeMode
 import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.DownloadScheduler
 import vn.projectb.data.KbThemeArchive
@@ -322,10 +324,20 @@ class ProjectBAppTest {
         compose.onNodeWithContentDescription("Tạo chủ đề mới").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Tạo chủ đề").fetchSemanticsNodes().isNotEmpty() }
 
-        // Kiểm tra chuyển đổi các chế độ xem trước và 4 tab chỉnh sửa.
-        compose.onNodeWithText("Ký hiệu").performClick()
-        compose.onNodeWithText("Popup").performClick()
-        compose.onNodeWithText("Chữ").performClick()
+        // Kiểm tra khung xem trước tương tác trực tiếp (không còn hàng nút Chữ / Ký hiệu / Popup) và 4 tab chỉnh sửa.
+        assertTrue(compose.onAllNodesWithText("Chữ").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Ký hiệu").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Popup").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Chạm phím bên dưới để thử…").assertExists()
+        compose.onNodeWithContentDescription("Xem trước chủ đề bàn phím").performTouchInput {
+            click(Offset(width * 0.15f, height * 0.15f))
+        }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Xoá chữ thử").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithContentDescription("Xoá chữ thử").performClick()
+        compose.onNodeWithText("Chạm phím bên dưới để thử…").assertExists()
+
         compose.onNodeWithText("Phím").performClick()
         compose.onNodeWithText("Độ mờ đục phím").assertExists()
         compose.onNodeWithText("Chữ & Font").performClick()
@@ -469,7 +481,7 @@ class ProjectBAppTest {
     }
 
     @Test
-    fun themeEditorPreservesNameTabAndPreviewModeAcrossStateRestoration() {
+    fun themeEditorPreservesNameTabAndTypedPreviewAcrossStateRestoration() {
         val restoration = StateRestorationTester(compose)
         val repository = SettingsRepository.get(context)
         val userData = UserData.get(context)
@@ -488,7 +500,11 @@ class ProjectBAppTest {
             }
         }
 
-        compose.onNodeWithText("Ký hiệu").performClick()
+        // Gõ một phím chữ rồi phím cách để chốt văn bản vào committedPreview (được lưu qua khôi phục trạng thái).
+        compose.onNodeWithContentDescription("Xem trước chủ đề bàn phím").performTouchInput {
+            click(Offset(width * 0.15f, height * 0.15f))
+            click(Offset(width * 0.50f, height * 0.88f))
+        }
         compose.onNodeWithText("Chung").performClick()
         compose.onNode(hasSetTextAction()).performTextClearance()
         compose.onNode(hasSetTextAction()).performTextInput("Chủ đề đã xoay")
@@ -496,10 +512,31 @@ class ProjectBAppTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.waitForIdle()
 
-        compose.onNodeWithText("Ký hiệu").assertIsSelected()
+        compose.onNodeWithText("Chung").assertIsSelected()
+        compose.onNodeWithContentDescription("Xoá chữ thử").assertExists()
         compose.onNodeWithText("Chủ đề đã xoay").assertExists()
         compose.onNodeWithContentDescription("Đóng").performClick()
         compose.onNodeWithText("Bỏ thay đổi?").assertExists()
+    }
+
+    @Test
+    fun homeAppThemeModeDialogPersistsSelection() {
+        show()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Bố cục bàn phím").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("Giao diện ứng dụng"))
+        compose.onNodeWithText("Theo hệ thống").assertExists()
+        compose.onNodeWithText("Giao diện ứng dụng").performClick()
+        compose.onNodeWithText("Tối").performClick()
+        compose.waitUntil(5_000) {
+            latestSettings.appThemeMode == AppThemeMode.DARK &&
+                compose.onAllNodesWithText("Tối").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Giao diện ứng dụng").performClick()
+        compose.onNodeWithText("Sáng").performClick()
+        compose.waitUntil(5_000) {
+            latestSettings.appThemeMode == AppThemeMode.LIGHT &&
+                compose.onAllNodesWithText("Sáng").fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

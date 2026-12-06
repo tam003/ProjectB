@@ -2,6 +2,15 @@ package vn.projectb.app
 
 import android.util.Log
 import android.widget.ImageView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -219,89 +228,102 @@ fun StoreScreen(
                 onSelect = { selectedTab = StoreTab.entries[it] },
             )
 
-            when (selectedTab) {
-                StoreTab.THEMES -> StoreThemesTab(
-                    state = currentThemesState,
-                    baseUrl = settings.serverBaseUrl,
-                    previewCache = previewCache,
-                    onRetry = { themeReloadTick++ },
-                    onDownloadTheme = { theme ->
-                        try {
-                            downloadScheduler.enqueueTheme(
-                                slug = theme.slug,
-                                packageUrl = theme.packageUrl,
-                                sha256 = theme.packageSha256,
-                                baseUrl = settings.serverBaseUrl,
-                                wifiOnly = settings.wifiOnlyDownload,
-                            )
-                            showStatus("Đã xếp hàng tải chủ đề «${theme.name}»")
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Không xếp hàng tải được chủ đề ${theme.slug}", e)
-                            showStatus("Không xếp hàng tải được chủ đề")
-                        }
-                    },
-                )
-
-                StoreTab.PACKS -> StorePacksTab(
-                    selectedKind = packKind,
-                    onSelectKind = { packKind = it },
-                    state = currentPacksState,
-                    baseUrl = settings.serverBaseUrl,
-                    previewCache = previewCache,
-                    onRetry = { packReloadTick++ },
-                    onOpenPack = { activePackSummary = it },
-                )
-
-                StoreTab.GIFS -> StoreGifsTab(
-                    queryInput = gifQueryInput,
-                    onQueryChange = { gifQueryInput = it },
-                    onSearch = {
-                        submittedGifQuery = gifQueryInput.trim()
-                        gifReloadTick++
-                    },
-                    state = currentGifsState,
-                    baseUrl = settings.serverBaseUrl,
-                    previewCache = previewCache,
-                    onRetry = { gifReloadTick++ },
-                    onBookmarkGif = { gif, provider ->
-                        scope.launch {
+            AnimatedContent(
+                targetState = selectedTab,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val slideSpec = tween<androidx.compose.ui.unit.IntOffset>(220, easing = FastOutSlowInEasing)
+                    (slideInHorizontally(slideSpec) { if (forward) it else -it } + fadeIn(tween(160)))
+                        .togetherWith(slideOutHorizontally(slideSpec) { if (forward) -it / 3 else it / 3 } + fadeOut(tween(120)))
+                        .using(SizeTransform(clip = true))
+                },
+                label = "storeTabSlide",
+            ) { tab ->
+                when (tab) {
+                    StoreTab.THEMES -> StoreThemesTab(
+                        state = currentThemesState,
+                        baseUrl = settings.serverBaseUrl,
+                        previewCache = previewCache,
+                        onRetry = { themeReloadTick++ },
+                        onDownloadTheme = { theme ->
                             try {
-                                val source = if (provider.equals("klipy", ignoreCase = true)) {
-                                    MediaSource.KLIPY
-                                } else {
-                                    MediaSource.GIPHY
-                                }
-                                val id = userData.media.upsertOnlineBookmark(
-                                    MediaItem(
-                                        kind = MediaKind.GIF,
-                                        source = source,
-                                        localPath = null,
-                                        mime = gif.mime.ifBlank { "image/gif" },
-                                        width = gif.width,
-                                        height = gif.height,
-                                        sizeBytes = gif.sizeBytes,
-                                        sha256 = null,
-                                        addedAt = System.currentTimeMillis(),
-                                        name = gif.title,
-                                        remoteId = gif.remoteId,
-                                        previewUrl = gif.previewUrl,
-                                        fullUrl = gif.fullUrl,
-                                    ),
+                                downloadScheduler.enqueueTheme(
+                                    slug = theme.slug,
+                                    packageUrl = theme.packageUrl,
+                                    sha256 = theme.packageSha256,
+                                    baseUrl = settings.serverBaseUrl,
+                                    wifiOnly = settings.wifiOnlyDownload,
                                 )
-                                if (id > 0L) {
-                                    showStatus("Đã đánh dấu GIF vào kho")
-                                }
+                                showStatus("Đã xếp hàng tải chủ đề «${theme.name}»")
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                Log.w(TAG, "Không đánh dấu được GIF vào kho", e)
-                                showStatus("Không đánh dấu được GIF vào kho")
+                                Log.w(TAG, "Không xếp hàng tải được chủ đề ${theme.slug}", e)
+                                showStatus("Không xếp hàng tải được chủ đề")
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+
+                    StoreTab.PACKS -> StorePacksTab(
+                        selectedKind = packKind,
+                        onSelectKind = { packKind = it },
+                        state = currentPacksState,
+                        baseUrl = settings.serverBaseUrl,
+                        previewCache = previewCache,
+                        onRetry = { packReloadTick++ },
+                        onOpenPack = { activePackSummary = it },
+                    )
+
+                    StoreTab.GIFS -> StoreGifsTab(
+                        queryInput = gifQueryInput,
+                        onQueryChange = { gifQueryInput = it },
+                        onSearch = {
+                            submittedGifQuery = gifQueryInput.trim()
+                            gifReloadTick++
+                        },
+                        state = currentGifsState,
+                        baseUrl = settings.serverBaseUrl,
+                        previewCache = previewCache,
+                        onRetry = { gifReloadTick++ },
+                        onBookmarkGif = { gif, provider ->
+                            scope.launch {
+                                try {
+                                    val source = if (provider.equals("klipy", ignoreCase = true)) {
+                                        MediaSource.KLIPY
+                                    } else {
+                                        MediaSource.GIPHY
+                                    }
+                                    val id = userData.media.upsertOnlineBookmark(
+                                        MediaItem(
+                                            kind = MediaKind.GIF,
+                                            source = source,
+                                            localPath = null,
+                                            mime = gif.mime.ifBlank { "image/gif" },
+                                            width = gif.width,
+                                            height = gif.height,
+                                            sizeBytes = gif.sizeBytes,
+                                            sha256 = null,
+                                            addedAt = System.currentTimeMillis(),
+                                            name = gif.title,
+                                            remoteId = gif.remoteId,
+                                            previewUrl = gif.previewUrl,
+                                            fullUrl = gif.fullUrl,
+                                        ),
+                                    )
+                                    if (id > 0L) {
+                                        showStatus("Đã đánh dấu GIF vào kho")
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Không đánh dấu được GIF vào kho", e)
+                                    showStatus("Không đánh dấu được GIF vào kho")
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
     }

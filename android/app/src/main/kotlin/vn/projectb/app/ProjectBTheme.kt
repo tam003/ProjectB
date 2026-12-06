@@ -55,12 +55,12 @@ private val DarkExtendedColors = ProjectBExtendedColors(
     sliderTrackOff = Color(0xFF272B35),
 )
 
-// Nền sáng trắng thuần (#FFFFFF), không ánh xám nâu; màu nhấn ngọc lục bảo #0B7A64 đạt tương phản ~5.27:1.
+// Nền sáng trắng thuần (#FFFFFF), không ánh xám nâu; màu nhấn xanh dương #0F62FE đạt tương phản ~5.00:1.
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0B7A64),
+    primary = Color(0xFF0F62FE),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE6F4F0),
-    onPrimaryContainer = Color(0xFF074D3F),
+    primaryContainer = Color(0xFFE8F0FE),
+    onPrimaryContainer = Color(0xFF073387),
     secondary = Color(0xFF3E4756),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFF1F3F6),
@@ -87,12 +87,12 @@ private val LightColors = lightColorScheme(
     onErrorContainer = Color(0xFF7F1D1D),
 )
 
-// Nền tối carbon trung tính (#0B0C0E); màu nhấn #2DD4A8 đạt tương phản > 11:1.
+// Nền tối carbon trung tính (#0B0C0E); màu nhấn xanh dương #4D94FF đạt tương phản ~6.56:1.
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF2DD4A8),
-    onPrimary = Color(0xFF041E18),
-    primaryContainer = Color(0xFF112F27),
-    onPrimaryContainer = Color(0xFFA7F3DC),
+    primary = Color(0xFF4D94FF),
+    onPrimary = Color(0xFF04142B),
+    primaryContainer = Color(0xFF102542),
+    onPrimaryContainer = Color(0xFFB8D4FF),
     secondary = Color(0xFFA8B0BD),
     onSecondary = Color(0xFF111318),
     secondaryContainer = Color(0xFF191C23),
