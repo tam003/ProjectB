@@ -17,10 +17,21 @@ enum class KeyShape(val displayName: String) {
     CIRCLE("Tròn mềm"),
     CHAMFER("Vát góc"),
     LEAF("Chiếc lá"),
-    GLASS("Kính nổi"),
+    GLASS("Nền mờ"),
     OUTLINE("Viền rỗng"),
     UNDERLINE("Gạch chân"),
     GHOST("Không khung"),
+    SQUIRCLE("Siêu bo"),
+    CORNER_BRACKET("Khung góc"),
+    DOUBLE_BORDER("Viền đôi"),
+    NEON("Viền Neon"),
+    TYPEWRITER("Đánh chữ"),
+    HEXAGON("Lục giác"),
+    DIAMOND("Kim cương"),
+    ARCH("Vòm cửa"),
+    CLOUD("Đám mây"),
+    CAT_EAR("Tai mèo"),
+    HEART("Trái tim"),
 }
 
 @Serializable

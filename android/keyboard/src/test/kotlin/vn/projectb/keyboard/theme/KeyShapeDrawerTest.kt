@@ -45,8 +45,10 @@ class KeyShapeDrawerTest {
                                 density = 2f,
                             )
                             assertTrue(dy.isFinite(), "dy không hữu hạn cho $shape")
-                            if (shape != KeyShape.KEYCAP_3D) {
-                                assertEquals(0f, dy, "Chỉ KEYCAP_3D mới lệch tâm nhãn ($shape)")
+                            when (shape) {
+                                KeyShape.KEYCAP_3D -> Unit
+                                KeyShape.CAT_EAR -> assertTrue(dy > 0f, "CAT_EAR cần hạ nhẹ tâm nhãn vào thân phím")
+                                else -> assertEquals(0f, dy, "Hình $shape không nên lệch tâm nhãn")
                             }
                         }
                     }

@@ -16,15 +16,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -78,8 +82,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -266,7 +273,7 @@ fun ThemeEditorScreen(
     // Đọc theme.json và tệp nền của chủ đề nguồn trên Dispatchers.IO để không chặn luồng chính lúc mở màn hình.
     val initialPair by produceState<Pair<ThemeSpec, File?>?>(
         initialValue = if (editId == null && fromId == null) {
-            BuiltInThemes.LIGHT_SPEC.copy(name = ThemeSpec.DEFAULT_NAME) to null
+            KeyTemplates.newThemeDraft(BuiltInThemes.LIGHT_SPEC) to null
         } else {
             null
         },
@@ -274,7 +281,7 @@ fun ThemeEditorScreen(
         fromId,
     ) {
         if (editId == null && fromId == null) {
-            value = BuiltInThemes.LIGHT_SPEC.copy(name = ThemeSpec.DEFAULT_NAME) to null
+            value = KeyTemplates.newThemeDraft(BuiltInThemes.LIGHT_SPEC) to null
             return@produceState
         }
         value = withContext(Dispatchers.IO) {
@@ -284,7 +291,7 @@ fun ThemeEditorScreen(
                     val (src, bg) = ThemeResolver.editableSpecFor(context, fromId, systemDark, themeRepo)
                     src.copy(name = "${src.name} (bản sao)".take(ThemeSpec.MAX_NAME_LENGTH)) to bg
                 }
-                else -> BuiltInThemes.LIGHT_SPEC.copy(name = ThemeSpec.DEFAULT_NAME) to null
+                else -> KeyTemplates.newThemeDraft(BuiltInThemes.LIGHT_SPEC) to null
             }
         }
     }
@@ -686,7 +693,12 @@ private fun ThemeEditorContent(
                             },
                             onPickColor = { colorTarget = it },
                         )
-                        1 -> KeyStyleTab(spec = draft, onUpdate = ::updateDraft, onPickColor = { colorTarget = it })
+                        1 -> KeyStyleTab(
+                            spec = draft,
+                            previewBitmap = previewBlurredBitmap,
+                            onUpdate = ::updateDraft,
+                            onPickColor = { colorTarget = it },
+                        )
                         2 -> TextFontTab(spec = draft, onUpdate = ::updateDraft, onPickColor = { colorTarget = it })
                         3 -> GeneralTab(
                             spec = draft,
@@ -752,11 +764,13 @@ private fun ThemeEditorContent(
                     // Đọc lại bản nháp mới nhất từ draftJson để không ghi đè các chỉnh sửa khác thực hiện lúc ghi tệp trên IO.
                     val latestDraft = ThemeSpec.decodeRaw(draftJson) ?: draft
                     updateDraft(
-                        latestDraft.copy(
-                            background = latestDraft.background.copy(
-                                type = ThemeBackgroundType.IMAGE,
-                                imageFile = KbThemeArchive.BACKGROUND_WEBP,
-                                animatedImage = false,
+                        KeyTemplates.applyFrostedDefaultForImage(
+                            latestDraft.copy(
+                                background = latestDraft.background.copy(
+                                    type = ThemeBackgroundType.IMAGE,
+                                    imageFile = KbThemeArchive.BACKGROUND_WEBP,
+                                    animatedImage = false,
+                                ),
                             ),
                         ),
                     )
@@ -801,12 +815,14 @@ private fun ThemeEditorContent(
                         // Đọc lại bản nháp mới nhất từ draftJson để không ghi đè các chỉnh sửa khác thực hiện lúc ghi tệp trên IO.
                         val latestDraft = ThemeSpec.decodeRaw(draftJson) ?: draft
                         updateDraft(
-                            latestDraft.copy(
-                                background = latestDraft.background.copy(
-                                    type = ThemeBackgroundType.IMAGE,
-                                    imageFile = imageFileName,
-                                    animatedImage = true,
-                                    blurRadius = 0,
+                            KeyTemplates.applyFrostedDefaultForImage(
+                                latestDraft.copy(
+                                    background = latestDraft.background.copy(
+                                        type = ThemeBackgroundType.IMAGE,
+                                        imageFile = imageFileName,
+                                        animatedImage = true,
+                                        blurRadius = 0,
+                                    ),
                                 ),
                             ),
                         )
@@ -1116,34 +1132,66 @@ private fun BackgroundTab(
 @Composable
 private fun KeyStyleTab(
     spec: ThemeSpec,
+    previewBitmap: Bitmap?,
     onUpdate: (ThemeSpec) -> Unit,
     onPickColor: (ColorTarget) -> Unit,
 ) {
     val k = spec.key
     val exactTemplate = remember(k) { KeyTemplates.matching(k) }
+    var showAllTemplates by rememberSaveable { mutableStateOf(KeyTemplates.isInExtra(k)) }
+    val tileBgImage = remember(previewBitmap) {
+        previewBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+    }
 
-    SectionHeader("Mẫu phím")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Mẫu phím phổ biến",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        TextButton(onClick = { showAllTemplates = !showAllTemplates }) {
+            Text(
+                text = if (showAllTemplates) "Thu gọn" else "Xem thêm (${KeyTemplates.EXTRA.size})",
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        KeyTemplates.ALL.chunked(4).forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                row.forEach { template ->
-                    // Giữ đánh dấu dòng hình dạng riêng (3D, Vát góc, Kính mờ...) ngay cả sau khi người dùng tinh chỉnh bo góc/độ mờ.
-                    val selected = template == exactTemplate ||
-                        (exactTemplate == null && template.shape != KeyShape.ROUNDED && k.shape == template.shape)
-                    KeyTemplateTile(
-                        template = template,
-                        spec = spec,
-                        selected = selected,
-                        onClick = { onUpdate(template.applyTo(spec)) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+        KeyTemplateGridRows(
+            templates = KeyTemplates.POPULAR,
+            spec = spec,
+            exactTemplate = exactTemplate,
+            tileBgImage = tileBgImage,
+            onSelect = { onUpdate(it.applyTo(spec)) },
+        )
+        AnimatedVisibility(
+            visible = showAllTemplates,
+            enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Thêm mẫu phím",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                KeyTemplateGridRows(
+                    templates = KeyTemplates.EXTRA,
+                    spec = spec,
+                    exactTemplate = exactTemplate,
+                    tileBgImage = tileBgImage,
+                    onSelect = { onUpdate(it.applyTo(spec)) },
+                )
             }
         }
     }
@@ -1356,11 +1404,45 @@ private fun ColorRow(label: String, hex: String, onClick: () -> Unit) {
     }
 }
 
-/** Ô xem trước mẫu phím thu nhỏ dùng đúng `KeyShapeDrawer` và bảng màu bản nháp hiện tại. */
+@Composable
+private fun KeyTemplateGridRows(
+    templates: List<KeyTemplate>,
+    spec: ThemeSpec,
+    exactTemplate: KeyTemplate?,
+    tileBgImage: ImageBitmap?,
+    onSelect: (KeyTemplate) -> Unit,
+) {
+    val k = spec.key
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        templates.chunked(4).forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { template ->
+                    // Giữ đánh dấu dòng hình dạng riêng (3D, Tai mèo, Nền mờ...) ngay cả sau khi người dùng tinh chỉnh bo góc/độ mờ.
+                    val selected = template == exactTemplate ||
+                        (exactTemplate == null && template.shape != KeyShape.ROUNDED && k.shape == template.shape)
+                    KeyTemplateTile(
+                        template = template,
+                        spec = spec,
+                        tileBgImage = tileBgImage,
+                        selected = selected,
+                        onClick = { onSelect(template) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Ô xem trước mẫu phím thu nhỏ dùng đúng `KeyShapeDrawer`, ảnh nền hiện tại và bảng màu bản nháp. */
 @Composable
 private fun KeyTemplateTile(
     template: KeyTemplate,
     spec: ThemeSpec,
+    tileBgImage: ImageBitmap?,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1414,11 +1496,23 @@ private fun KeyTemplateTile(
                 .background(Brush.linearGradient(listOf(Color(bgStart), Color(bgEnd)))),
             contentAlignment = Alignment.Center,
         ) {
+            if (spec.background.type == ThemeBackgroundType.IMAGE && tileBgImage != null) {
+                Image(
+                    bitmap = tileBgImage,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                val dim = spec.background.dimAlpha.coerceIn(0, ThemeBackgroundSpec.MAX_DIM_ALPHA)
+                if (dim > 0) {
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim / 100f)))
+                }
+            }
             Canvas(Modifier.fillMaxSize()) {
-                val keyH = (size.height * 0.74f).coerceAtLeast(16f)
-                // Giữ tỉ lệ giống phím chữ thật để Tròn mềm hiện đúng hình tròn, còn Viên thuốc rộng nhẹ dễ phân biệt.
-                val aspect = if (template.shape == KeyShape.PILL) 1.38f else 1.02f
-                val keyW = minOf(size.width * 0.78f, keyH * aspect)
+                val keyH = (size.height * 0.76f).coerceAtLeast(16f)
+                // Giữ tỉ lệ giống phím chữ thật để Tròn mềm/Đánh chữ/Trái tim cân tâm, còn Viên thuốc rộng nhẹ dễ phân biệt.
+                val aspect = if (template.shape == KeyShape.PILL) 1.38f else 1.04f
+                val keyW = minOf(size.width * 0.80f, keyH * aspect)
                 val left = (size.width - keyW) * 0.5f
                 val top = (size.height - keyH) * 0.5f
                 keyRect.set(left, top, left + keyW, top + keyH)
@@ -1445,9 +1539,13 @@ private fun KeyTemplateTile(
             Text(
                 text = "A",
                 color = Color(textArgb),
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
-                modifier = if (template.shape == KeyShape.KEYCAP_3D) Modifier.padding(bottom = 2.dp) else Modifier,
+                modifier = when (template.shape) {
+                    KeyShape.KEYCAP_3D -> Modifier.padding(bottom = 2.dp)
+                    KeyShape.CAT_EAR -> Modifier.padding(top = 3.dp)
+                    else -> Modifier
+                },
             )
         }
         Text(

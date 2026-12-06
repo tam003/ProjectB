@@ -260,7 +260,7 @@ class EffectOverlayView(context: Context) : View(context) {
             val fade = 1f - t
             rect.set(g.left, g.top, g.right, g.bottom)
             val glowRadius = when (theme.keyShape) {
-                KeyShape.PILL, KeyShape.CIRCLE -> minOf(rect.width(), rect.height()) * 0.5f
+                KeyShape.PILL, KeyShape.CIRCLE, KeyShape.TYPEWRITER -> minOf(rect.width(), rect.height()) * 0.5f
                 else -> cornerRadius
             }
 

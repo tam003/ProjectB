@@ -3,8 +3,8 @@ package vn.projectb.data
 import kotlin.math.abs
 
 /**
- * Mẫu phím dựng sẵn trong trình chỉnh sửa chủ đề (lấy cảm hứng từ bố cục chọn nhanh kiểu phím phổ biến trên mobile).
- * Chỉ thay đổi hình khối, bo góc, độ mờ đục, viền và bóng — giữ nguyên bảng màu nền/chữ/phím mà người dùng đã chọn.
+ * Mẫu phím dựng sẵn trong trình chỉnh sửa chủ đề (theo phong cách nền mờ bán trong suốt quen thuộc trên bàn phím di động).
+ * Chỉ thay đổi hình khối, bo góc, độ mờ đục, viền và bóng — giữ nguyên bảng màu nền/chữ/phím người dùng đã chọn.
  */
 data class KeyTemplate(
     val id: String,
@@ -15,8 +15,12 @@ data class KeyTemplate(
     val borderEnabled: Boolean,
     val borderWidthDp: Float,
     val shadowEnabled: Boolean,
-    /** Yêu cầu đường viền đủ nổi trên màu nền (cho mẫu `OUTLINE` / `UNDERLINE` không có nền phím đặc). */
+    /** Yêu cầu đường viền đủ nổi trên màu nền (cho mẫu `OUTLINE`, `UNDERLINE`, `CORNER_BRACKET`, `DOUBLE_BORDER`, `TYPEWRITER`). */
     val needsVisibleBorder: Boolean = false,
+    /** Dùng màu nhấn chủ đề làm màu viền phát sáng (cho mẫu `NEON`). */
+    val useAccentBorder: Boolean = false,
+    /** Thuộc nhóm mẫu phổ biến hiển thị sẵn (các mẫu còn lại mở qua nút "Xem thêm"). */
+    val popular: Boolean = false,
 ) {
     fun matches(key: ThemeKeySpec): Boolean =
         key.shape == shape &&
@@ -50,14 +54,18 @@ data class KeyTemplate(
         val bg = ThemeColor.parse(spec.background.color)
             ?: if (spec.isDark) 0xFF0C0D10.toInt() else 0xFFF1F2F5.toInt()
 
-        if (shape == KeyShape.GLASS) {
-            return if (parsed != null && spec.key.borderEnabled && alpha >= 48) {
-                currentHex
-            } else if (spec.isDark) {
-                "#66FFFFFF"
-            } else {
-                "#8CFFFFFF"
+        if (useAccentBorder) {
+            val accent = ThemeColor.parse(spec.key.accentColor)
+            if (accent != null) {
+                return ThemeColor.formatArgb((0xE6 shl 24) or (accent and 0x00FFFFFF))
             }
+            return if (spec.isDark) "#E64D94FF" else "#E60F62FE"
+        }
+        if (shape == KeyShape.GLASS) {
+            if (spec.isDark) {
+                return if (parsed != null && spec.key.borderEnabled && alpha in 48..160) currentHex else "#59FFFFFF"
+            }
+            return if (spec.background.type == ThemeBackgroundType.SOLID) "#B3CFD5DF" else "#A6FFFFFF"
         }
         if (needsVisibleBorder) {
             val readable = parsed != null && alpha >= 64 &&
@@ -66,106 +74,83 @@ data class KeyTemplate(
             return if (spec.isDark) "#99FFFFFF" else "#73111318"
         }
         if (!spec.key.borderEnabled || parsed == null || alpha < 28) {
-            return if (spec.isDark) "#FF262B35" else "#FFD8DCE3"
+            return if (spec.isDark) "#59FFFFFF" else "#99C9CFD9"
         }
         return currentHex
     }
 }
 
 object KeyTemplates {
-    val ALL: List<KeyTemplate> = listOf(
-        // Hàng 1: cơ bản & nổi 3D.
+    /** Độ mờ đục mặc định kiểu nền mờ bán trong suốt khi tạo chủ đề mới hoặc chọn ảnh nền. */
+    const val DEFAULT_FROSTED_OPACITY = 55
+
+    /** 8 mẫu phím phổ biến nhất hiển thị mặc định (lưới 4×2 gọn gàng, ưu tiên nền mờ). */
+    val POPULAR: List<KeyTemplate> = listOf(
         KeyTemplate(
-            id = "standard",
-            name = "Tiêu chuẩn",
+            id = "frosted",
+            name = "Nền mờ",
+            shape = KeyShape.GLASS,
+            cornerRadiusDp = 6,
+            opacity = DEFAULT_FROSTED_OPACITY,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+            popular = true,
+        ),
+        KeyTemplate(
+            id = "rounded",
+            name = "Bo góc",
             shape = KeyShape.ROUNDED,
             cornerRadiusDp = 6,
-            opacity = 100,
+            opacity = 60,
             borderEnabled = true,
-            borderWidthDp = 1.0f,
+            borderWidthDp = 0.75f,
             shadowEnabled = false,
+            popular = true,
         ),
         KeyTemplate(
             id = "soft_shadow",
             name = "Bóng nhẹ",
             shape = KeyShape.ROUNDED,
-            cornerRadiusDp = 7,
-            opacity = 100,
+            cornerRadiusDp = 8,
+            opacity = 68,
             borderEnabled = false,
             borderWidthDp = 1.0f,
             shadowEnabled = true,
-        ),
-        KeyTemplate(
-            id = "sharp",
-            name = "Vuông sắc",
-            shape = KeyShape.ROUNDED,
-            cornerRadiusDp = 2,
-            opacity = 100,
-            borderEnabled = true,
-            borderWidthDp = 1.0f,
-            shadowEnabled = false,
+            popular = true,
         ),
         KeyTemplate(
             id = "keycap_3d",
             name = "Phím cơ 3D",
             shape = KeyShape.KEYCAP_3D,
             cornerRadiusDp = 6,
-            opacity = 100,
+            opacity = 72,
             borderEnabled = true,
             borderWidthDp = 0.75f,
             shadowEnabled = true,
+            popular = true,
         ),
-        // Hàng 2: bo tròn & hình khối.
         KeyTemplate(
             id = "pill",
             name = "Viên thuốc",
             shape = KeyShape.PILL,
             cornerRadiusDp = 16,
-            opacity = 100,
-            borderEnabled = false,
-            borderWidthDp = 1.0f,
-            shadowEnabled = true,
+            opacity = 60,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+            popular = true,
         ),
         KeyTemplate(
             id = "circle",
             name = "Tròn mềm",
             shape = KeyShape.CIRCLE,
             cornerRadiusDp = 16,
-            opacity = 100,
-            borderEnabled = true,
-            borderWidthDp = 1.0f,
-            shadowEnabled = false,
-        ),
-        KeyTemplate(
-            id = "chamfer",
-            name = "Vát góc",
-            shape = KeyShape.CHAMFER,
-            cornerRadiusDp = 7,
-            opacity = 100,
-            borderEnabled = true,
-            borderWidthDp = 1.0f,
-            shadowEnabled = false,
-        ),
-        KeyTemplate(
-            id = "leaf",
-            name = "Chiếc lá",
-            shape = KeyShape.LEAF,
-            cornerRadiusDp = 12,
-            opacity = 100,
+            opacity = 60,
             borderEnabled = true,
             borderWidthDp = 0.75f,
             shadowEnabled = false,
-        ),
-        // Hàng 3: trong suốt & tối giản (rất hợp khi dùng ảnh nền).
-        KeyTemplate(
-            id = "glass",
-            name = "Kính mờ",
-            shape = KeyShape.GLASS,
-            cornerRadiusDp = 8,
-            opacity = 45,
-            borderEnabled = true,
-            borderWidthDp = 1.0f,
-            shadowEnabled = false,
+            popular = true,
         ),
         KeyTemplate(
             id = "outline",
@@ -177,6 +162,43 @@ object KeyTemplates {
             borderWidthDp = 1.25f,
             shadowEnabled = false,
             needsVisibleBorder = true,
+            popular = true,
+        ),
+        KeyTemplate(
+            id = "ghost",
+            name = "Không khung",
+            shape = KeyShape.GHOST,
+            cornerRadiusDp = 8,
+            opacity = 0,
+            borderEnabled = false,
+            borderWidthDp = 1.0f,
+            shadowEnabled = false,
+            popular = true,
+        ),
+    )
+
+    /** 16 mẫu mở rộng (4×4) đầy đủ các kiểu viền, cổ điển, hình khối và dễ thương. */
+    val EXTRA: List<KeyTemplate> = listOf(
+        // Cơ bản & tối giản.
+        KeyTemplate(
+            id = "sharp",
+            name = "Vuông sắc",
+            shape = KeyShape.ROUNDED,
+            cornerRadiusDp = 2,
+            opacity = 60,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+        ),
+        KeyTemplate(
+            id = "squircle",
+            name = "Siêu bo",
+            shape = KeyShape.SQUIRCLE,
+            cornerRadiusDp = 10,
+            opacity = 60,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
         ),
         KeyTemplate(
             id = "underline",
@@ -190,16 +212,179 @@ object KeyTemplates {
             needsVisibleBorder = true,
         ),
         KeyTemplate(
-            id = "ghost",
-            name = "Không khung",
-            shape = KeyShape.GHOST,
-            cornerRadiusDp = 8,
-            opacity = 0,
-            borderEnabled = false,
+            id = "corner_bracket",
+            name = "Khung góc",
+            shape = KeyShape.CORNER_BRACKET,
+            cornerRadiusDp = 4,
+            opacity = 30,
+            borderEnabled = true,
+            borderWidthDp = 1.25f,
+            shadowEnabled = false,
+            needsVisibleBorder = true,
+        ),
+        // Viền & phong cách.
+        KeyTemplate(
+            id = "double_border",
+            name = "Viền đôi",
+            shape = KeyShape.DOUBLE_BORDER,
+            cornerRadiusDp = 6,
+            opacity = 55,
+            borderEnabled = true,
             borderWidthDp = 1.0f,
+            shadowEnabled = false,
+            needsVisibleBorder = true,
+        ),
+        KeyTemplate(
+            id = "neon",
+            name = "Viền Neon",
+            shape = KeyShape.NEON,
+            cornerRadiusDp = 8,
+            opacity = 38,
+            borderEnabled = true,
+            borderWidthDp = 1.25f,
+            shadowEnabled = false,
+            useAccentBorder = true,
+        ),
+        KeyTemplate(
+            id = "typewriter",
+            name = "Đánh chữ",
+            shape = KeyShape.TYPEWRITER,
+            cornerRadiusDp = 16,
+            opacity = 70,
+            borderEnabled = true,
+            borderWidthDp = 1.25f,
+            shadowEnabled = true,
+            needsVisibleBorder = true,
+        ),
+        KeyTemplate(
+            id = "solid",
+            name = "Phẳng đặc",
+            shape = KeyShape.ROUNDED,
+            cornerRadiusDp = 6,
+            opacity = 100,
+            borderEnabled = true,
+            borderWidthDp = 1.0f,
+            shadowEnabled = false,
+        ),
+        // Hình khối.
+        KeyTemplate(
+            id = "chamfer",
+            name = "Vát góc",
+            shape = KeyShape.CHAMFER,
+            cornerRadiusDp = 7,
+            opacity = 60,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+        ),
+        KeyTemplate(
+            id = "hexagon",
+            name = "Lục giác",
+            shape = KeyShape.HEXAGON,
+            cornerRadiusDp = 6,
+            opacity = 60,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+        ),
+        KeyTemplate(
+            id = "diamond",
+            name = "Kim cương",
+            shape = KeyShape.DIAMOND,
+            cornerRadiusDp = 6,
+            opacity = 58,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+        ),
+        KeyTemplate(
+            id = "arch",
+            name = "Vòm cửa",
+            shape = KeyShape.ARCH,
+            cornerRadiusDp = 14,
+            opacity = 60,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+        ),
+        // Dễ thương & tự nhiên.
+        KeyTemplate(
+            id = "leaf",
+            name = "Chiếc lá",
+            shape = KeyShape.LEAF,
+            cornerRadiusDp = 12,
+            opacity = 60,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+        ),
+        KeyTemplate(
+            id = "cloud",
+            name = "Đám mây",
+            shape = KeyShape.CLOUD,
+            cornerRadiusDp = 12,
+            opacity = 62,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+        ),
+        KeyTemplate(
+            id = "cat_ear",
+            name = "Tai mèo",
+            shape = KeyShape.CAT_EAR,
+            cornerRadiusDp = 10,
+            opacity = 62,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
+            shadowEnabled = false,
+        ),
+        KeyTemplate(
+            id = "heart",
+            name = "Trái tim",
+            shape = KeyShape.HEART,
+            cornerRadiusDp = 12,
+            opacity = 62,
+            borderEnabled = true,
+            borderWidthDp = 0.75f,
             shadowEnabled = false,
         ),
     )
 
+    val DEFAULT: KeyTemplate = POPULAR.first()
+
+    val ALL: List<KeyTemplate> = POPULAR + EXTRA
+
     fun matching(key: ThemeKeySpec): KeyTemplate? = ALL.firstOrNull { it.matches(key) }
+
+    fun isInExtra(key: ThemeKeySpec): Boolean {
+        val exact = matching(key)
+        if (exact != null) return !exact.popular
+        return EXTRA.any { it.shape != KeyShape.ROUNDED && it.shape == key.shape }
+    }
+
+    /** Bản nháp mặc định khi bấm tạo chủ đề mới: dùng kiểu phím nền mờ thay vì nền đặc 100%. */
+    fun newThemeDraft(base: ThemeSpec = BuiltInThemes.LIGHT_SPEC): ThemeSpec =
+        DEFAULT.applyTo(base.copy(name = ThemeSpec.DEFAULT_NAME))
+
+    /**
+     * Khi người dùng gắn ảnh nền mới vào chủ đề đang để phím đặc (`opacity >= 95%`),
+     * tự động chuyển sang nền mờ để ảnh nền hiển thị hài hoà mà vẫn giữ hình dạng đặc biệt đã chọn.
+     */
+    fun applyFrostedDefaultForImage(spec: ThemeSpec): ThemeSpec {
+        val k = spec.key
+        if (k.opacity < 95 || k.shape == KeyShape.OUTLINE || k.shape == KeyShape.UNDERLINE || k.shape == KeyShape.GHOST) {
+            return spec
+        }
+        if (k.shape == KeyShape.ROUNDED || k.shape == KeyShape.GLASS) {
+            return DEFAULT.applyTo(spec)
+        }
+        val frostedBorder = if (spec.isDark) "#59FFFFFF" else "#A6FFFFFF"
+        return spec.copy(
+            key = k.copy(
+                opacity = DEFAULT_FROSTED_OPACITY,
+                borderEnabled = true,
+                borderColor = if (k.borderEnabled) k.borderColor else frostedBorder,
+            ),
+        )
+    }
 }

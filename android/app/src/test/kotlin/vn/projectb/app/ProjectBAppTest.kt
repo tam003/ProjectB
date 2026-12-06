@@ -341,9 +341,15 @@ class ProjectBAppTest {
         compose.onNodeWithText("Chạm phím bên dưới để thử…").assertExists()
 
         compose.onNodeWithText("Phím").performClick()
-        compose.onNodeWithText("Mẫu phím").assertExists()
-        compose.onNodeWithText("Phím cơ 3D").performClick().assertIsSelected()
-        compose.onNodeWithText("Độ mờ đục phím").assertExists()
+        compose.onNodeWithText("Mẫu phím phổ biến").assertExists()
+        // Chủ đề mới mặc định chọn Nền mờ; danh sách gọn ban đầu ẩn các mẫu mở rộng cho tới khi bấm Xem thêm.
+        compose.onNodeWithText("Nền mờ").assertIsSelected()
+        assertTrue(compose.onAllNodesWithText("Tai mèo").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Xem thêm (16)").performClick()
+        compose.onNodeWithText("Tai mèo").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("Thu gọn").performScrollTo().performClick()
+        compose.onNodeWithText("Phím cơ 3D").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("Độ mờ đục phím").performScrollTo().assertExists()
         compose.onNodeWithText("Chữ & Font").performClick()
         compose.onNodeWithText("Font chữ").assertExists()
         compose.onNodeWithText("Chung").performClick()

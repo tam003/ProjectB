@@ -277,5 +277,42 @@ class ThemeSpecTest {
         val bg = ThemeColor.parse(outline.background.color)!!
         val border = ThemeColor.blendOver(ThemeColor.parse(outline.key.borderColor)!!, bg)
         assertTrue(ThemeColor.contrastRatio(border, bg) >= 1.8)
+
+        // Mọi hình dạng KeyShape đều có ít nhất 1 mẫu; nhóm phổ biến gọn 8 mẫu, mặc định nền mờ.
+        assertEquals(21, KeyShape.entries.size)
+        assertEquals(8, KeyTemplates.POPULAR.size)
+        assertEquals(16, KeyTemplates.EXTRA.size)
+        assertEquals(24, KeyTemplates.ALL.size)
+        assertEquals(KeyShape.entries.toSet(), KeyTemplates.ALL.map { it.shape }.toSet())
+        assertEquals("frosted", KeyTemplates.DEFAULT.id)
+        assertEquals(KeyShape.GLASS, KeyTemplates.DEFAULT.shape)
+        assertEquals(KeyTemplates.DEFAULT_FROSTED_OPACITY, KeyTemplates.DEFAULT.opacity)
+
+        // Chủ đề mới mặc định dùng phím nền mờ; mọi mẫu có nền (trừ solid/outline/underline) đều bán trong suốt (< 100%).
+        val newDraft = KeyTemplates.newThemeDraft(BuiltInThemes.LIGHT_SPEC)
+        assertEquals(KeyShape.GLASS, newDraft.key.shape)
+        assertEquals(KeyTemplates.DEFAULT_FROSTED_OPACITY, newDraft.key.opacity)
+        for (tpl in KeyTemplates.ALL) {
+            if (tpl.id != "solid" && tpl.shape != KeyShape.OUTLINE && tpl.shape != KeyShape.UNDERLINE) {
+                assertTrue(tpl.opacity < 100, "${tpl.id} cần mặc định nền mờ (<100%), nhận ${tpl.opacity}")
+            }
+        }
+
+        // Gắn ảnh nền tự động hạ phím đặc về nền mờ nhưng giữ nguyên hình dạng đặc biệt (vd: CAT_EAR).
+        val opaqueRounded = BuiltInThemes.LIGHT_SPEC.copy(key = BuiltInThemes.LIGHT_SPEC.key.copy(opacity = 100, shape = KeyShape.ROUNDED))
+        val frostedFromImage = KeyTemplates.applyFrostedDefaultForImage(opaqueRounded)
+        assertEquals(KeyShape.GLASS, frostedFromImage.key.shape)
+        assertEquals(KeyTemplates.DEFAULT_FROSTED_OPACITY, frostedFromImage.key.opacity)
+
+        val opaqueCat = BuiltInThemes.LIGHT_SPEC.copy(key = BuiltInThemes.LIGHT_SPEC.key.copy(opacity = 100, shape = KeyShape.CAT_EAR))
+        val frostedCat = KeyTemplates.applyFrostedDefaultForImage(opaqueCat)
+        assertEquals(KeyShape.CAT_EAR, frostedCat.key.shape)
+        assertEquals(KeyTemplates.DEFAULT_FROSTED_OPACITY, frostedCat.key.opacity)
+
+        // Mẫu NEON lấy màu nhấn chủ đề làm màu viền phát sáng.
+        val neon = KeyTemplates.ALL.first { it.id == "neon" }.applyTo(custom)
+        assertEquals("#E6654321", neon.key.borderColor)
+        assertTrue(KeyTemplates.isInExtra(neon.key))
+        assertFalse(KeyTemplates.isInExtra(newDraft.key))
     }
 }
