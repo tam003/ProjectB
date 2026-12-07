@@ -13,6 +13,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,8 +24,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -42,6 +47,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +78,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.io.File
 import java.io.IOException
@@ -1788,201 +1795,267 @@ private fun MediaItemDetailDialog(
         suggestedTags.filter { it.lowercase(Locale.ROOT) !in currentTagSet }.take(8)
     }
 
-    AlertDialog(
+    // Dùng Dialog tuỳ biến có giới hạn chiều cao + footer ghim gọn: Xoá bên trái, Đóng & Lưu bên phải, không còn khoảng trống thừa.
+    Dialog(
         onDismissRequest = onDismiss,
-        // Tắt bề rộng mặc định của nền tảng để tránh vòng lặp đo kích thước với OutlinedTextField trong Compose/Robolectric.
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 420.dp),
-        title = { Text("Chi tiết mục") },
-        text = {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val boundedMaxHeight = if (constraints.hasBoundedHeight) {
+                (maxHeight * 0.88f).coerceAtLeast(240.dp)
+            } else {
+                640.dp
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp)
+                    .heightIn(max = boundedMaxHeight),
             ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(104.dp)
-                            .clip(ProjectBCornerShape)
-                            .background(LocalProjectBColors.current.groupSurface)
-                            .then(
-                                if (isAnimated) {
-                                    Modifier.clickable(role = Role.Button) { playing = !playing }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Chi tiết mục",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp),
+                    )
+
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        LocalOrOnlineMediaPreview(
-                            localFile = localFile,
-                            baseUrl = baseUrl,
-                            remoteUrl = item.previewUrl ?: item.fullUrl,
-                            previewCache = previewCache,
-                            sizeDp = 104.dp,
-                            animate = playing,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        if (isAnimated) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(4.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(100.dp)
+                                        .clip(ProjectBCornerShape)
+                                        .background(LocalProjectBColors.current.groupSurface)
+                                        .then(
+                                            if (isAnimated) {
+                                                Modifier.clickable(role = Role.Button) { playing = !playing }
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LocalOrOnlineMediaPreview(
+                                        localFile = localFile,
+                                        baseUrl = baseUrl,
+                                        remoteUrl = item.previewUrl ?: item.fullUrl,
+                                        previewCache = previewCache,
+                                        sizeDp = 100.dp,
+                                        animate = playing,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                // Đặt nhãn trạng thái phát dưới ô ảnh để không che phần chân sticker.
+                                if (isAnimated) {
+                                    Surface(
+                                        color = LocalProjectBColors.current.groupSurface,
+                                        shape = RoundedCornerShape(4.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable(role = Role.Button) { playing = !playing },
+                                    ) {
+                                        Text(
+                                            if (playing) "ĐANG PHÁT" else "TẠM DỪNG",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    if (playing) "ĐANG PHÁT" else "TẠM DỪNG",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    if (item.isDownloaded) "Đã tải về máy" else "Đánh dấu online",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
                                 )
+                                val metaLine = buildList {
+                                    add(if (item.kind == MediaKind.GIF) (if (item.mime == "image/webp") "WebP động" else "GIF") else "Sticker")
+                                    if (item.width > 0 && item.height > 0) add("${item.width}×${item.height}")
+                                    if (item.sizeBytes > 0L) add(SettingsSummaries.formatBytes(item.sizeBytes))
+                                }.joinToString(" · ")
+                                Text(
+                                    metaLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (item.useCount > 0) {
+                                    Text(
+                                        "Đã gửi ${item.useCount} lần",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (sourceAttribution != null) {
+                                    Text(
+                                        sourceAttribution,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onToggleFavorite,
+                                    shape = ProjectBCornerShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(
+                                        painter = if (item.isFavorite) AppIcons.starFilled else AppIcons.starOutline,
+                                        contentDescription = null,
+                                        tint = if (item.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(if (item.isFavorite) "Bỏ yêu thích" else "Yêu thích")
+                                }
                             }
                         }
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            if (item.isDownloaded) "Đã tải về máy" else "Đánh dấu online",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+
+                        OutlinedTextField(
+                            value = nameDraft,
+                            onValueChange = { nameDraft = it },
+                            label = { Text("Tên mục") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        val metaLine = buildList {
-                            add(if (item.kind == MediaKind.GIF) (if (item.mime == "image/webp") "WebP động" else "GIF") else "Sticker")
-                            if (item.width > 0 && item.height > 0) add("${item.width}×${item.height}")
-                            if (item.sizeBytes > 0L) add(SettingsSummaries.formatBytes(item.sizeBytes))
-                        }.joinToString(" · ")
-                        Text(
-                            metaLine,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+                        OutlinedTextField(
+                            value = tagsDraft,
+                            onValueChange = {
+                                tagsDraft = it
+                                tagsDirty = true
+                            },
+                            enabled = tagsLoaded,
+                            label = { Text("Tag (ngăn cách bằng dấu phẩy)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        if (item.useCount > 0) {
+
+                        if (tagsLoaded && remainingSuggestions.isNotEmpty()) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                remainingSuggestions.forEach { tag ->
+                                    MiniFilterPill(
+                                        label = "+ #$tag",
+                                        selected = false,
+                                        onClick = {
+                                            val prefix = tagsDraft.trim().trimEnd(',')
+                                            tagsDraft = if (prefix.isEmpty()) tag else "$prefix, $tag"
+                                            tagsDirty = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        Text("Thuộc bộ", style = MaterialTheme.typography.labelLarge)
+                        if (packs.isEmpty()) {
                             Text(
-                                "Đã gửi ${item.useCount} lần",
-                                style = MaterialTheme.typography.labelSmall,
+                                "Chưa có bộ nào. Dùng nút «+ Tạo bộ» để tạo bộ mới.",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                packs.forEach { pack ->
+                                    val inPack = pack.id in itemPackIds
+                                    CleanChip(
+                                        label = pack.name,
+                                        selected = inPack,
+                                        onClick = { onTogglePack(pack.id, inPack) },
+                                    )
+                                }
+                            }
                         }
-                        if (sourceAttribution != null) {
-                            Text(
-                                sourceAttribution,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+
+                        if (activePackName != null) {
+                            OutlinedButton(
+                                onClick = onSetAsPackCover,
+                                shape = ProjectBCornerShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Đặt làm ảnh bìa «$activePackName»")
+                            }
                         }
-                        OutlinedButton(
-                            onClick = onToggleFavorite,
-                            shape = ProjectBCornerShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        ) {
-                            Icon(
-                                painter = if (item.isFavorite) AppIcons.starFilled else AppIcons.starOutline,
-                                contentDescription = null,
-                                tint = if (item.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(15.dp),
-                            )
-                            Spacer(Modifier.size(6.dp))
-                            Text(if (item.isFavorite) "Bỏ yêu thích" else "Yêu thích")
+                        if (!item.isDownloaded && item.canDownloadOffline) {
+                            Button(
+                                onClick = onDownloadOffline,
+                                shape = ProjectBCornerShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Tải về máy")
+                            }
                         }
+                        if (item.isDownloaded && item.source == MediaSource.SERVER && !item.fullUrl.isNullOrEmpty()) {
+                            OutlinedButton(
+                                onClick = onRemoveLocalFile,
+                                shape = ProjectBCornerShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Xoá file (giữ đánh dấu)")
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                     }
-                }
 
-                OutlinedTextField(
-                    value = nameDraft,
-                    onValueChange = { nameDraft = it },
-                    label = { Text("Tên mục") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                OutlinedTextField(
-                    value = tagsDraft,
-                    onValueChange = {
-                        tagsDraft = it
-                        tagsDirty = true
-                    },
-                    enabled = tagsLoaded,
-                    label = { Text("Tag (ngăn cách bằng dấu phẩy)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                if (tagsLoaded && remainingSuggestions.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        remainingSuggestions.forEach { tag ->
-                            MiniFilterPill(
-                                label = "+ #$tag",
-                                selected = false,
-                                onClick = {
-                                    val prefix = tagsDraft.trim().trimEnd(',')
-                                    tagsDraft = if (prefix.isEmpty()) tag else "$prefix, $tag"
-                                    tagsDirty = true
-                                },
-                            )
-                        }
-                    }
-                }
-
-                Text("Thuộc bộ", style = MaterialTheme.typography.labelLarge)
-                if (packs.isEmpty()) {
-                    Text(
-                        "Chưa có bộ nào. Dùng nút «+ Tạo bộ» để tạo bộ mới.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
                     )
-                } else {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        packs.forEach { pack ->
-                            val inPack = pack.id in itemPackIds
-                            CleanChip(
-                                label = pack.name,
-                                selected = inPack,
-                                onClick = { onTogglePack(pack.id, inPack) },
-                            )
+                        TextButton(onClick = onDelete) {
+                            Text("Xoá", color = MaterialTheme.colorScheme.error)
                         }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = onDismiss) { Text("Đóng") }
+                        Spacer(Modifier.size(4.dp))
+                        Button(
+                            onClick = {
+                                val updatedTags = if (tagsLoaded && tagsDirty) parseCommaTags(tagsDraft) else null
+                                onSaveMeta(nameDraft, updatedTags)
+                            },
+                        ) { Text("Lưu") }
                     }
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                if (activePackName != null) {
-                    OutlinedButton(onClick = onSetAsPackCover, modifier = Modifier.fillMaxWidth()) {
-                        Text("Đặt làm ảnh bìa «$activePackName»")
-                    }
-                }
-                if (!item.isDownloaded && item.canDownloadOffline) {
-                    Button(onClick = onDownloadOffline, modifier = Modifier.fillMaxWidth()) {
-                        Text("Tải về máy")
-                    }
-                }
-                if (item.isDownloaded && item.source == MediaSource.SERVER && !item.fullUrl.isNullOrEmpty()) {
-                    OutlinedButton(onClick = onRemoveLocalFile, modifier = Modifier.fillMaxWidth()) {
-                        Text("Xoá file (giữ đánh dấu)")
-                    }
-                }
-                TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth()) {
-                    Text("Xoá", color = MaterialTheme.colorScheme.error)
                 }
             }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Đóng") } },
-        confirmButton = {
-            TextButton(onClick = {
-                val updatedTags = if (tagsLoaded && tagsDirty) parseCommaTags(tagsDraft) else null
-                onSaveMeta(nameDraft, updatedTags)
-            }) { Text("Lưu") }
-        },
-    )
+        }
+    }
 }
 
 @Composable

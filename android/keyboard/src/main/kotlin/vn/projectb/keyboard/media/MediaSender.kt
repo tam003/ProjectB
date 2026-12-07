@@ -63,17 +63,39 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
     suspend fun prepare(item: MediaItem, file: File, accepted: List<String>): Prepared = withContext(io) {
         if (!file.isFile) return@withContext Prepared.Missing
         try {
+            val key = safeCacheKey(item.sha256 ?: item.id.toString())
             when (val plan = MediaSendPlan.choose(item.mime, item.kind, accepted)) {
-                SendPlan.Share -> shareOf(item, file)
+                SendPlan.Share -> {
+                    if (item.kind == MediaKind.GIF && item.mime.equals("image/webp", ignoreCase = true)) {
+                        val gifFile = toAnimatedGif(file, key)
+                        if (gifFile != null) return@withContext Prepared.Share(uriOf(gifFile), MediaSendPlan.GIF)
+                    }
+                    shareOf(item, file)
+                }
                 is SendPlan.Commit -> {
                     val fallback = shareOf(item, file)
-                    val key = safeCacheKey(item.sha256 ?: item.id.toString())
-                    val sendFile = when {
-                        plan.fitSquare512 -> toSquare512Webp(file, key) ?: return@withContext Prepared.Missing
-                        plan.convertToPng -> toPng(file, key) ?: return@withContext Prepared.Missing
-                        else -> file
+                    when {
+                        plan.convertToGif -> {
+                            val gifFile = toAnimatedGif(file, key)
+                            if (gifFile != null) {
+                                val gifUri = uriOf(gifFile)
+                                Prepared.Commit(gifUri, MediaSendPlan.GIF, fallbackShare = Prepared.Share(gifUri, MediaSendPlan.GIF))
+                            } else if (accepted.any { MediaSendPlan.matches(it, item.mime) }) {
+                                Prepared.Commit(uriOf(file), item.mime, fallbackShare = fallback)
+                            } else {
+                                fallback
+                            }
+                        }
+                        plan.fitSquare512 -> {
+                            val sendFile = toSquare512Webp(file, key) ?: return@withContext Prepared.Missing
+                            Prepared.Commit(uriOf(sendFile), plan.mime, fallbackShare = fallback)
+                        }
+                        plan.convertToPng -> {
+                            val sendFile = toPng(file, key) ?: return@withContext Prepared.Missing
+                            Prepared.Commit(uriOf(sendFile), plan.mime, fallbackShare = fallback)
+                        }
+                        else -> Prepared.Commit(uriOf(file), plan.mime, fallbackShare = fallback)
                     }
-                    Prepared.Commit(uriOf(sendFile), plan.mime, fallbackShare = fallback)
                 }
             }
         } catch (e: IllegalArgumentException) {
@@ -282,6 +304,30 @@ class MediaSender(context: Context, private val io: CoroutineDispatcher = Dispat
             canvasBitmap?.recycle()
             if (temp != null && temp.exists()) {
                 temp.delete()
+            }
+        }
+    }
+
+    // Chuyển WebP động sang GIF89a một lần và cache theo khoá băm để gửi Messenger/Telegram giữ nguyên chuyển động.
+    internal suspend fun toAnimatedGif(file: File, key: String): File? {
+        val out = File(sendDir, "$key.gif")
+        if (out.isFile && out.length() > 14L) return out
+        return lockFor("gif_$key").withLock {
+            if (out.isFile && out.length() > 14L) return@withLock out
+            if (!ensureSendDir()) return@withLock null
+            var temp: File? = null
+            try {
+                temp = File.createTempFile("gif_${key}-", ".tmp", sendDir)
+                val ok = AnimatedWebpToGifConverter.convert(file, temp)
+                if (!ok) return@withLock null
+                if (temp.renameTo(out) || (out.isFile && out.length() > 14L)) out else null
+            } catch (e: IOException) {
+                Log.w(TAG, "Không chuyển được WebP động sang GIF", e)
+                null
+            } finally {
+                if (temp != null && temp.exists()) {
+                    temp.delete()
+                }
             }
         }
     }

@@ -23,9 +23,24 @@ class MediaSendPlanTest {
     }
 
     @Test
-    fun animatedWebpIsNeverConvertedToPng() {
+    fun animatedWebpIsNeverConvertedToPngAndPrefersGif() {
         assertEquals(SendPlan.Commit("image/webp", convertToPng = false), plan("image/webp", MediaKind.GIF, "image/webp"))
-        assertEquals(SendPlan.Share, plan("image/webp", MediaKind.GIF, "image/png", "image/gif"))
+        assertEquals(SendPlan.Share, plan("image/webp", MediaKind.GIF, "image/png"))
+        assertEquals(
+            SendPlan.Commit("image/gif", convertToPng = false, convertToGif = true),
+            plan("image/webp", MediaKind.GIF, "image/png", "image/gif"),
+        )
+    }
+
+    @Test
+    fun animatedWebpPrefersGifForMessengerTelegramAndWildcardEditors() {
+        val expected = SendPlan.Commit("image/gif", convertToPng = false, fitSquare512 = false, convertToGif = true)
+        // Messenger: khai báo cả gif, jpeg, png, webp -> phải gửi image/gif để không bị nén thành JPEG tĩnh.
+        assertEquals(expected, plan("image/webp", MediaKind.GIF, "image/gif", "image/jpeg", "image/png", "image/webp"))
+        // Telegram: khai báo webp, gif, png -> phải gửi image/gif để không bị đóng băng thành sticker WebP tĩnh.
+        assertEquals(expected, plan("image/webp", MediaKind.GIF, "image/webp", "image/gif", "image/png"))
+        assertEquals(expected, plan("image/webp", MediaKind.GIF, "image/*"))
+        assertEquals(expected, plan("image/webp", MediaKind.GIF, "*/*"))
     }
 
     @Test

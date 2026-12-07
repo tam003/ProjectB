@@ -21,6 +21,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -480,5 +481,194 @@ class MediaSenderTest {
         } finally {
             client.close()
         }
+    }
+
+    /** Dựng tệp WebP động chuẩn (`VP8X` + `ANIM` + nhiều `ANMF` chứa `ALPH`+`VP8 ` hoặc `VP8L` thật từ Android libwebp). */
+    @Suppress("DEPRECATION")
+    private fun buildAnimatedWebpFile(
+        name: String,
+        width: Int,
+        height: Int,
+        frameSpecs: List<Triple<Bitmap, Int, Boolean>>, // (bitmap, durationMs, dispose)
+    ): File {
+        fun writeU16(out: ByteArrayOutputStream, v: Int) {
+            out.write(v and 0xFF); out.write((v ushr 8) and 0xFF)
+        }
+        fun writeU24(out: ByteArrayOutputStream, v: Int) {
+            out.write(v and 0xFF); out.write((v ushr 8) and 0xFF); out.write((v ushr 16) and 0xFF)
+        }
+        fun writeU32(out: ByteArrayOutputStream, v: Int) {
+            out.write(v and 0xFF); out.write((v ushr 8) and 0xFF); out.write((v ushr 16) and 0xFF); out.write((v ushr 24) and 0xFF)
+        }
+        fun extractSubChunks(singleWebp: ByteArray): ByteArray {
+            val sub = ByteArrayOutputStream()
+            var p = 12
+            while (p + 8 <= singleWebp.size) {
+                val tag = String(singleWebp, p, 4, Charsets.US_ASCII)
+                val sz = (singleWebp[p + 4].toInt() and 0xFF) or
+                    ((singleWebp[p + 5].toInt() and 0xFF) shl 8) or
+                    ((singleWebp[p + 6].toInt() and 0xFF) shl 16) or
+                    ((singleWebp[p + 7].toInt() and 0xFF) shl 24)
+                val total = 8 + sz + (sz and 1)
+                if (tag == "ALPH" || tag == "VP8 " || tag == "VP8L") {
+                    sub.write(singleWebp, p, 8 + sz)
+                    if ((sz and 1) == 1) sub.write(0)
+                }
+                p += total
+            }
+            return sub.toByteArray()
+        }
+
+        val body = ByteArrayOutputStream()
+        body.write("WEBP".toByteArray(Charsets.US_ASCII))
+        // VP8X: flags = ANIM (0x02) | ALPHA (0x10)
+        body.write("VP8X".toByteArray(Charsets.US_ASCII))
+        writeU32(body, 10)
+        writeU32(body, 0x12)
+        writeU24(body, width - 1)
+        writeU24(body, height - 1)
+        // ANIM: transparent bg + infinite loop (0)
+        body.write("ANIM".toByteArray(Charsets.US_ASCII))
+        writeU32(body, 6)
+        writeU32(body, 0)
+        writeU16(body, 0)
+
+        for ((bmp, durationMs, dispose) in frameSpecs) {
+            val enc = ByteArrayOutputStream()
+            assertTrue(bmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 90, enc))
+            val subChunks = extractSubChunks(enc.toByteArray())
+            val payloadLen = 16 + subChunks.size
+            body.write("ANMF".toByteArray(Charsets.US_ASCII))
+            writeU32(body, payloadLen)
+            writeU24(body, 0) // x/2
+            writeU24(body, 0) // y/2
+            writeU24(body, bmp.width - 1)
+            writeU24(body, bmp.height - 1)
+            writeU24(body, durationMs)
+            body.write((if (dispose) 0x01 else 0x00) or 0x02) // doNotBlend=1
+            body.write(subChunks)
+            if ((payloadLen and 1) == 1) body.write(0)
+        }
+
+        val payload = body.toByteArray()
+        val riff = ByteArrayOutputStream(8 + payload.size)
+        riff.write("RIFF".toByteArray(Charsets.US_ASCII))
+        writeU32(riff, payload.size)
+        riff.write(payload)
+        return File(mediaDir, name).apply { writeBytes(riff.toByteArray()) }
+    }
+
+    @Test
+    fun animatedWebpConvertsToValidLoopingGif89aForMessengerAndTelegramAndReusesCache() = runTest {
+        // 3 khung 64x64 có viền trong suốt và họa tiết đa màu ở giữa để kiểm tra cả mở rộng mã LZW 9→12 bit & reset bảng.
+        val f1 = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.TRANSPARENT)
+            for (y in 8 until 56) for (x in 8 until 56) setPixel(x, y, Color.rgb(220, (x * 4) and 255, (y * 4) and 255))
+        }
+        val f2 = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.TRANSPARENT)
+            for (y in 8 until 56) for (x in 8 until 56) setPixel(x, y, Color.rgb((x * 4) and 255, 220, (y * 4) and 255))
+        }
+        val f3 = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.TRANSPARENT)
+            for (y in 8 until 56) for (x in 8 until 56) setPixel(x, y, Color.rgb((x * 3) and 255, (y * 3) and 255, 230))
+        }
+        val webpFile = try {
+            buildAnimatedWebpFile(
+                name = "anim_zalo.webp",
+                width = 64,
+                height = 64,
+                frameSpecs = listOf(Triple(f1, 80, true), Triple(f2, 120, true), Triple(f3, 160, true)),
+            )
+        } finally {
+            f1.recycle(); f2.recycle(); f3.recycle()
+        }
+
+        val animatedItem = item(MediaKind.GIF, "image/webp", "anim_zalo.webp")
+        // Messenger & Telegram đều khai báo cả image/webp và image/gif.
+        val prepared = sender.prepare(animatedItem, webpFile, listOf("image/webp", "image/gif", "image/png"))
+        assertIs<MediaSender.Prepared.Commit>(prepared)
+        assertEquals("image/gif", prepared.mime)
+        assertEquals("image/gif", prepared.fallbackShare.mime)
+        assertTrue(prepared.uri.toString().endsWith(".gif"))
+
+        val gifOut = File(File(context.cacheDir, "send"), "anim_zalo.gif")
+        assertTrue(gifOut.isFile)
+        val gifBytes = gifOut.readBytes()
+        assertEquals("GIF89a", String(gifBytes, 0, 6, Charsets.US_ASCII))
+        assertTrue(String(gifBytes, Charsets.ISO_8859_1).contains("NETSCAPE2.0"))
+        assertEquals(0x3B.toByte(), gifBytes.last())
+
+        // Duyệt tuần tự cấu trúc khối GIF89a để xác nhận đủ 3 khung, GCE transparent+disposal=2, delay và kết thúc đúng 0x3B.
+        val delays = mutableListOf<Int>()
+        var frameCount = 0
+        var p = 13 + 256 * 3 // sau header + LSD + GCT 256 màu
+        while (p < gifBytes.size) {
+            when (gifBytes[p].toInt() and 0xFF) {
+                0x21 -> {
+                    val label = gifBytes[p + 1].toInt() and 0xFF
+                    if (label == 0xF9) {
+                        assertEquals(0x04, gifBytes[p + 2].toInt() and 0xFF)
+                        assertEquals(0x09, gifBytes[p + 3].toInt() and 0xFF)
+                        val delayCs = (gifBytes[p + 4].toInt() and 0xFF) or ((gifBytes[p + 5].toInt() and 0xFF) shl 8)
+                        delays.add(delayCs)
+                    }
+                    p += 2
+                    while (p < gifBytes.size) {
+                        val subLen = gifBytes[p++].toInt() and 0xFF
+                        if (subLen == 0) break
+                        p += subLen
+                    }
+                }
+                0x2C -> {
+                    frameCount++
+                    p += 10 // image descriptor
+                    p += 1 // LZW minCodeSize
+                    while (p < gifBytes.size) {
+                        val subLen = gifBytes[p++].toInt() and 0xFF
+                        if (subLen == 0) break
+                        p += subLen
+                    }
+                }
+                0x3B -> break
+                else -> error("Byte khối GIF không hợp lệ tại offset $p: ${gifBytes[p]}")
+            }
+        }
+        assertEquals(3, frameCount)
+        assertEquals(listOf(8, 12, 16), delays)
+        assertEquals(gifBytes.lastIndex, p)
+
+        // Giải mã lại bằng Skia/BitmapFactory gốc của Android để xác thực luồng LZW hợp lệ hoàn toàn.
+        val decoded = BitmapFactory.decodeFile(gifOut.path)
+        assertTrue(decoded != null, "BitmapFactory không giải mã được GIF89a đã xuất")
+        try {
+            assertEquals(64, decoded.width)
+            assertEquals(64, decoded.height)
+            assertEquals(0, Color.alpha(decoded.getPixel(2, 2)))
+            assertEquals(255, Color.alpha(decoded.getPixel(32, 32)))
+            assertTrue(Color.red(decoded.getPixel(32, 32)) > 170)
+        } finally {
+            decoded.recycle()
+        }
+
+        // Lần gửi thứ 2 phải dùng lại cache .gif không nén lại.
+        val stamp = gifOut.lastModified()
+        val second = sender.prepare(animatedItem, webpFile, listOf("image/gif", "image/webp"))
+        assertEquals(prepared, second)
+        assertEquals(stamp, gifOut.lastModified())
+
+        // Khi không app nào nhận commitContent (Share fallback), vẫn chia sẻ file .gif động.
+        val shared = sender.prepare(animatedItem, webpFile, emptyList())
+        assertIs<MediaSender.Prepared.Share>(shared)
+        assertEquals("image/gif", shared.mime)
+    }
+
+    @Test
+    fun corruptAnimatedWebpFallsBackCleanlyWhenEditorAcceptsWebp() = runTest {
+        val corrupt = File(mediaDir, "bad_anim.webp").apply { writeText("not-a-valid-webp") }
+        val animatedItem = item(MediaKind.GIF, "image/webp", "bad_anim.webp")
+        val prepared = sender.prepare(animatedItem, corrupt, listOf("image/webp", "image/gif"))
+        assertIs<MediaSender.Prepared.Commit>(prepared)
+        assertEquals("image/webp", prepared.mime)
     }
 }

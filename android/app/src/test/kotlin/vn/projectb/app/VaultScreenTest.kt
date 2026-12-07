@@ -1201,4 +1201,69 @@ class VaultScreenTest {
             client.close()
         }
     }
+
+    @Test
+    fun itemDetailDialogAlignsDeleteOnLeftOfPinnedFooterRowWithCloseAndSave() {
+        val userData = UserData.get(context)
+        val mediaFile = File(userData.media.dir, "zameo_1.webp").apply {
+            parentFile?.mkdirs()
+            writeBytes("RIFF\u0010\u0000\u0000\u0000WEBPVP8X".toByteArray(Charsets.ISO_8859_1))
+        }
+        runBlocking {
+            userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.GIF,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = mediaFile.name,
+                    mime = "image/webp",
+                    width = 240,
+                    height = 240,
+                    sizeBytes = 63_488L,
+                    sha256 = "9".repeat(64),
+                    addedAt = 100L,
+                    name = "Zameo 1",
+                ),
+            )
+        }
+
+        val client = KeyboardApiClient(MockEngine { respond(ByteArray(0), HttpStatusCode.NotFound) })
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        val displayHeightDp = context.resources.displayMetrics.run { heightPixels / density }.dp
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    StickerScreen(
+                        userData = userData,
+                        importer = importer,
+                        settings = KeyboardSettings(),
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                        onOpenStorage = {},
+                        onBack = {},
+                        apiClient = client,
+                    )
+                }
+            }
+
+            waitUntilReady {
+                compose.onAllNodesWithContentDescription("Zameo 1").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Zameo 1").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Chi tiết mục").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            val deleteBounds = compose.onNode(hasText("Xoá") and hasAnyAncestor(isDialog())).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val closeBounds = compose.onNode(hasText("Đóng") and hasAnyAncestor(isDialog())).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val saveBounds = compose.onNode(hasText("Lưu") and hasAnyAncestor(isDialog())).assertIsDisplayed().getUnclippedBoundsInRoot()
+
+            // Nút Xoá nằm cùng hàng đáy với Đóng & Lưu (không trôi lơ lửng giữa hộp thoại) và nằm hẳn bên trái Đóng.
+            val rowDelta = kotlin.math.abs((deleteBounds.top - closeBounds.top).value)
+            assertTrue(rowDelta < 12f, "Xoá không cùng hàng đáy với Đóng: delete=$deleteBounds close=$closeBounds")
+            assertTrue(deleteBounds.right <= closeBounds.left, "Xoá phải nằm bên trái Đóng: delete=$deleteBounds close=$closeBounds")
+            assertTrue(saveBounds.bottom <= displayHeightDp, "Nút Lưu bị tràn đáy: save=$saveBounds screen=$displayHeightDp")
+        } finally {
+            client.close()
+        }
+    }
 }

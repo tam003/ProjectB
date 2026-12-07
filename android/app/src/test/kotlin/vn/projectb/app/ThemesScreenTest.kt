@@ -283,34 +283,42 @@ class ThemesScreenTest {
             }
         }
 
+        fun waitOnMain(condition: () -> Boolean) {
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.mainClock.advanceTimeByFrame()
+                condition()
+            }
+        }
+
         compose.onNodeWithText("Nhập").performClick()
         assertEquals(listOf("*/*"), (lastMimeInput as? Array<*>)?.toList())
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Đã nhập chủ đề «Gói nhập»").fetchSemanticsNodes().isNotEmpty() }
+        waitOnMain { compose.onAllNodesWithText("Đã nhập chủ đề «Gói nhập»").fetchSemanticsNodes().isNotEmpty() }
 
         compose.onNodeWithText("Nhập").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("File không phải gói .kbtheme hợp lệ").fetchSemanticsNodes().isNotEmpty() }
+        waitOnMain { compose.onAllNodesWithText("File không phải gói .kbtheme hợp lệ").fetchSemanticsNodes().isNotEmpty() }
 
-        compose.waitUntil(5_000) {
+        waitOnMain {
             compose.onAllNodesWithContentDescription("Tuỳ chọn cho Gói nhập").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Tuỳ chọn cho Gói nhập").performClick()
         compose.onNodeWithText("Xuất .kbtheme").performClick()
         compose.onNodeWithText("Lưu vào máy").performClick()
         assertEquals("goi-nhap.kbtheme", lastMimeInput)
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Đã lưu tệp .kbtheme").fetchSemanticsNodes().isNotEmpty() }
+        waitOnMain { compose.onAllNodesWithText("Đã lưu tệp .kbtheme").fetchSemanticsNodes().isNotEmpty() }
 
         val readBack = savedKbTheme.inputStream().use { KbThemeArchive.read(it) }
         assertIs<KbThemeReadResult.Success>(readBack)
         assertEquals("Gói nhập", readBack.spec.name)
 
         // Kiểm tra thêm luồng nhấn "Chia sẻ" trong hộp thoại xuất .kbtheme.
-        compose.waitUntil(5_000) {
+        waitOnMain {
             compose.onAllNodesWithContentDescription("Tuỳ chọn cho Gói nhập").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Tuỳ chọn cho Gói nhập").performClick()
         compose.onNodeWithText("Xuất .kbtheme").performClick()
         compose.onNodeWithText("Chia sẻ").performClick()
-        compose.waitUntil(5_000) { shadowOf(context as Application).peekNextStartedActivity() != null }
+        waitOnMain { shadowOf(context as Application).peekNextStartedActivity() != null }
         val shareChooser = shadowOf(context as Application).nextStartedActivity
         assertNotNull(shareChooser)
         assertEquals(Intent.ACTION_CHOOSER, shareChooser.action)
