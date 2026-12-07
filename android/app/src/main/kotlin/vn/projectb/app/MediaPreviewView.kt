@@ -36,6 +36,7 @@ private sealed interface PreviewLoadState {
 private class LifecycleAwareImageView(context: Context) : ImageView(context) {
     // Mặc định đang hiển thị để ảnh động khởi chạy ngay khi gắn vào giao diện; hệ thống sẽ gọi onVisibilityAggregated(false) nếu ẩn/xuống nền.
     private var visibleToUser = true
+    var animationEnabled: Boolean = true
 
     // Dừng AnimatedImageDrawable khi view bị ẩn hoặc ứng dụng xuống nền để tránh tốn CPU/pin.
     override fun onVisibilityAggregated(isVisible: Boolean) {
@@ -46,7 +47,7 @@ private class LifecycleAwareImageView(context: Context) : ImageView(context) {
 
     fun syncAnimation() {
         val anim = drawable as? Animatable ?: return
-        if (visibleToUser) {
+        if (visibleToUser && animationEnabled) {
             if (!anim.isRunning) anim.start()
         } else if (anim.isRunning) {
             anim.stop()
@@ -60,11 +61,13 @@ internal fun MediaDrawableImage(
     drawable: Drawable,
     modifier: Modifier = Modifier,
     scaleType: ImageView.ScaleType = ImageView.ScaleType.FIT_CENTER,
+    animate: Boolean = true,
 ) {
     AndroidView(
         factory = { ctx ->
             LifecycleAwareImageView(ctx).apply {
                 this.scaleType = scaleType
+                this.animationEnabled = animate
                 // Nhường toàn bộ cử chỉ chạm và nhấn giữ cho thành phần Compose bao ngoài.
                 isClickable = false
                 isLongClickable = false
@@ -73,6 +76,7 @@ internal fun MediaDrawableImage(
         },
         update = { view ->
             if (view.scaleType != scaleType) view.scaleType = scaleType
+            view.animationEnabled = animate
             val previous = view.drawable
             if (previous !== drawable) {
                 (previous as? Animatable)?.stop()
@@ -104,6 +108,7 @@ internal fun RemotePreviewImage(
     sizeDp: Dp,
     modifier: Modifier = Modifier,
     scaleType: ImageView.ScaleType = ImageView.ScaleType.FIT_CENTER,
+    animate: Boolean = true,
 ) {
     val context = LocalContext.current
     val sizePx = with(LocalDensity.current) { sizeDp.roundToPx() }
@@ -127,7 +132,7 @@ internal fun RemotePreviewImage(
         when (val current = state) {
             PreviewLoadState.Loading -> Unit
             PreviewLoadState.Missing -> Unit
-            is PreviewLoadState.Ready -> MediaDrawableImage(current.drawable, Modifier.fillMaxSize(), scaleType)
+            is PreviewLoadState.Ready -> MediaDrawableImage(current.drawable, Modifier.fillMaxSize(), scaleType, animate)
         }
     }
 }

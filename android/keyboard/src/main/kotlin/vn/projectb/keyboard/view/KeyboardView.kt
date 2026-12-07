@@ -4,11 +4,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Handler
@@ -20,10 +24,15 @@ import android.view.ViewConfiguration
 import androidx.annotation.VisibleForTesting
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import vn.projectb.data.KeyShape
 import vn.projectb.data.KeyboardSettings
 import vn.projectb.data.OneHanded
+import vn.projectb.data.OrnamentPlacement
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.keyboard.R
 import vn.projectb.keyboard.input.KeyRepeat
@@ -167,13 +176,35 @@ class KeyboardView(context: Context) : View(context) {
     private var radius = theme.cornerRadiusDp * density
     private val hintInset = 5f * density
     private val keyDrawer = KeyShapeDrawer()
+    private val keyGradPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val innerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val ornamentPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val strokeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val shadowTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+        style = Paint.Style.FILL
+    }
     private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.RIGHT
         textSize = HINT_TEXT_DP * density
         color = theme.hint
     }
     private val rect = RectF()
+    private val auxRect = RectF()
+    private val unitRect = RectF(0f, 0f, 1f, 1f)
+    private val shaderMatrix = Matrix()
+    private val ornamentMatrix = Matrix()
+    private var charGradShader: LinearGradient? = null
+    private var fnGradShader: LinearGradient? = null
+    private var ornamentPathKey: String? = null
+    private var ornamentUpdatedAt: Long = -1L
+    private var ornamentBitmap: Bitmap? = null
 
     private val touch = KeyTouchHandler(
         touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
@@ -301,12 +332,33 @@ class KeyboardView(context: Context) : View(context) {
         previewAnimatedDrawable: Drawable? = null,
     ) {
         val heightChanged = theme.keyHeightPercent != newTheme.keyHeightPercent
+        val spaceLabelChanged = theme.spaceLabel != newTheme.spaceLabel
         theme = newTheme
         radius = newTheme.cornerRadiusDp * density
         val tf = FontCatalog.typeface(context, newTheme.fontId)
+        val skew = if (newTheme.textItalic) ITALIC_SKEW_X else 0f
         textPaint.typeface = tf
+        textPaint.textSkewX = skew
+        strokeTextPaint.typeface = tf
+        strokeTextPaint.textSkewX = skew
+        shadowTextPaint.typeface = tf
+        shadowTextPaint.textSkewX = skew
         hintPaint.typeface = tf
         hintPaint.color = newTheme.hint
+        charGradShader = newTheme.effectiveKeyGradientEnd?.let { endColor ->
+            LinearGradient(0f, 0f, 0f, 1f, intArrayOf(endColor and 0x00FFFFFF, endColor), floatArrayOf(0.08f, 1f), Shader.TileMode.CLAMP)
+        }
+        fnGradShader = newTheme.effectiveFunctionKeyGradientEnd?.let { endColor ->
+            LinearGradient(0f, 0f, 0f, 1f, intArrayOf(endColor and 0x00FFFFFF, endColor), floatArrayOf(0.08f, 1f), Shader.TileMode.CLAMP)
+        }
+        ornamentPaint.alpha = (newTheme.ornamentAlpha.coerceIn(10, 100) * 255) / 100
+        syncOrnamentBitmap(newTheme.ornamentFile, newTheme.background.updatedAt)
+        if (spaceLabelChanged) {
+            state?.let { current ->
+                labels = (current.layout.rows.flatMap { it.keys } + KeyboardGeometry.SWITCH_KEY + KeyboardGeometry.EXIT_KEY)
+                    .associateWith { labelFor(it, current) }
+            }
+        }
         syncSizeMetrics()
         rebuildKeyIcons(newTheme)
         if (backgroundCache != null && backgroundCache !== attachedCache) {
@@ -451,6 +503,7 @@ class KeyboardView(context: Context) : View(context) {
                 density = density,
             )
             if (labelDy != 0f) rect.offset(0f, labelDy)
+            drawArtisanKeyOverlays(canvas, rect, key.spec, isPressed, isAccentFill, borderWidthPx)
             drawLabel(canvas, labels[key.spec].orEmpty(), key.spec, isPressed, s)
             if (s.showHints) {
                 key.spec.hint?.let { canvas.drawText(it, rect.right - hintInset, rect.top + hintInset + hintPaint.textSize, hintPaint) }
@@ -492,8 +545,153 @@ class KeyboardView(context: Context) : View(context) {
         key.spec.code == KeyCode.ENTER -> theme.accent
         key.spec.code == KeyCode.SHIFT && s.shiftMode != ShiftState.Mode.OFF -> theme.accent
         key.spec.code == KeyCode.SELECT && s.selecting -> theme.accent
-        key.spec.code == KeyCode.CHAR || key.spec.code == KeyCode.SPACE -> theme.effectiveKeyFill
+        key.spec.code == KeyCode.SPACE -> theme.effectiveSpaceKeyFill
+        key.spec.code == KeyCode.CHAR -> theme.effectiveKeyFill
         else -> theme.effectiveFunctionKeyFill
+    }
+
+    private fun drawArtisanKeyOverlays(
+        canvas: Canvas,
+        keyBounds: RectF,
+        spec: KeySpec,
+        isPressed: Boolean,
+        isAccentFill: Boolean,
+        borderWidthPx: Float,
+    ) {
+        val openShape = theme.keyShape == KeyShape.OUTLINE || theme.keyShape == KeyShape.UNDERLINE || theme.keyShape == KeyShape.GHOST
+        val clampedR = min(radius, min(keyBounds.width(), keyBounds.height()) * 0.5f)
+        if (!isPressed && !isAccentFill && !openShape && theme.keyOpacity > 0) {
+            val isChar = spec.code == KeyCode.CHAR
+            val grad = if (isChar) charGradShader else if (spec.code != KeyCode.SPACE) fnGradShader else null
+            if (grad != null && isRoundedOverlayCompatible(theme.keyShape)) {
+                shaderMatrix.setRectToRect(unitRect, keyBounds, Matrix.ScaleToFit.FILL)
+                grad.setLocalMatrix(shaderMatrix)
+                keyGradPaint.shader = grad
+                canvas.drawRoundRect(keyBounds, clampedR, clampedR, keyGradPaint)
+            }
+        }
+        val innerColor = theme.innerBorderColor
+        if (innerColor != null && !isPressed && !openShape && isRoundedOverlayCompatible(theme.keyShape)) {
+            val inset = borderWidthPx + 1.5f * density
+            if (keyBounds.width() > inset * 2.5f && keyBounds.height() > inset * 2.5f) {
+                auxRect.set(keyBounds.left + inset, keyBounds.top + inset, keyBounds.right - inset, keyBounds.bottom - inset)
+                val innerR = (clampedR - inset * 0.7f).coerceAtLeast(1f * density)
+                innerBorderPaint.color = innerColor
+                innerBorderPaint.strokeWidth = 0.75f * density
+                canvas.drawRoundRect(auxRect, innerR, innerR, innerBorderPaint)
+            }
+        }
+        val orn = ornamentBitmap ?: return
+        if (orn.isRecycled || orn.width <= 0 || orn.height <= 0) return
+        val baseScale = if (spec.code == KeyCode.SPACE) theme.ornamentScale * 1.15f else theme.ornamentScale
+        val targetSize = (keyBounds.height() * baseScale).coerceIn(8f * density, keyBounds.height() * 0.92f)
+        val overflow = theme.ornamentOverflowDp * density
+        val sx = targetSize / orn.width.toFloat()
+        val sy = targetSize / orn.height.toFloat()
+        val canPairHorizontal = spec.code == KeyCode.SPACE || keyBounds.width() >= targetSize * 1.15f
+
+        when (theme.ornamentPlacement) {
+            OrnamentPlacement.BOTTOM_CORNERS -> {
+                drawCornerOrnament(canvas, orn, keyBounds.left - overflow, keyBounds.bottom + overflow - targetSize, sx, sy, flipX = false, flipY = false)
+                if (canPairHorizontal) {
+                    drawCornerOrnament(canvas, orn, keyBounds.right + overflow - targetSize, keyBounds.bottom + overflow - targetSize, sx, sy, flipX = true, flipY = false)
+                }
+            }
+            OrnamentPlacement.BOTTOM_LEFT -> {
+                drawCornerOrnament(canvas, orn, keyBounds.left - overflow, keyBounds.bottom + overflow - targetSize, sx, sy, flipX = false, flipY = false)
+                if (spec.code == KeyCode.SPACE) {
+                    drawCornerOrnament(canvas, orn, keyBounds.right + overflow - targetSize, keyBounds.bottom + overflow - targetSize, sx, sy, flipX = true, flipY = false)
+                }
+            }
+            OrnamentPlacement.TOP_CORNERS -> {
+                drawCornerOrnament(canvas, orn, keyBounds.left - overflow, keyBounds.top - overflow, sx, sy, flipX = false, flipY = true)
+                if (canPairHorizontal) {
+                    drawCornerOrnament(canvas, orn, keyBounds.right + overflow - targetSize, keyBounds.top - overflow, sx, sy, flipX = true, flipY = true)
+                }
+            }
+            OrnamentPlacement.DIAGONAL -> {
+                drawCornerOrnament(canvas, orn, keyBounds.left - overflow, keyBounds.bottom + overflow - targetSize, sx, sy, flipX = false, flipY = false)
+                drawCornerOrnament(canvas, orn, keyBounds.right + overflow - targetSize, keyBounds.top - overflow, sx, sy, flipX = true, flipY = true)
+            }
+            OrnamentPlacement.ALL_CORNERS -> {
+                drawCornerOrnament(canvas, orn, keyBounds.left - overflow, keyBounds.bottom + overflow - targetSize, sx, sy, flipX = false, flipY = false)
+                drawCornerOrnament(canvas, orn, keyBounds.left - overflow, keyBounds.top - overflow, sx, sy, flipX = false, flipY = true)
+                if (canPairHorizontal) {
+                    drawCornerOrnament(canvas, orn, keyBounds.right + overflow - targetSize, keyBounds.bottom + overflow - targetSize, sx, sy, flipX = true, flipY = false)
+                    drawCornerOrnament(canvas, orn, keyBounds.right + overflow - targetSize, keyBounds.top - overflow, sx, sy, flipX = true, flipY = true)
+                }
+            }
+        }
+    }
+
+    private fun drawCornerOrnament(
+        canvas: Canvas,
+        bmp: Bitmap,
+        left: Float,
+        top: Float,
+        sx: Float,
+        sy: Float,
+        flipX: Boolean,
+        flipY: Boolean,
+    ) {
+        ornamentMatrix.reset()
+        ornamentMatrix.postScale(if (flipX) -sx else sx, if (flipY) -sy else sy)
+        ornamentMatrix.postTranslate(
+            if (flipX) left + bmp.width * sx else left,
+            if (flipY) top + bmp.height * sy else top,
+        )
+        canvas.drawBitmap(bmp, ornamentMatrix, ornamentPaint)
+    }
+
+    private fun isRoundedOverlayCompatible(shape: KeyShape): Boolean = when (shape) {
+        KeyShape.ROUNDED,
+        KeyShape.GLASS,
+        KeyShape.GRADIENT_DEPTH,
+        KeyShape.SMOKE,
+        KeyShape.GLOSSY_GLASS,
+        KeyShape.BEVEL_RIM,
+        KeyShape.SQUIRCLE,
+        KeyShape.KEYCAP_3D,
+        KeyShape.DOUBLE_BORDER,
+        KeyShape.NEON,
+        KeyShape.PILL,
+        -> true
+        else -> false
+    }
+
+    private fun syncOrnamentBitmap(file: File?, updatedAt: Long) {
+        val nextKey = file?.path
+        if (nextKey == ornamentPathKey && updatedAt == ornamentUpdatedAt) return
+        val previous = ornamentBitmap
+        ornamentBitmap = null
+        ornamentPathKey = nextKey
+        ornamentUpdatedAt = updatedAt
+        if (previous != null && !previous.isRecycled) {
+            previous.recycle()
+        }
+        if (file == null || !file.isFile) return
+        ornamentBitmap = decodeOrnamentBounded(file)
+    }
+
+    private fun decodeOrnamentBounded(file: File): Bitmap? = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val longest = max(bounds.outWidth, bounds.outHeight)
+        if (longest <= 0) {
+            null
+        } else {
+            var sample = 1
+            while (longest / (sample * 2) >= MAX_ORNAMENT_DECODE_PX) sample *= 2
+            BitmapFactory.decodeFile(
+                file.path,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                },
+            )
+        }
+    } catch (_: Throwable) {
+        null
     }
 
     private fun drawLabel(canvas: Canvas, label: String, spec: KeySpec, pressed: Boolean, s: State) {
@@ -541,9 +739,26 @@ class KeyboardView(context: Context) : View(context) {
             spec.code == KeyCode.SPACE -> 13f
             else -> 14.5f
         }
-        textPaint.textSize = baseSize * density * textScale
+        val sizePx = baseSize * density * textScale
+        textPaint.textSize = sizePx
         val baseline = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2
-        canvas.drawText(label, rect.centerX(), baseline, textPaint)
+        val cx = rect.centerX()
+        val accented = isAccented(spec, pressed, s)
+        val shadowColor = theme.textShadowColor
+        if (shadowColor != null && !accented) {
+            shadowTextPaint.textSize = sizePx
+            shadowTextPaint.color = shadowColor
+            val offset = if (big) 1.1f * density else 0.75f * density
+            canvas.drawText(label, cx, baseline + offset, shadowTextPaint)
+        }
+        val strokeColor = theme.textStrokeColor
+        if (strokeColor != null && theme.textStrokeWidthDp > 0f && !accented) {
+            strokeTextPaint.textSize = sizePx
+            strokeTextPaint.color = strokeColor
+            strokeTextPaint.strokeWidth = theme.textStrokeWidthDp * density * (if (big) 1f else 0.72f)
+            canvas.drawText(label, cx, baseline, strokeTextPaint)
+        }
+        canvas.drawText(label, cx, baseline, textPaint)
     }
 
     private fun drawIconWithText(canvas: Canvas, icon: Drawable?, text: String, iconFirst: Boolean) {
@@ -573,7 +788,7 @@ class KeyboardView(context: Context) : View(context) {
         KeyCode.SHIFT -> if (s.shiftMode == ShiftState.Mode.LOCKED) "⇪" else "⇧"
         KeyCode.BACKSPACE -> "⌫"
         KeyCode.ENTER -> s.enterLabel
-        KeyCode.SPACE -> s.spaceLabel
+        KeyCode.SPACE -> theme.spaceLabel ?: s.spaceLabel
         KeyCode.SYMBOLS -> "?123"
         KeyCode.SYMBOLS_SHIFT -> "=\\<"
         KeyCode.ALPHABET -> "ABC"
@@ -815,6 +1030,8 @@ class KeyboardView(context: Context) : View(context) {
     private companion object {
         const val DEFAULT_LONG_PRESS_MS = 400L
         const val HINT_TEXT_DP = 10f
+        const val ITALIC_SKEW_X = -0.18f
+        const val MAX_ORNAMENT_DECODE_PX = 192
 
         // Một ký tự mỗi 12dp: vuốt hết bề ngang phím cách (khoảng 140dp) dời được hơn chục ký tự.
         const val CURSOR_STEP_DP = 12f

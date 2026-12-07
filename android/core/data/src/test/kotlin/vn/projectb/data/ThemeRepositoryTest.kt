@@ -209,6 +209,50 @@ class ThemeRepositoryTest {
     }
 
     @Test
+    fun importAndExportPreservesKeyOrnamentAndArtisanKeyFields() = runTest {
+        val tinyPng = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        )
+        val artisanSpec = BuiltInThemes.LIGHT_SPEC.copy(
+            name = "Hoa Xuân",
+            key = BuiltInThemes.LIGHT_SPEC.key.copy(
+                gradientEndColor = "#FFA8D7AE",
+                functionGradientEndColor = "#FFEDE1AD",
+                spaceFillColor = "#FFFFF7D4",
+                innerBorderColor = "#90FFFBE0",
+                ornamentFile = KbThemeArchive.KEY_ORNAMENT_PNG,
+                ornamentPlacement = OrnamentPlacement.BOTTOM_CORNERS,
+                ornamentScale = 0.35f,
+                ornamentOverflowDp = 1.4f,
+                ornamentAlpha = 96,
+                spaceLabel = "Hoa Xuân",
+                textItalic = true,
+                textStrokeColor = "#E8FFFDF2",
+                textStrokeWidthDp = 1.8f,
+                textShadowColor = "#30213A26",
+            ),
+        )
+        val zipOut = ByteArrayOutputStream()
+        KbThemeArchive.write(artisanSpec, null, zipOut, ornamentBytes = tinyPng)
+        val imported = assertIs<ThemeRepository.ImportThemeResult.Success>(
+            repo.importKbTheme(ByteArrayInputStream(zipOut.toByteArray()), source = ThemeSource.SERVER, remoteSlug = "hoa-xuan"),
+        )
+        val loaded = assertNotNull(repo.loadSpec(imported.theme.id))
+        assertEquals(KbThemeArchive.KEY_ORNAMENT_PNG, loaded.key.ornamentFile)
+        assertEquals("Hoa Xuân", loaded.key.spaceLabel)
+        assertTrue(loaded.key.textItalic)
+        assertEquals("#FFA8D7AE", loaded.key.gradientEndColor)
+        assertTrue(repo.ornamentFileFor(imported.theme.dirName, loaded.key.ornamentFile)?.isFile == true)
+
+        val reExport = ByteArrayOutputStream()
+        assertTrue(repo.exportKbTheme(imported.theme.id, reExport))
+        val reread = assertIs<KbThemeReadResult.Success>(KbThemeArchive.read(ByteArrayInputStream(reExport.toByteArray())))
+        assertEquals(tinyPng.size, reread.ornamentBytes?.size)
+        assertEquals("Hoa Xuân", reread.spec.key.spaceLabel)
+    }
+
+    @Test
     fun importKbThemeRejectsCorruptImageAndBadArchive() = runTest {
         assertIs<ThemeRepository.ImportThemeResult.Error>(
             repo.importKbTheme(ByteArrayInputStream("not-a-zip".toByteArray())),

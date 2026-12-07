@@ -35,6 +35,9 @@ data class RemoteTheme(
     val effect: String? = null,
     val keyShape: String? = null,
     val animatedImage: Boolean = false,
+    val hasOrnament: Boolean = false,
+    val font: String? = null,
+    val soundPack: String? = null,
     val source: String = "system",
     val authorName: String? = null,
 ) {

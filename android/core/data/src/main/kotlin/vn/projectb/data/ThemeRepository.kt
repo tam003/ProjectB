@@ -66,6 +66,12 @@ class ThemeRepository(
         return file.takeIf { it.isFile }
     }
 
+    fun ornamentFileFor(dirName: String, ornamentFile: String?): File? {
+        if (!isSafeSingleSegmentName(dirName) || ornamentFile == null || !isSafeSingleSegmentName(ornamentFile)) return null
+        val file = File(File(rootDir, dirName), ornamentFile)
+        return file.takeIf { it.isFile }
+    }
+
     suspend fun backgroundFile(id: String): File? = withContext(io) {
         val entity = dao.findById(id) ?: return@withContext null
         val spec = loadSpecFromDir(entity.dirName) ?: return@withContext null
@@ -76,11 +82,13 @@ class ThemeRepository(
         spec: ThemeSpec,
         backgroundWebp: ByteArray? = null,
         source: String = ThemeSource.USER,
+        ornamentBytes: ByteArray? = null,
     ): CustomThemeEntity = saveIntoDir(
         dirName = UUID.randomUUID().toString(),
         spec = spec,
         backgroundWebp = backgroundWebp,
         source = source,
+        ornamentBytes = ornamentBytes,
     )
 
     private suspend fun saveIntoDir(
@@ -88,6 +96,7 @@ class ThemeRepository(
         spec: ThemeSpec,
         backgroundWebp: ByteArray?,
         source: String,
+        ornamentBytes: ByteArray? = null,
     ): CustomThemeEntity = withContext(io) {
         writeMutex.withLock {
             val id = "$CUSTOM_PREFIX$dirName"
@@ -102,12 +111,19 @@ class ThemeRepository(
                 } else {
                     null
                 }
-                val finalSpec = prepareSpec(spec, payload?.meta)
+                val ornamentFileName = resolveOrnamentFileName(ornamentBytes)
+                val finalSpec = prepareSpec(spec, payload?.meta, ornamentFileName)
                 if (payload != null) {
                     writeAtomic(File(themeDir, payload.meta.imageFile), payload.bytes)
                     deleteBackgroundFiles(themeDir, keepFileName = payload.meta.imageFile)
                 } else {
                     deleteBackgroundFiles(themeDir)
+                }
+                if (ornamentBytes != null && ornamentFileName != null) {
+                    writeAtomic(File(themeDir, ornamentFileName), ornamentBytes)
+                    deleteOrnamentFiles(themeDir, keepFileName = ornamentFileName)
+                } else {
+                    deleteOrnamentFiles(themeDir)
                 }
                 writeAtomic(File(themeDir, KbThemeArchive.THEME_JSON), finalSpec.encode().toByteArray(Charsets.UTF_8))
                 val now = clock()
@@ -154,41 +170,67 @@ class ThemeRepository(
             if (!themeDir.isDirectory && !themeDir.mkdirs()) throw IOException("Không tạo được thư mục chủ đề")
             val existingSpec = loadSpecFromDir(existing.dirName)
             val wantsImage = spec.background.type == ThemeBackgroundType.IMAGE
-            val finalSpec = when (background) {
-                BackgroundChange.Clear -> {
-                    deleteBackgroundFiles(themeDir)
-                    prepareSpec(spec, null)
-                }
-                is BackgroundChange.Replace -> {
-                    if (wantsImage) {
-                        val payload = resolveImagePayload(background.webpBytes)
-                        writeAtomic(File(themeDir, payload.meta.imageFile), payload.bytes)
-                        // Ghi file mới xong mới dọn file định dạng còn lại để tránh mất ảnh nền nếu thao tác ghi gặp lỗi.
-                        deleteBackgroundFiles(themeDir, keepFileName = payload.meta.imageFile)
-                        prepareSpec(spec, payload.meta)
-                    } else {
-                        deleteBackgroundFiles(themeDir)
-                        prepareSpec(spec, null)
-                    }
-                }
-                BackgroundChange.Keep -> {
-                    if (!wantsImage) {
-                        deleteBackgroundFiles(themeDir)
-                        prepareSpec(spec, null)
-                    } else {
-                        val keptFile = findExistingBackgroundFile(themeDir, spec, existingSpec)
-                        if (keptFile != null) {
-                            deleteBackgroundFiles(themeDir, keepFileName = keptFile.name)
-                            val animated = keptFile.length() <= KbThemeArchive.MAX_IMAGE_BYTES &&
-                                ImageSniffer.sniff(readHead(keptFile))?.animated == true
-                            prepareSpec(spec, ResolvedImageMeta(keptFile.name, animated))
-                        } else {
+                val existingOrnament = findExistingOrnamentFile(themeDir, spec, existingSpec)?.name
+                val finalSpec = prepareSpec(
+                    spec = when (background) {
+                        BackgroundChange.Clear -> {
                             deleteBackgroundFiles(themeDir)
-                            prepareSpec(spec, null)
+                            spec
                         }
-                    }
+                        is BackgroundChange.Replace -> {
+                            if (wantsImage) {
+                                val payload = resolveImagePayload(background.webpBytes)
+                                writeAtomic(File(themeDir, payload.meta.imageFile), payload.bytes)
+                                // Ghi file mới xong mới dọn file định dạng còn lại để tránh mất ảnh nền nếu thao tác ghi gặp lỗi.
+                                deleteBackgroundFiles(themeDir, keepFileName = payload.meta.imageFile)
+                                spec.copy(
+                                    background = spec.background.copy(
+                                        imageFile = payload.meta.imageFile,
+                                        animatedImage = payload.meta.animatedImage,
+                                    ),
+                                )
+                            } else {
+                                deleteBackgroundFiles(themeDir)
+                                spec
+                            }
+                        }
+                        BackgroundChange.Keep -> {
+                            if (!wantsImage) {
+                                deleteBackgroundFiles(themeDir)
+                                spec
+                            } else {
+                                val keptFile = findExistingBackgroundFile(themeDir, spec, existingSpec)
+                                if (keptFile != null) {
+                                    deleteBackgroundFiles(themeDir, keepFileName = keptFile.name)
+                                    val animated = keptFile.length() <= KbThemeArchive.MAX_IMAGE_BYTES &&
+                                        ImageSniffer.sniff(readHead(keptFile))?.animated == true
+                                    spec.copy(
+                                        background = spec.background.copy(
+                                            imageFile = keptFile.name,
+                                            animatedImage = animated,
+                                        ),
+                                    )
+                                } else {
+                                    deleteBackgroundFiles(themeDir)
+                                    spec.copy(background = spec.background.copy(imageFile = null, animatedImage = false))
+                                }
+                            }
+                        }
+                    },
+                    image = if (wantsImage && background != BackgroundChange.Clear) {
+                        findExistingBackgroundFile(themeDir, spec, existingSpec)?.let { kept ->
+                            val animated = kept.length() <= KbThemeArchive.MAX_IMAGE_BYTES &&
+                                ImageSniffer.sniff(readHead(kept))?.animated == true
+                            ResolvedImageMeta(kept.name, animated)
+                        }
+                    } else {
+                        null
+                    },
+                    ornamentFileName = if (spec.key.ornamentFile != null) existingOrnament else null,
+                )
+                if (finalSpec.key.ornamentFile == null) {
+                    deleteOrnamentFiles(themeDir)
                 }
-            }
             writeAtomic(File(themeDir, KbThemeArchive.THEME_JSON), finalSpec.encode().toByteArray(Charsets.UTF_8))
             val updated = existing.copy(
                 name = finalSpec.name,
@@ -255,9 +297,9 @@ class ThemeRepository(
                 try {
                     val fixedDir = remoteSlug?.let(::serverThemeDirName)
                     val saved = if (fixedDir != null) {
-                        saveIntoDir(fixedDir, read.spec, imageBytes, source)
+                        saveIntoDir(fixedDir, read.spec, imageBytes, source, read.ornamentBytes)
                     } else {
-                        saveNew(read.spec, imageBytes, source)
+                        saveNew(read.spec, imageBytes, source, read.ornamentBytes)
                     }
                     ImportThemeResult.Success(saved)
                 } catch (_: IOException) {
@@ -277,8 +319,15 @@ class ThemeRepository(
                 null
             }
         }
+        val ornBytes = ornamentFileFor(entity.dirName, spec.key.ornamentFile)?.let { file ->
+            try {
+                file.readBytes()
+            } catch (_: IOException) {
+                null
+            }
+        }
         try {
-            KbThemeArchive.write(spec, bgBytes, output)
+            KbThemeArchive.write(spec, bgBytes, output, ornBytes)
             true
         } catch (_: IOException) {
             false
@@ -338,26 +387,56 @@ class ThemeRepository(
         ByteArray(0)
     }
 
-    private fun prepareSpec(spec: ThemeSpec, image: ResolvedImageMeta?): ThemeSpec =
-        if (image != null) {
-            spec.copy(
-                background = spec.background.copy(
+    private fun deleteOrnamentFiles(themeDir: File, keepFileName: String? = null) {
+        if (keepFileName != KbThemeArchive.KEY_ORNAMENT_WEBP) {
+            File(themeDir, KbThemeArchive.KEY_ORNAMENT_WEBP).delete()
+        }
+        if (keepFileName != KbThemeArchive.KEY_ORNAMENT_PNG) {
+            File(themeDir, KbThemeArchive.KEY_ORNAMENT_PNG).delete()
+        }
+    }
+
+    private fun findExistingOrnamentFile(themeDir: File, newSpec: ThemeSpec, existingSpec: ThemeSpec?): File? {
+        val candidates = listOfNotNull(
+            newSpec.key.ornamentFile?.takeIf(::isSafeSingleSegmentName),
+            existingSpec?.key?.ornamentFile?.takeIf(::isSafeSingleSegmentName),
+            KbThemeArchive.KEY_ORNAMENT_WEBP,
+            KbThemeArchive.KEY_ORNAMENT_PNG,
+        ).distinct()
+        return candidates.map { File(themeDir, it) }.firstOrNull { it.isFile }
+    }
+
+    private fun resolveOrnamentFileName(bytes: ByteArray?): String? {
+        if (bytes == null || bytes.isEmpty() || bytes.size > KbThemeArchive.MAX_ORNAMENT_BYTES) return null
+        return when (KbThemeArchive.sniffOrnamentMime(bytes)) {
+            "image/png" -> KbThemeArchive.KEY_ORNAMENT_PNG
+            "image/webp" -> KbThemeArchive.KEY_ORNAMENT_WEBP
+            else -> null
+        }
+    }
+
+    private fun prepareSpec(spec: ThemeSpec, image: ResolvedImageMeta?, ornamentFileName: String? = null): ThemeSpec {
+        val withOrn = spec.copy(key = spec.key.copy(ornamentFile = ornamentFileName))
+        return if (image != null) {
+            withOrn.copy(
+                background = withOrn.background.copy(
                     type = ThemeBackgroundType.IMAGE,
                     imageFile = image.imageFile,
                     animatedImage = image.animatedImage,
-                    blurRadius = if (image.animatedImage) 0 else spec.background.blurRadius,
+                    blurRadius = if (image.animatedImage) 0 else withOrn.background.blurRadius,
                 ),
             ).sanitized()
         } else {
-            val type = if (spec.background.type == ThemeBackgroundType.IMAGE) ThemeBackgroundType.SOLID else spec.background.type
-            spec.copy(
-                background = spec.background.copy(
+            val type = if (withOrn.background.type == ThemeBackgroundType.IMAGE) ThemeBackgroundType.SOLID else withOrn.background.type
+            withOrn.copy(
+                background = withOrn.background.copy(
                     type = type,
                     imageFile = null,
                     animatedImage = false,
                 ),
             ).sanitized()
         }
+    }
 
     // Ghi qua file tạm duy nhất + fsync rồi đổi tên nguyên tử để tránh dở dang làm hỏng file đích khi ứng dụng bị tắt đột ngột.
     private fun writeAtomic(target: File, bytes: ByteArray) {

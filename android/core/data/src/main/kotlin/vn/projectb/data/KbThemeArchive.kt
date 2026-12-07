@@ -10,7 +10,11 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 sealed interface KbThemeReadResult {
-    data class Success(val spec: ThemeSpec, val imageBytes: ByteArray?) : KbThemeReadResult
+    data class Success(
+        val spec: ThemeSpec,
+        val imageBytes: ByteArray?,
+        val ornamentBytes: ByteArray? = null,
+    ) : KbThemeReadResult
     data class Error(val reason: String) : KbThemeReadResult
 }
 
@@ -19,13 +23,21 @@ object KbThemeArchive {
     const val THEME_JSON = "theme.json"
     const val BACKGROUND_WEBP = "background.webp"
     const val BACKGROUND_GIF = "background.gif"
+    const val KEY_ORNAMENT_WEBP = "key_ornament.webp"
+    const val KEY_ORNAMENT_PNG = "key_ornament.png"
     const val MAX_ENTRIES = 10
     const val MAX_JSON_BYTES = 64 * 1024
     const val MAX_IMAGE_BYTES = 4 * 1024 * 1024
+    const val MAX_ORNAMENT_BYTES = 512 * 1024
     const val MAX_TOTAL_BYTES = 8 * 1024 * 1024
 
-    fun write(spec: ThemeSpec, imageBytes: ByteArray?, output: OutputStream) {
-        val cleanSpec = if (spec.background.type == ThemeBackgroundType.IMAGE && imageBytes != null) {
+    fun write(
+        spec: ThemeSpec,
+        imageBytes: ByteArray?,
+        output: OutputStream,
+        ornamentBytes: ByteArray? = null,
+    ) {
+        val withBg = if (spec.background.type == ThemeBackgroundType.IMAGE && imageBytes != null) {
             // Nền động giữ đúng tên background.gif / background.webp để không làm mất định dạng gốc khi xuất gói.
             val imageFile = if (spec.background.animatedImage) {
                 when (spec.background.imageFile) {
@@ -35,10 +47,19 @@ object KbThemeArchive {
             } else {
                 BACKGROUND_WEBP
             }
-            spec.copy(background = spec.background.copy(imageFile = imageFile)).sanitized()
+            spec.copy(background = spec.background.copy(imageFile = imageFile))
         } else {
             val type = if (spec.background.type == ThemeBackgroundType.IMAGE) ThemeBackgroundType.SOLID else spec.background.type
-            spec.copy(background = spec.background.copy(type = type, imageFile = null, animatedImage = false)).sanitized()
+            spec.copy(background = spec.background.copy(type = type, imageFile = null, animatedImage = false))
+        }
+        val cleanSpec = if (ornamentBytes != null) {
+            val ornName = when (withBg.key.ornamentFile) {
+                KEY_ORNAMENT_PNG, KEY_ORNAMENT_WEBP -> withBg.key.ornamentFile
+                else -> if (sniffOrnamentMime(ornamentBytes) == "image/png") KEY_ORNAMENT_PNG else KEY_ORNAMENT_WEBP
+            }
+            withBg.copy(key = withBg.key.copy(ornamentFile = ornName)).sanitized()
+        } else {
+            withBg.copy(key = withBg.key.copy(ornamentFile = null)).sanitized()
         }
         ZipOutputStream(output).use { zos ->
             zos.putNextEntry(ZipEntry(THEME_JSON))
@@ -48,6 +69,12 @@ object KbThemeArchive {
             if (cleanSpec.background.type == ThemeBackgroundType.IMAGE && imageBytes != null && imgFile != null) {
                 zos.putNextEntry(ZipEntry(imgFile))
                 zos.write(imageBytes)
+                zos.closeEntry()
+            }
+            val ornFile = cleanSpec.key.ornamentFile
+            if (ornamentBytes != null && ornFile != null && ornFile != imgFile) {
+                zos.putNextEntry(ZipEntry(ornFile))
+                zos.write(ornamentBytes)
                 zos.closeEntry()
             }
         }
@@ -114,7 +141,39 @@ object KbThemeArchive {
         } else {
             null
         }
-        return KbThemeReadResult.Success(spec, imageBytes)
+        val ornamentBytes = spec.key.ornamentFile?.let { ornName ->
+            if (ornName == THEME_JSON || ornName == spec.background.imageFile) {
+                return KbThemeReadResult.Error("Tên tệp hoạ tiết phím không hợp lệ")
+            }
+            val rawOrn = files[ornName]
+                ?: return KbThemeReadResult.Error("Gói .kbtheme thiếu tệp hoạ tiết phím đã khai báo")
+            if (rawOrn.size > MAX_ORNAMENT_BYTES) {
+                return KbThemeReadResult.Error("Tệp hoạ tiết phím vượt quá giới hạn 512 KB")
+            }
+            val mime = sniffOrnamentMime(rawOrn)
+            if (mime != "image/webp" && mime != "image/png") {
+                return KbThemeReadResult.Error("Hoạ tiết phím chỉ hỗ trợ PNG hoặc WebP trong suốt")
+            }
+            rawOrn
+        }
+        return KbThemeReadResult.Success(spec, imageBytes, ornamentBytes)
+    }
+
+    internal fun sniffOrnamentMime(bytes: ByteArray): String? {
+        if (bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() &&
+            bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() &&
+            bytes[3] == 0x47.toByte() &&
+            bytes[4] == 0x0D.toByte() &&
+            bytes[5] == 0x0A.toByte() &&
+            bytes[6] == 0x1A.toByte() &&
+            bytes[7] == 0x0A.toByte()
+        ) {
+            return "image/png"
+        }
+        val sniffed = ImageSniffer.sniff(bytes)?.mime
+        return if (sniffed == "image/webp") "image/webp" else null
     }
 
     private fun readBounded(stream: InputStream, entryLimit: Int, remainingBudget: Int): ByteArray? {

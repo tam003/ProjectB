@@ -64,7 +64,8 @@ object ThemeResolver {
         val dirName = entity?.dirName ?: id.removePrefix(ThemeRepository.CUSTOM_PREFIX)
         val spec = repository.loadSpecFromDir(dirName) ?: return systemFallback(isSystemDark)
         val bgFile = repository.backgroundFileFor(dirName, spec.background.imageFile)
-        return ResolvedKeyboardTheme.fromSpec(id, spec, bgFile, entity?.updatedAt ?: 0L)
+        val ornFile = repository.ornamentFileFor(dirName, spec.key.ornamentFile)
+        return ResolvedKeyboardTheme.fromSpec(id, spec, bgFile, entity?.updatedAt ?: 0L, ornamentFile = ornFile)
     }
 
     /** Trả `(ThemeSpec, backgroundFile?)` để mở vào Trình tạo/sửa theme (kể cả khi nhân bản Material You). */

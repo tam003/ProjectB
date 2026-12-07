@@ -239,6 +239,24 @@ private val KEY_SHAPE_LABELS = mapOf(
     "HEART" to "Trái tim",
 )
 
+private val FONT_LABELS = mapOf(
+    "be_vietnam" to "Be Vietnam",
+    "nunito" to "Nunito",
+    "quicksand" to "Quicksand",
+    "space_grotesk" to "Space Grotesk",
+    "lora" to "Lora",
+    "playfair" to "Playfair",
+    "jetbrains_mono" to "Mono",
+    "mali" to "Mali",
+)
+
+private val SOUND_LABELS = mapOf(
+    "mechanical" to "Phím cơ",
+    "typewriter" to "Đánh chữ",
+    "soft_pop" to "Êm dịu",
+    "water_drop" to "Giọt nước",
+)
+
 private fun categoryLabel(code: String): String {
     val clean = code.trim().lowercase(Locale.ROOT)
     return CATEGORY_LABELS[clean] ?: clean.replace('-', ' ').replaceFirstChar { ch ->
@@ -1490,6 +1508,24 @@ private fun ThemeDetailDialog(
         ?.uppercase(Locale.ROOT)
         ?.takeIf { it.isNotEmpty() }
         ?.let { KEY_SHAPE_LABELS[it] ?: it }
+    val fontLabel = theme.font
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotEmpty() && it != "system" }
+        ?.let { FONT_LABELS[it] ?: it }
+    val soundLabel = theme.soundPack
+        ?.trim()
+        ?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotEmpty() && it != "system" }
+        ?.let { SOUND_LABELS[it] ?: it }
+    var previewPlaying by remember(theme.id) { mutableStateOf(true) }
+    val hasLiveFeature = theme.isAnimated || effectLabel != null
+    val liveCaption = when {
+        theme.isAnimated && effectLabel != null -> "Xem trực tiếp · Nền động & $effectLabel"
+        theme.isAnimated -> "Xem trực tiếp · Nền động"
+        effectLabel != null -> "Xem trực tiếp · Hiệu ứng $effectLabel"
+        else -> null
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1546,18 +1582,64 @@ private fun ThemeDetailDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (!theme.previewUrl.isNullOrBlank()) {
-                    RemotePreviewImage(
-                        baseUrl = baseUrl,
-                        rawUrl = theme.previewUrl,
-                        previewCache = previewCache,
-                        sizeDp = 360.dp,
-                        scaleType = ImageView.ScaleType.CENTER_CROP,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1.62f)
-                            .clip(ThemeCardImageShape)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), ThemeCardImageShape),
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(1.62f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                .then(
+                                    if (hasLiveFeature) {
+                                        Modifier.clickable(role = Role.Button) { previewPlaying = !previewPlaying }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        ) {
+                            RemotePreviewImage(
+                                baseUrl = baseUrl,
+                                rawUrl = theme.previewUrl,
+                                previewCache = previewCache,
+                                sizeDp = 420.dp,
+                                scaleType = ImageView.ScaleType.CENTER_CROP,
+                                animate = previewPlaying,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (hasLiveFeature) {
+                                Surface(
+                                    color = Color(0xB80B0C0E),
+                                    shape = PillShape,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (previewPlaying) Color(0xFF34D399) else Color(0xFF9CA3AF)),
+                                        )
+                                        Text(
+                                            text = if (previewPlaying) "ĐANG PHÁT" else "TẠM DỪNG",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (liveCaption != null) {
+                            Text(
+                                text = "$liveCaption · chạm ảnh để ${if (previewPlaying) "tạm dừng" else "phát tiếp"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 FlowRow(
@@ -1566,8 +1648,11 @@ private fun ThemeDetailDialog(
                 ) {
                     DetailMetaChip(categoryLabel(theme.normalizedCategory))
                     if (theme.isAnimated) DetailMetaChip("Nền động")
+                    if (theme.hasOrnament) DetailMetaChip("Hoạ tiết phím")
                     if (keyShapeLabel != null) DetailMetaChip("Phím: $keyShapeLabel")
                     if (effectLabel != null) DetailMetaChip("Hiệu ứng: $effectLabel")
+                    if (fontLabel != null) DetailMetaChip("Font: $fontLabel")
+                    if (soundLabel != null) DetailMetaChip("Âm: $soundLabel")
                 }
 
                 if (theme.description.isNotBlank()) {
@@ -1612,16 +1697,16 @@ private fun ThemeDetailDialog(
         confirmButton = {
             when {
                 installedEntity == null -> {
-                    Button(onClick = onDownload, shape = ProjectBCornerShape) {
-                        Text("Tải về")
+                    Button(onClick = onDownload, shape = PillShape) {
+                        Text("Tải về", fontWeight = FontWeight.SemiBold)
                     }
                 }
                 !isActive -> {
                     Button(
                         onClick = { onApplyInstalled(installedEntity) },
-                        shape = ProjectBCornerShape,
+                        shape = PillShape,
                     ) {
-                        Text("Áp dụng")
+                        Text("Áp dụng", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

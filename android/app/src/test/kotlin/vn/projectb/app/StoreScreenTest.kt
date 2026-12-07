@@ -219,8 +219,9 @@ class StoreScreenTest {
                   {
                     "id": "th-1", "slug": "aurora-live", "name": "Cực quang Bắc",
                     "description": "Mô tả cực quang chi tiết", "category": "space",
-                    "isFeatured": true, "animatedImage": true, "effect": "AURORA_SILK",
-                    "keyShape": "GLOSSY_GLASS", "source": "system", "authorName": "Hệ thống",
+                    "isFeatured": true, "animatedImage": true, "hasOrnament": true, "effect": "AURORA_SILK",
+                    "keyShape": "GLOSSY_GLASS", "font": "space_grotesk", "soundPack": "water_drop",
+                    "source": "system", "authorName": "Hệ thống",
                     "previewUrl": "/files/aurora.webp", "packageUrl": "/files/aurora.kbtheme",
                     "packageSha256": "$sha", "packageSizeBytes": 307200,
                     "downloadCount": 120, "tags": ["cực quang", "nền động", "tối"]
@@ -311,9 +312,15 @@ class StoreScreenTest {
             compose.onNodeWithText("Mô tả cực quang chi tiết").assertDoesNotExist()
             compose.onNodeWithText("Mô tả hoa đào cộng đồng").assertDoesNotExist()
 
-            // Chủ đề đã cài theo slug: mở chi tiết KHÔNG hiện nút "Tải về", hiện "Đã có trên máy" & "Áp dụng".
+            // Chủ đề đã cài theo slug: mở chi tiết KHÔNG hiện nút "Tải về", hiện "Đã có trên máy", huy hiệu tuỳ chỉnh & nút "Áp dụng".
             compose.onNodeWithTag("theme_grid_card_aurora-live").performClick()
             waitUntilReady { compose.onAllNodesWithText("Đã có trên máy").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Hoạ tiết phím").assertExists()
+            compose.onNodeWithText("Font: Space Grotesk").assertExists()
+            compose.onNodeWithText("Âm: Giọt nước").assertExists()
+            compose.onNodeWithText("ĐANG PHÁT").assertExists()
+            compose.onNodeWithText("ĐANG PHÁT").performClick()
+            waitUntilReady { compose.onAllNodesWithText("TẠM DỪNG").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Tải về").assertDoesNotExist()
             compose.onNodeWithText("Áp dụng").performClick()
             val expectedAuroraId = ThemeRepository.serverThemeId("aurora-live")

@@ -6,6 +6,7 @@ import java.io.File
 import vn.projectb.data.BuiltInThemes
 import vn.projectb.data.KeyEffectType
 import vn.projectb.data.KeyShape
+import vn.projectb.data.OrnamentPlacement
 import vn.projectb.data.SoundPack
 import vn.projectb.data.ThemeBackgroundType
 import vn.projectb.data.ThemeColor
@@ -46,6 +47,20 @@ data class ResolvedKeyboardTheme(
     val keyTextPercent: Int = 100,
     val keyGapHorizontalDp: Int? = null,
     val keyGapVerticalDp: Int? = null,
+    val keyGradientEnd: Int? = null,
+    val functionKeyGradientEnd: Int? = null,
+    val spaceKeyFill: Int? = null,
+    val innerBorderColor: Int? = null,
+    val ornamentFile: File? = null,
+    val ornamentPlacement: OrnamentPlacement = OrnamentPlacement.BOTTOM_CORNERS,
+    val ornamentScale: Float = 0.46f,
+    val ornamentOverflowDp: Float = 2.0f,
+    val ornamentAlpha: Int = 95,
+    val spaceLabel: String? = null,
+    val textItalic: Boolean = false,
+    val textStrokeColor: Int? = null,
+    val textStrokeWidthDp: Float = 0f,
+    val textShadowColor: Int? = null,
     val text: Int,
     val functionText: Int,
     val hint: Int,
@@ -67,6 +82,15 @@ data class ResolvedKeyboardTheme(
     /** Màu nền phím chức năng sau khi áp độ mờ đục `keyOpacity`. */
     val effectiveFunctionKeyFill: Int get() = ThemeColor.withOpacityPercent(functionKeyFill, keyOpacity)
 
+    /** Màu nền phím Spacebar riêng (nếu có) sau khi áp độ mờ đục `keyOpacity`. */
+    val effectiveSpaceKeyFill: Int get() = spaceKeyFill?.let { ThemeColor.withOpacityPercent(it, keyOpacity) } ?: effectiveKeyFill
+
+    /** Màu cuối dải chuyển sắc dọc của phím chữ sau khi áp `keyOpacity`. */
+    val effectiveKeyGradientEnd: Int? get() = keyGradientEnd?.let { ThemeColor.withOpacityPercent(it, keyOpacity) }
+
+    /** Màu cuối dải chuyển sắc dọc của phím chức năng sau khi áp `keyOpacity`. */
+    val effectiveFunctionKeyGradientEnd: Int? get() = functionKeyGradientEnd?.let { ThemeColor.withOpacityPercent(it, keyOpacity) }
+
     companion object {
         fun fromSpec(
             id: String,
@@ -75,6 +99,7 @@ data class ResolvedKeyboardTheme(
             updatedAt: Long = 0L,
             hasPreviewBitmap: Boolean = false,
             assetPath: String? = null,
+            ornamentFile: File? = null,
         ): ResolvedKeyboardTheme {
             // Lưu ý: spec.sanitized() sẽ hạ IMAGE về SOLID nếu imageFile == null, nên giữ lại ý định IMAGE khi có ảnh xem trước trong RAM hoặc asset built-in.
             val requestedImage = spec.background.type == ThemeBackgroundType.IMAGE
@@ -126,6 +151,20 @@ data class ResolvedKeyboardTheme(
                 keyTextPercent = s.key.textSizePercent,
                 keyGapHorizontalDp = s.key.gapHorizontalDp,
                 keyGapVerticalDp = s.key.gapVerticalDp,
+                keyGradientEnd = s.key.gradientEndColor?.let(ThemeColor::parse),
+                functionKeyGradientEnd = s.key.functionGradientEndColor?.let(ThemeColor::parse),
+                spaceKeyFill = s.key.spaceFillColor?.let(ThemeColor::parse),
+                innerBorderColor = s.key.innerBorderColor?.let(ThemeColor::parse),
+                ornamentFile = ornamentFile?.takeIf { s.key.ornamentFile != null && it.isFile },
+                ornamentPlacement = s.key.ornamentPlacement,
+                ornamentScale = s.key.ornamentScale,
+                ornamentOverflowDp = s.key.ornamentOverflowDp,
+                ornamentAlpha = s.key.ornamentAlpha,
+                spaceLabel = s.key.spaceLabel,
+                textItalic = s.key.textItalic,
+                textStrokeColor = s.key.textStrokeColor?.let(ThemeColor::parse),
+                textStrokeWidthDp = s.key.textStrokeWidthDp,
+                textShadowColor = s.key.textShadowColor?.let(ThemeColor::parse),
                 text = ThemeColor.parseOrDefault(s.colors.text, ThemeColor.parse(fallback.colors.text)!!),
                 functionText = ThemeColor.parseOrDefault(s.colors.functionText, ThemeColor.parse(fallback.colors.functionText)!!),
                 hint = ThemeColor.parseOrDefault(s.colors.hint, ThemeColor.parse(fallback.colors.hint)!!),

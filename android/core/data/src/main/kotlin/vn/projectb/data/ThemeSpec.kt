@@ -135,6 +135,15 @@ data class ThemeBackgroundSpec(
 }
 
 @Serializable
+enum class OrnamentPlacement {
+    BOTTOM_CORNERS,
+    BOTTOM_LEFT,
+    TOP_CORNERS,
+    DIAGONAL,
+    ALL_CORNERS,
+}
+
+@Serializable
 data class ThemeKeySpec(
     val fillColor: String = "#FFFFFFFF",
     val functionFillColor: String = "#FFC7CBD1",
@@ -155,6 +164,34 @@ data class ThemeKeySpec(
     val gapHorizontalDp: Int? = null,
     /** Khe dọc lùi mỗi cạnh khi vẽ phím (`null` = theo cài đặt Bố cục). */
     val gapVerticalDp: Int? = null,
+    /** Màu cuối dải chuyển sắc dọc cho mặt phím chữ (tuỳ chọn, pha theo `opacity`). */
+    val gradientEndColor: String? = null,
+    /** Màu cuối dải chuyển sắc dọc cho mặt phím chức năng (tuỳ chọn). */
+    val functionGradientEndColor: String? = null,
+    /** Màu nền riêng cho phím Spacebar (tuỳ chọn). */
+    val spaceFillColor: String? = null,
+    /** Viền mảnh thứ hai lùi vào trong mặt phím để tạo khung kim loại/nghệ thuật (tuỳ chọn). */
+    val innerBorderColor: String? = null,
+    /** Tên tệp ảnh PNG/WebP nền trong suốt (`key_ornament.webp`) trang trí góc phím trong gói `.kbtheme`. */
+    val ornamentFile: String? = null,
+    /** Vị trí gắn hoạ tiết trên mỗi phím. */
+    val ornamentPlacement: OrnamentPlacement = OrnamentPlacement.BOTTOM_CORNERS,
+    /** Tỉ lệ kích thước hoạ tiết so với chiều cao phím (`0.20..0.90`). */
+    val ornamentScale: Float = DEFAULT_ORNAMENT_SCALE,
+    /** Độ tràn nhẹ ra ngoài mép phím (dp, `-4..6`) để hoa/lá ôm tự nhiên viền phím. */
+    val ornamentOverflowDp: Float = DEFAULT_ORNAMENT_OVERFLOW_DP,
+    /** Độ đậm hoạ tiết (`10..100`%). */
+    val ornamentAlpha: Int = DEFAULT_ORNAMENT_ALPHA,
+    /** Nhãn trang trí riêng trên phím Spacebar (tối đa 24 ký tự; `null` = mặc định). */
+    val spaceLabel: String? = null,
+    /** Bật chữ nghiêng kiểu thư pháp cho nhãn phím. */
+    val textItalic: Boolean = false,
+    /** Màu viền sáng/halo quanh chữ phím để nổi bật trên nền ảnh nghệ thuật. */
+    val textStrokeColor: String? = null,
+    /** Độ dày viền halo quanh chữ phím (dp, `0..2.5`). */
+    val textStrokeWidthDp: Float = 0f,
+    /** Màu bóng đổ mảnh sau chữ phím (tuỳ chọn). */
+    val textShadowColor: String? = null,
 ) {
     fun sanitized(defaults: ThemeKeySpec): ThemeKeySpec = copy(
         fillColor = normalizeHex(fillColor, defaults.fillColor),
@@ -174,6 +211,18 @@ data class ThemeKeySpec(
         textSizePercent = textSizePercent.coerceIn(MIN_TEXT_SIZE_PERCENT, MAX_TEXT_SIZE_PERCENT),
         gapHorizontalDp = gapHorizontalDp?.coerceIn(MIN_GAP_DP, MAX_GAP_DP),
         gapVerticalDp = gapVerticalDp?.coerceIn(MIN_GAP_DP, MAX_GAP_DP),
+        gradientEndColor = normalizeOptionalHex(gradientEndColor),
+        functionGradientEndColor = normalizeOptionalHex(functionGradientEndColor),
+        spaceFillColor = normalizeOptionalHex(spaceFillColor),
+        innerBorderColor = normalizeOptionalHex(innerBorderColor),
+        ornamentFile = ornamentFile?.trim()?.takeIf { it.isNotEmpty() && isSafeSingleSegmentName(it) && it != KbThemeArchive.THEME_JSON },
+        ornamentScale = if (ornamentScale.isNaN()) DEFAULT_ORNAMENT_SCALE else ornamentScale.coerceIn(MIN_ORNAMENT_SCALE, MAX_ORNAMENT_SCALE),
+        ornamentOverflowDp = if (ornamentOverflowDp.isNaN()) DEFAULT_ORNAMENT_OVERFLOW_DP else ornamentOverflowDp.coerceIn(MIN_ORNAMENT_OVERFLOW_DP, MAX_ORNAMENT_OVERFLOW_DP),
+        ornamentAlpha = ornamentAlpha.coerceIn(MIN_ORNAMENT_ALPHA, MAX_ORNAMENT_ALPHA),
+        spaceLabel = spaceLabel?.trim()?.take(MAX_SPACE_LABEL_LENGTH)?.ifEmpty { null },
+        textStrokeColor = normalizeOptionalHex(textStrokeColor),
+        textStrokeWidthDp = if (textStrokeWidthDp.isNaN()) 0f else textStrokeWidthDp.coerceIn(0f, MAX_TEXT_STROKE_DP),
+        textShadowColor = normalizeOptionalHex(textShadowColor),
     )
 
     companion object {
@@ -190,6 +239,17 @@ data class ThemeKeySpec(
         const val SIZE_PERCENT_STEP = 5
         const val MIN_GAP_DP = 0
         const val MAX_GAP_DP = 8
+        const val DEFAULT_ORNAMENT_SCALE = 0.46f
+        const val MIN_ORNAMENT_SCALE = 0.20f
+        const val MAX_ORNAMENT_SCALE = 0.90f
+        const val DEFAULT_ORNAMENT_OVERFLOW_DP = 2.0f
+        const val MIN_ORNAMENT_OVERFLOW_DP = -4.0f
+        const val MAX_ORNAMENT_OVERFLOW_DP = 6.0f
+        const val DEFAULT_ORNAMENT_ALPHA = 95
+        const val MIN_ORNAMENT_ALPHA = 10
+        const val MAX_ORNAMENT_ALPHA = 100
+        const val MAX_SPACE_LABEL_LENGTH = 24
+        const val MAX_TEXT_STROKE_DP = 2.5f
     }
 }
 
@@ -296,6 +356,12 @@ data class ThemeSpec(
 
 private fun normalizeHex(value: String, fallback: String): String {
     val parsed = ThemeColor.parse(value) ?: ThemeColor.parse(fallback) ?: 0xFF000000.toInt()
+    return ThemeColor.formatArgb(parsed)
+}
+
+private fun normalizeOptionalHex(value: String?): String? {
+    val clean = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val parsed = ThemeColor.parse(clean) ?: return null
     return ThemeColor.formatArgb(parsed)
 }
 
