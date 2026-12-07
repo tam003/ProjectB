@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -289,6 +290,9 @@ class ThemesScreenTest {
         compose.onNodeWithText("Nhập").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("File không phải gói .kbtheme hợp lệ").fetchSemanticsNodes().isNotEmpty() }
 
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Tuỳ chọn cho Gói nhập").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithContentDescription("Tuỳ chọn cho Gói nhập").performClick()
         compose.onNodeWithText("Xuất .kbtheme").performClick()
         compose.onNodeWithText("Lưu vào máy").performClick()
@@ -300,6 +304,9 @@ class ThemesScreenTest {
         assertEquals("Gói nhập", readBack.spec.name)
 
         // Kiểm tra thêm luồng nhấn "Chia sẻ" trong hộp thoại xuất .kbtheme.
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithContentDescription("Tuỳ chọn cho Gói nhập").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithContentDescription("Tuỳ chọn cho Gói nhập").performClick()
         compose.onNodeWithText("Xuất .kbtheme").performClick()
         compose.onNodeWithText("Chia sẻ").performClick()

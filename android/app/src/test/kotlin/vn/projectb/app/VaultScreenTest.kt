@@ -24,6 +24,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
@@ -985,6 +987,102 @@ class VaultScreenTest {
             assertEquals(setOf("Yabo 1", "Yabo 2"), importedItems.map { it.name }.toSet())
             val firstTags = runBlocking { userData.tags.observeTagsForItem(importedItems.first().id).first().map { it.name } }
             assertEquals(listOf("telegram"), firstTags)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun externalImportDialogKeepsFooterButtonsVisibleForLargePacksAndExtractsSharedUrls() {
+        assertEquals(
+            "https://stickers.zaloapp.com/oa/detail?cid=451a23c11f84f6daaf95",
+            normalizeExternalStickerInput(
+                "Zapy Vui Vẻ https://stickers.zaloapp.com/oa/detail?cid=451a23c11f84f6daaf95.",
+                1,
+            ),
+        )
+        assertEquals(
+            "https://stickers.zaloapp.com/detail?cid=632477e34ba6a2f8fbb7",
+            normalizeExternalStickerInput("stickers.zaloapp.com/detail?cid=632477e34ba6a2f8fbb7", 1),
+        )
+        assertEquals(
+            "https://t.me/addstickers/yabo66",
+            normalizeExternalStickerInput("Bộ hay: https://t.me/addstickers/yabo66!", 0),
+        )
+
+        val userData = UserData.get(context)
+        val jsonHeaders = headersOf(HttpHeaders.ContentType to listOf("application/json"))
+        val itemsJson = (1..60).joinToString(",") { idx ->
+            """{ "id": "s$idx", "assetUrl": "/api/keyboard/v1/stickers/asset?token=k$idx.sig", "format": "webp", "kind": "sticker", "animated": false, "emoji": "", "label": "Item $idx", "width": 256, "height": 256 }"""
+        }
+        val client = KeyboardApiClient(
+            MockEngine { request ->
+                if (request.url.encodedPath == "/api/keyboard/v1/stickers/resolve") {
+                    respond(
+                        """
+                        {
+                          "data": {
+                            "provider": "telegram",
+                            "sourceId": "bigpack",
+                            "slug": "tg-bigpack",
+                            "canonicalUrl": "https://t.me/addstickers/bigpack",
+                            "title": "Big Pack 60",
+                            "totalCount": 60,
+                            "supportedCount": 60,
+                            "truncated": false,
+                            "counts": { "staticWebp": 60, "videoWebm": 0, "tgsThumb": 0, "skippedTgs": 0, "zaloWebp": 0, "zaloSprite": 0 },
+                            "warnings": [],
+                            "items": [$itemsJson]
+                          },
+                          "error": null
+                        }
+                        """.trimIndent(),
+                        HttpStatusCode.OK,
+                        jsonHeaders,
+                    )
+                } else {
+                    respond(ByteArray(0), HttpStatusCode.NotFound)
+                }
+            },
+        )
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        val displayHeightDp = context.resources.displayMetrics.run { heightPixels / density }.dp
+        var dismissed = false
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    ExternalStickerImportDialog(
+                        baseUrl = "https://example.test",
+                        apiClient = client,
+                        previewCache = OnlinePreviewCache(context, client),
+                        importer = importer,
+                        userData = userData,
+                        onPickZip = {},
+                        onImported = { _, _ -> },
+                        onDismiss = { dismissed = true },
+                    )
+                }
+            }
+
+            compose.onNodeWithText("Link Telegram hoặc tên bộ").performTextInput("https://t.me/addstickers/bigpack")
+            compose.onNodeWithText("Kiểm tra bộ").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Nhập (60)").fetchSemanticsNodes().isNotEmpty() }
+
+            // Footer ghim cố định phải hiển thị trọn vẹn trong giới hạn chiều cao màn hình dù có 60 sticker.
+            val importNode = compose.onNodeWithText("Nhập (60)").assertIsDisplayed()
+            val closeNode = compose.onNodeWithText("Đóng").assertIsDisplayed()
+            val importBounds = importNode.getUnclippedBoundsInRoot()
+            val closeBounds = closeNode.getUnclippedBoundsInRoot()
+            assertTrue(
+                importBounds.bottom <= displayHeightDp,
+                "Nút Nhập (60) bị tràn đáy màn hình: bottom=${importBounds.bottom} > screen=$displayHeightDp",
+            )
+            assertTrue(
+                closeBounds.bottom <= displayHeightDp,
+                "Nút Đóng bị tràn đáy màn hình: bottom=${closeBounds.bottom} > screen=$displayHeightDp",
+            )
+            closeNode.performClick()
+            assertTrue(dismissed)
         } finally {
             client.close()
         }

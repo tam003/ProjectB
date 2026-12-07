@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,16 +18,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -82,13 +87,32 @@ internal fun packSourceLabel(pack: PackEntity): String {
     }
 }
 
+private val EMBEDDED_SCHEME_URL_REGEX = Regex("""(?:https?://|tg://)[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+private val EMBEDDED_HOST_URL_REGEX = Regex(
+    """(?:www\.)?(?:t\.me|telegram\.me|telegram\.dog|stickers?\.zaloapp\.com)/[^\s"'<>]+""",
+    RegexOption.IGNORE_CASE,
+)
+private val TRAILING_URL_PUNCTUATION = charArrayOf('.', ',', ';', '!', '?', ')', '>', ']')
+
 internal fun normalizeExternalStickerInput(raw: String, tab: Int): String {
-    val clean = raw.trim()
-    if (clean.isEmpty()) return ""
+    val trimmed = raw.trim().trim('<', '>', '"', '\'').trim()
+    if (trimmed.isEmpty()) return ""
+    val clean = if (trimmed.any { it.isWhitespace() }) {
+        val extracted = EMBEDDED_SCHEME_URL_REGEX.find(trimmed)?.value
+            ?: EMBEDDED_HOST_URL_REGEX.find(trimmed)?.value
+        extracted?.trimEnd(*TRAILING_URL_PUNCTUATION) ?: trimmed
+    } else {
+        trimmed
+    }
     if (clean.contains("://") || clean.startsWith("telegram:", true) || clean.startsWith("tg:", true) || clean.startsWith("zalo:", true)) {
         return clean
     }
-    if (clean.contains("t.me/", true) || clean.contains("telegram.me/", true) || clean.contains("zaloapp.com/", true)) {
+    if (
+        clean.contains("t.me/", true) ||
+        clean.contains("telegram.me/", true) ||
+        clean.contains("telegram.dog/", true) ||
+        clean.contains("zaloapp.com/", true)
+    ) {
         return "https://$clean"
     }
     return when (tab) {
@@ -291,329 +315,386 @@ internal fun ExternalStickerImportDialog(
         }
     }
 
-    AlertDialog(
+    // Dùng Dialog tuỳ biến có header & footer ghim cố định để nút Nhập (N)/Đóng không bao giờ bị cắt khi bộ có nhiều sticker.
+    Dialog(
         onDismissRequest = { if (!downloading) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier.padding(horizontal = 16.dp).widthIn(max = 460.dp),
-        title = { Text("Nhập bộ sticker") },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 14.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val boundedMaxHeight = if (constraints.hasBoundedHeight) {
+                (maxHeight * 0.86f).coerceAtLeast(240.dp)
+            } else {
+                640.dp
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .heightIn(max = boundedMaxHeight),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CleanChip(
-                        label = "Telegram",
-                        selected = activeTab == IMPORT_TAB_TELEGRAM,
-                        enabled = !busy,
-                        onClick = {
-                            if (activeTab != IMPORT_TAB_TELEGRAM) {
-                                activeTab = IMPORT_TAB_TELEGRAM
-                                resetPreview()
-                            }
-                        },
-                    )
-                    CleanChip(
-                        label = "Zalo Store",
-                        selected = activeTab == IMPORT_TAB_ZALO,
-                        enabled = !busy,
-                        onClick = {
-                            if (activeTab != IMPORT_TAB_ZALO) {
-                                activeTab = IMPORT_TAB_ZALO
-                                resetPreview()
-                            }
-                        },
-                    )
-                    CleanChip(
-                        label = "Gói ZIP",
-                        selected = activeTab == IMPORT_TAB_ZIP,
-                        enabled = !busy,
-                        onClick = {
-                            if (activeTab != IMPORT_TAB_ZIP) {
-                                activeTab = IMPORT_TAB_ZIP
-                                resetPreview()
-                            }
-                        },
-                    )
-                }
-
-                if (activeTab == IMPORT_TAB_ZIP) {
-                    Surface(
-                        color = LocalProjectBColors.current.groupSurface,
-                        shape = ProjectBCornerShape,
-                        modifier = Modifier.fillMaxWidth(),
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Header ghim cố định: tiêu đề + tab nguồn.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "Nhập gói .zip / .wastickers ngoại tuyến",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                "Hỗ trợ tệp nén chứa ảnh .webp, .png, .jpg, .gif (tối đa ${MediaImporter.MAX_ZIP_ENTRIES} ảnh, 64 MB). Tự động tạo thành một bộ mới trong kho và không cần mạng.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Button(
+                        Text(
+                            "Nhập bộ sticker",
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CleanChip(
+                                label = "Telegram",
+                                selected = activeTab == IMPORT_TAB_TELEGRAM,
+                                enabled = !busy,
                                 onClick = {
-                                    onDismiss()
-                                    onPickZip()
+                                    if (activeTab != IMPORT_TAB_TELEGRAM) {
+                                        activeTab = IMPORT_TAB_TELEGRAM
+                                        resetPreview()
+                                    }
                                 },
+                            )
+                            CleanChip(
+                                label = "Zalo Store",
+                                selected = activeTab == IMPORT_TAB_ZALO,
+                                enabled = !busy,
+                                onClick = {
+                                    if (activeTab != IMPORT_TAB_ZALO) {
+                                        activeTab = IMPORT_TAB_ZALO
+                                        resetPreview()
+                                    }
+                                },
+                            )
+                            CleanChip(
+                                label = "Gói ZIP",
+                                selected = activeTab == IMPORT_TAB_ZIP,
+                                enabled = !busy,
+                                onClick = {
+                                    if (activeTab != IMPORT_TAB_ZIP) {
+                                        activeTab = IMPORT_TAB_ZIP
+                                        resetPreview()
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    // Thân cuộn dọc tự giới hạn chiều cao bằng weight(1f, fill = false).
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (activeTab == IMPORT_TAB_ZIP) {
+                            Surface(
+                                color = LocalProjectBColors.current.groupSurface,
+                                shape = ProjectBCornerShape,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Chọn tệp .zip / .wastickers")
-                            }
-                        }
-                    }
-                } else {
-                    val hint = if (activeTab == IMPORT_TAB_TELEGRAM) {
-                        "Dán link như https://t.me/addstickers/yabo66, tg://addstickers?set=yabo66 hoặc tên ngắn (yabo66). Video .webm tự đổi sang WebP động; .tgs lấy ảnh tĩnh thu nhỏ."
-                    } else {
-                        "Dán link Zalo Store (stickers.zaloapp.com/oa/detail?cid=...) hoặc mã cid. Zalo không mở API công khai — nếu bị chặn, chuyển sang tab Gói ZIP."
-                    }
-                    Text(
-                        hint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    OutlinedTextField(
-                        value = urlInput,
-                        onValueChange = {
-                            urlInput = it
-                            errorMessage = null
-                        },
-                        enabled = !busy,
-                        singleLine = true,
-                        label = {
-                            Text(
-                                if (activeTab == IMPORT_TAB_TELEGRAM) "Link Telegram hoặc tên bộ"
-                                else "Link Zalo Store hoặc mã cid",
-                            )
-                        },
-                        placeholder = {
-                            Text(
-                                if (activeTab == IMPORT_TAB_TELEGRAM) "https://t.me/addstickers/yabo66"
-                                else "https://stickers.zaloapp.com/oa/detail?cid=...",
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedButton(
-                            onClick = ::pasteFromClipboard,
-                            enabled = !busy,
-                            shape = ProjectBCornerShape,
-                        ) { Text("Dán link") }
-                        Button(
-                            onClick = ::resolvePack,
-                            enabled = !busy && urlInput.isNotBlank(),
-                            shape = ProjectBCornerShape,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            if (resolving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                                Spacer(Modifier.size(8.dp))
-                                Text("Đang kiểm tra…")
-                            } else {
-                                Text("Kiểm tra bộ")
-                            }
-                        }
-                    }
-
-                    errorMessage?.let { err ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-                            shape = ProjectBCornerShape,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Icon(
-                                    AppIcons.warning,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(16.dp).padding(top = 1.dp),
-                                )
-                                Text(
-                                    err,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            }
-                        }
-                    }
-
-                    preview?.let { pack ->
-                        Surface(
-                            color = LocalProjectBColors.current.groupSurface,
-                            shape = ProjectBCornerShape,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    pack.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    FormatPill("${pack.items.size}/${pack.totalCount} mục")
-                                    val staticCount = pack.counts.staticWebp + pack.counts.zaloWebp
-                                    if (staticCount > 0) FormatPill("$staticCount WebP tĩnh")
-                                    if (pack.counts.videoWebm > 0) FormatPill("${pack.counts.videoWebm} WebM động")
-                                    if (pack.counts.zaloSprite > 0) FormatPill("${pack.counts.zaloSprite} Sprite động")
-                                    if (pack.counts.tgsThumb > 0) FormatPill("${pack.counts.tgsThumb} TGS ảnh tĩnh")
-                                }
-                                pack.warnings.forEach { warn ->
                                     Text(
-                                        "• $warn",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        "Nhập gói .zip / .wastickers ngoại tuyến",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        "Hỗ trợ tệp nén chứa ảnh .webp, .png, .jpg, .gif (tối đa ${MediaImporter.MAX_ZIP_ENTRIES} ảnh, 64 MB). Tự động tạo thành một bộ mới trong kho và không cần mạng.",
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    Button(
+                                        onClick = {
+                                            onDismiss()
+                                            onPickZip()
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Chọn tệp .zip / .wastickers")
+                                    }
                                 }
                             }
-                        }
-
-                        OutlinedTextField(
-                            value = packNameDraft,
-                            onValueChange = { packNameDraft = it },
-                            enabled = !downloading,
-                            singleLine = true,
-                            label = { Text("Tên bộ khi lưu") },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        OutlinedTextField(
-                            value = tagsDraft,
-                            onValueChange = { tagsDraft = it },
-                            enabled = !downloading,
-                            singleLine = true,
-                            label = { Text("Tag tự động (tuỳ chọn)") },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                "Đã chọn ${selectedItemIds.size}/${pack.items.size}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(
-                                    enabled = !downloading && selectedItemIds.size < pack.items.size,
-                                    onClick = { selectedItemIds = pack.items.mapTo(LinkedHashSet()) { it.id } },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                ) { Text("Chọn hết") }
-                                TextButton(
-                                    enabled = !downloading && selectedItemIds.isNotEmpty(),
-                                    onClick = { selectedItemIds = emptySet() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                ) { Text("Bỏ chọn") }
+                        } else {
+                            // Ẩn đoạn hướng dẫn dài sau khi đã có xem trước để ưu tiên không gian cho lưới sticker.
+                            if (preview == null) {
+                                val hint = if (activeTab == IMPORT_TAB_TELEGRAM) {
+                                    "Dán link như https://t.me/addstickers/yabo66, tg://addstickers?set=yabo66 hoặc tên ngắn (yabo66). Video .webm tự đổi sang WebP động; .tgs lấy ảnh tĩnh thu nhỏ."
+                                } else {
+                                    "Dán link chi tiết Zalo Store (stickers.zaloapp.com/oa/detail?cid=..., /detail?cid=...) hoặc mã cid. Nếu bộ bị chặn, chuyển sang tab Gói ZIP."
+                                }
+                                Text(
+                                    hint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                        }
 
-                        // Lưới xem trước tĩnh 4 cột để tránh lồng LazyVerticalGrid trong AlertDialog cuộn dọc.
-                        val rows = remember(pack.items) { pack.items.chunked(4) }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            rows.forEach { rowItems ->
+                            OutlinedTextField(
+                                value = urlInput,
+                                onValueChange = {
+                                    urlInput = it
+                                    errorMessage = null
+                                },
+                                enabled = !busy,
+                                singleLine = true,
+                                label = {
+                                    Text(
+                                        if (activeTab == IMPORT_TAB_TELEGRAM) "Link Telegram hoặc tên bộ"
+                                        else "Link Zalo Store hoặc mã cid",
+                                    )
+                                },
+                                placeholder = {
+                                    Text(
+                                        if (activeTab == IMPORT_TAB_TELEGRAM) "https://t.me/addstickers/yabo66"
+                                        else "https://stickers.zaloapp.com/oa/detail?cid=...",
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = ::pasteFromClipboard,
+                                    enabled = !busy,
+                                    shape = ProjectBCornerShape,
+                                ) { Text("Dán link") }
+                                Button(
+                                    onClick = ::resolvePack,
+                                    enabled = !busy && urlInput.isNotBlank(),
+                                    shape = ProjectBCornerShape,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    if (resolving) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                        Spacer(Modifier.size(8.dp))
+                                        Text("Đang kiểm tra…")
+                                    } else {
+                                        Text("Kiểm tra bộ")
+                                    }
+                                }
+                            }
+
+                            errorMessage?.let { err ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                                    shape = ProjectBCornerShape,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Icon(
+                                            AppIcons.warning,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(16.dp).padding(top = 1.dp),
+                                        )
+                                        Text(
+                                            err,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
+                                }
+                            }
+
+                            preview?.let { pack ->
+                                Surface(
+                                    color = LocalProjectBColors.current.groupSurface,
+                                    shape = ProjectBCornerShape,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            pack.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            FormatPill("${pack.items.size}/${pack.totalCount} mục")
+                                            val staticCount = pack.counts.staticWebp + pack.counts.zaloWebp
+                                            if (staticCount > 0) FormatPill("$staticCount WebP tĩnh")
+                                            if (pack.counts.videoWebm > 0) FormatPill("${pack.counts.videoWebm} WebM động")
+                                            if (pack.counts.zaloSprite > 0) FormatPill("${pack.counts.zaloSprite} Sprite động")
+                                            if (pack.counts.tgsThumb > 0) FormatPill("${pack.counts.tgsThumb} TGS ảnh tĩnh")
+                                        }
+                                        pack.warnings.forEach { warn ->
+                                            Text(
+                                                "• $warn",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = packNameDraft,
+                                    onValueChange = { packNameDraft = it },
+                                    enabled = !downloading,
+                                    singleLine = true,
+                                    label = { Text("Tên bộ khi lưu") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
+                                OutlinedTextField(
+                                    value = tagsDraft,
+                                    onValueChange = { tagsDraft = it },
+                                    enabled = !downloading,
+                                    singleLine = true,
+                                    label = { Text("Tag tự động (tuỳ chọn)") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    rowItems.forEach { st ->
-                                        val checked = st.id in selectedItemIds
-                                        val borderColor = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .aspectRatio(1f)
-                                                .clip(ProjectBCornerShape)
-                                                .border(if (checked) 2.dp else 1.dp, borderColor, ProjectBCornerShape)
-                                                .clickable(enabled = !downloading, role = Role.Checkbox) {
-                                                    selectedItemIds = if (checked) selectedItemIds - st.id else selectedItemIds + st.id
-                                                }
-                                                .semantics { contentDescription = st.label.ifBlank { st.id } },
-                                            contentAlignment = Alignment.Center,
+                                    Text(
+                                        "Đã chọn ${selectedItemIds.size}/${pack.items.size}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        TextButton(
+                                            enabled = !downloading && selectedItemIds.size < pack.items.size,
+                                            onClick = { selectedItemIds = pack.items.mapTo(LinkedHashSet()) { it.id } },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        ) { Text("Chọn hết") }
+                                        TextButton(
+                                            enabled = !downloading && selectedItemIds.isNotEmpty(),
+                                            onClick = { selectedItemIds = emptySet() },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        ) { Text("Bỏ chọn") }
+                                    }
+                                }
+
+                                // Lưới xem trước tĩnh 4 cột để tránh lồng LazyVerticalGrid trong Column cuộn dọc.
+                                val rows = remember(pack.items) { pack.items.chunked(4) }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    rows.forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
-                                            RemotePreviewImage(
-                                                baseUrl = baseUrl,
-                                                rawUrl = st.assetUrl,
-                                                previewCache = previewCache,
-                                                sizeDp = 64.dp,
-                                                animate = false,
-                                                modifier = Modifier.fillMaxSize(),
-                                            )
-                                            if (st.animated || st.format == "tgs_thumb") {
+                                            rowItems.forEach { st ->
+                                                val checked = st.id in selectedItemIds
+                                                val borderColor = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                                                 Box(
                                                     modifier = Modifier
-                                                        .align(Alignment.BottomStart)
-                                                        .padding(3.dp)
-                                                        .clip(RoundedCornerShape(3.dp))
-                                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                                                        .padding(horizontal = 3.dp, vertical = 1.dp),
+                                                        .weight(1f)
+                                                        .aspectRatio(1f)
+                                                        .clip(ProjectBCornerShape)
+                                                        .border(if (checked) 2.dp else 1.dp, borderColor, ProjectBCornerShape)
+                                                        .clickable(enabled = !downloading, role = Role.Checkbox) {
+                                                            selectedItemIds = if (checked) selectedItemIds - st.id else selectedItemIds + st.id
+                                                        }
+                                                        .semantics { contentDescription = st.label.ifBlank { st.id } },
+                                                    contentAlignment = Alignment.Center,
                                                 ) {
-                                                    Text(
-                                                        if (st.animated) "ĐỘNG" else "TGS",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.SemiBold,
+                                                    RemotePreviewImage(
+                                                        baseUrl = baseUrl,
+                                                        rawUrl = st.assetUrl,
+                                                        previewCache = previewCache,
+                                                        sizeDp = 64.dp,
+                                                        animate = false,
+                                                        modifier = Modifier.fillMaxSize(),
                                                     )
+                                                    if (st.animated || st.format == "tgs_thumb") {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomStart)
+                                                                .padding(3.dp)
+                                                                .clip(RoundedCornerShape(3.dp))
+                                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
+                                                                .padding(horizontal = 3.dp, vertical = 1.dp),
+                                                        ) {
+                                                            Text(
+                                                                if (st.animated) "ĐỘNG" else "TGS",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                            )
+                                                        }
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .padding(3.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .background(
+                                                                if (checked) MaterialTheme.colorScheme.primary
+                                                                else MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+                                                            )
+                                                            .padding(2.dp),
+                                                    ) {
+                                                        Icon(
+                                                            painter = if (checked) AppIcons.check else AppIcons.circleOutline,
+                                                            contentDescription = null,
+                                                            tint = if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(11.dp),
+                                                        )
+                                                    }
                                                 }
                                             }
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(3.dp)
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .background(
-                                                        if (checked) MaterialTheme.colorScheme.primary
-                                                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-                                                    )
-                                                    .padding(2.dp),
-                                            ) {
-                                                Icon(
-                                                    painter = if (checked) AppIcons.check else AppIcons.circleOutline,
-                                                    contentDescription = null,
-                                                    tint = if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(11.dp),
-                                                )
+                                            repeat(4 - rowItems.size) {
+                                                Spacer(Modifier.weight(1f))
                                             }
                                         }
                                     }
-                                    repeat(4 - rowItems.size) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
                                 }
                             }
                         }
+                        Spacer(Modifier.size(4.dp))
+                    }
 
+                    // Footer ghim cố định ở đáy hộp thoại: thanh tiến độ (khi tải) + nút Đóng / Nhập (N).
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         if (downloading) {
-                            Spacer(Modifier.height(4.dp))
                             val progress = if (downloadTotal > 0) downloadDone.toFloat() / downloadTotal else 0f
                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                             Text(
@@ -622,24 +703,26 @@ internal fun ExternalStickerImportDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(enabled = !downloading, onClick = onDismiss) { Text("Đóng") }
+                            if (activeTab != IMPORT_TAB_ZIP && preview != null) {
+                                Button(
+                                    enabled = !downloading && selectedItemIds.isNotEmpty(),
+                                    onClick = ::downloadSelectedPack,
+                                ) {
+                                    Text("Nhập (${selectedItemIds.size})")
+                                }
+                            }
+                        }
                     }
                 }
             }
-        },
-        dismissButton = {
-            TextButton(enabled = !downloading, onClick = onDismiss) { Text("Đóng") }
-        },
-        confirmButton = {
-            if (activeTab != IMPORT_TAB_ZIP && preview != null) {
-                Button(
-                    enabled = !downloading && selectedItemIds.isNotEmpty(),
-                    onClick = ::downloadSelectedPack,
-                ) {
-                    Text("Nhập (${selectedItemIds.size})")
-                }
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable
