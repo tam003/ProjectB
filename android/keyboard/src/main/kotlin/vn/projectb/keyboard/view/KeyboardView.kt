@@ -268,7 +268,8 @@ class KeyboardView(context: Context) : View(context) {
         ViewCompat.setAccessibilityDelegate(this, accessibility)
         rebuildKeyIcons(theme)
         ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-            updateNavInset(insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom)
+            val bottom = currentNavInset() ?: insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            updateNavInset(bottom)
             insets
         }
     }
@@ -834,7 +835,12 @@ class KeyboardView(context: Context) : View(context) {
                 val index = event.actionIndex
                 val x = event.getX(index)
                 val y = event.getY(index)
-                val key = currentGeometry()?.keyAt(x, y) ?: return true
+                val g = currentGeometry() ?: return true
+                // Không bắt nhầm thao tác chạm trong dải đệm thanh điều hướng hệ thống (nút ⌄ / 🌐 / vạch cử chỉ).
+                if (navInset > 0 && y >= g.height) {
+                    return event.actionMasked != MotionEvent.ACTION_DOWN
+                }
+                val key = g.keyAt(x, y) ?: return true
                 pointerId = event.getPointerId(index)
                 dispatch(touch.down(key, x))
                 restartLongPress()

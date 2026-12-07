@@ -1,6 +1,8 @@
 package vn.projectb.keyboard.view
 
 import android.content.Context
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -10,8 +12,12 @@ import kotlin.math.roundToInt
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import vn.projectb.keyboard.input.ShiftState
+import vn.projectb.keyboard.layout.KeySpec
+import vn.projectb.keyboard.layout.LayoutRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 // xxhdpi: ở mdpi mật độ là 1 nên nhầm px với dp không lộ ra.
 @RunWith(RobolectricTestRunner::class)
@@ -68,6 +74,38 @@ class ViewMetricsTest {
         keyboard.currentNavInset = { 126 }
         keyboard.requestLayout()
         assertEquals(keys + 126, measuredHeight(keyboard))
+    }
+
+    @Test
+    fun touchesInsideNavigationInsetDoNotFireBottomRowKeys() {
+        val keyboard = KeyboardView(context).apply { currentNavInset = { 126 } }
+        var fired = 0
+        keyboard.listener = object : KeyboardView.Listener {
+            override fun onKey(key: KeySpec) { fired++ }
+            override fun onKeyLongPress(key: KeySpec) = false
+            override fun onPopupCharacter(key: KeySpec, text: String) = Unit
+            override fun onCursorSwipe(steps: Int) = Unit
+            override fun onDeleteWordSwipe() = Unit
+        }
+        val layout = LayoutRepository(context.assets).get("qwerty")
+        keyboard.setState(
+            KeyboardView.State(
+                layout = layout,
+                uppercase = false,
+                shiftMode = ShiftState.Mode.OFF,
+                spaceLabel = "Tiếng Việt",
+                enterLabel = "↵",
+            ),
+        )
+        val widthPx = (400 * density).roundToInt()
+        val totalHeight = measuredHeight(keyboard)
+        keyboard.layout(0, 0, widthPx, totalHeight)
+
+        val now = SystemClock.uptimeMillis()
+        val downInNav = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, widthPx - 40f, totalHeight - 20f, 0)
+        assertFalse(keyboard.onTouchEvent(downInNav))
+        downInNav.recycle()
+        assertEquals(0, fired)
     }
 
     private fun navInsets(bottom: Int): WindowInsetsCompat =

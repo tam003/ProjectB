@@ -24,6 +24,7 @@ import android.widget.Toast
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.core.os.UserManagerCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.inputmethod.EditorInfoCompat
 import java.io.IOException
 import java.util.Locale
@@ -456,6 +457,7 @@ class ProjectBImeService :
         effectOverlay?.setPaused(false)
         keyboardView?.refreshInsets()
         syncPanelInsets()
+        syncSystemNavBarAppearance()
     }
 
     override fun onWindowShown() {
@@ -464,6 +466,7 @@ class ProjectBImeService :
         effectOverlay?.setPaused(false)
         keyboardView?.refreshInsets()
         syncPanelInsets()
+        syncSystemNavBarAppearance()
     }
 
     override fun onWindowHidden() {
@@ -1536,6 +1539,21 @@ class ProjectBImeService :
         stickerPanel?.setTheme(resolved)
         themePanel?.setTheme(resolved)
         syncFeedbackWithTheme(resolved)
+        syncSystemNavBarAppearance(resolved)
+    }
+
+    private fun syncSystemNavBarAppearance(theme: ResolvedKeyboardTheme? = currentTheme) {
+        val win = window?.window ?: return
+        val resolved = theme ?: return
+        try {
+            // Đổi màu icon thanh điều hướng hệ thống (⌄ ẩn bàn phím, 🌐 đổi bộ gõ, vạch cử chỉ) tương phản với nền theme.
+            WindowInsetsControllerCompat(win, win.decorView).isAppearanceLightNavigationBars = !resolved.isDark
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                win.isNavigationBarContrastEnforced = false
+            }
+        } catch (_: RuntimeException) {
+            // Bỏ qua trên môi trường cửa sổ chưa gắn hẳn (vd. Robolectric).
+        }
     }
 
     private fun refreshThemePanel(force: Boolean = false) {
