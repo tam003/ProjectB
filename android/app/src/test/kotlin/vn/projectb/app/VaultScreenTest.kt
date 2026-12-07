@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -760,5 +761,232 @@ class VaultScreenTest {
 
         imageView.onVisibilityAggregated(true)
         assertTrue(anim.isRunning)
+    }
+
+    @Test
+    fun vaultFiltersByKindUnassignedBulkFavoriteAndPacksManagerTab() {
+        val userData = UserData.get(context)
+        val mediaDir = MediaStorage.dir(context).apply { mkdirs() }
+        val f1 = File(mediaDir, "st1.webp").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val f2 = File(mediaDir, "gf1.gif").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        var packId = 0L
+        var stId = 0L
+        var gfId = 0L
+        runBlocking {
+            stId = userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.STICKER,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = f1.name,
+                    mime = "image/webp",
+                    width = 256,
+                    height = 256,
+                    sizeBytes = 1024L,
+                    sha256 = "7".repeat(64),
+                    addedAt = 100L,
+                    name = "Sticker Mèo",
+                    isFavorite = false,
+                ),
+            )
+            gfId = userData.media.upsertOnlineBookmark(
+                MediaItem(
+                    kind = MediaKind.GIF,
+                    source = MediaSource.LOCAL_IMPORT,
+                    localPath = f2.name,
+                    mime = "image/gif",
+                    width = 300,
+                    height = 200,
+                    sizeBytes = 4096L,
+                    sha256 = "8".repeat(64),
+                    addedAt = 200L,
+                    name = "GIF Chạy",
+                    isFavorite = false,
+                ),
+            )
+            packId = userData.packs.upsertImportedPack("tg:meo_set", "Bộ Mèo TG", coverItemId = stId)
+            userData.packs.addItemsToPack(packId, listOf(stId))
+        }
+
+        val client = KeyboardApiClient(MockEngine { respond(ByteArray(0), HttpStatusCode.NotFound) })
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    StickerScreen(
+                        userData = userData,
+                        importer = importer,
+                        settings = KeyboardSettings(),
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                        onOpenStorage = {},
+                        onBack = {},
+                        apiClient = client,
+                    )
+                }
+            }
+
+            waitUntilReady {
+                compose.onAllNodesWithContentDescription("Sticker Mèo").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Lọc loại GIF: chỉ còn GIF Chạy.
+            compose.onNode(hasText("GIF") and hasClickAction()).performClick()
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("GIF Chạy").assertExists()
+            compose.onNodeWithContentDescription("Sticker Mèo").assertDoesNotExist()
+            compose.onNode(hasText("GIF") and hasClickAction()).performClick()
+
+            // Lọc Chưa vào bộ: chờ flow memberships từ Room phát xong, chỉ còn GIF Chạy (Sticker Mèo đã thuộc Bộ Mèo TG).
+            compose.onNodeWithText("Chưa vào bộ").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithContentDescription("Sticker Mèo").fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodesWithContentDescription("GIF Chạy").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Chưa vào bộ").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithContentDescription("Sticker Mèo").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Chọn nhiều -> Thích hàng loạt cho cả 2 mục.
+            compose.onNodeWithText("Chọn nhiều").performClick()
+            compose.onNodeWithText("Chọn hết").performClick()
+            compose.onNodeWithText("Thích").performClick()
+            waitUntilReady {
+                runBlocking {
+                    userData.media.findById(stId)?.isFavorite == true &&
+                        userData.media.findById(gfId)?.isFavorite == true
+                }
+            }
+            compose.onNodeWithText("Xong").performClick()
+
+            // Chuyển sang tab Bộ (1): thấy thẻ nguồn Telegram và xoá bộ kèm xoá luôn mục riêng.
+            compose.onNodeWithText("Bộ (1)").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Telegram").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Xoá bộ").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Xoá luôn 1 mục chỉ thuộc bộ này").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("Xoá luôn 1 mục chỉ thuộc bộ này").performClick()
+            compose.onNode(hasText("Xoá bộ") and hasAnyAncestor(isDialog())).performClick()
+            waitUntilReady {
+                runBlocking { userData.packs.listPacks().isEmpty() && userData.media.findById(stId) == null }
+            }
+            // Mục không nằm trong bộ vẫn giữ nguyên.
+            assertNotNull(runBlocking { userData.media.findById(gfId) })
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun externalImportDialogImportsTelegramYabo66AndDisplaysZaloError() {
+        assertEquals("https://t.me/addstickers/yabo66", normalizeExternalStickerInput("yabo66", 0))
+        assertEquals("zalo:10523", normalizeExternalStickerInput("10523", 1))
+
+        val userData = UserData.get(context)
+        val gif1 = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(32, 0, 32, 0) + ByteArray(24) { 1 }
+        val gif2 = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(32, 0, 32, 0) + ByteArray(24) { 2 }
+        val jsonHeaders = headersOf(HttpHeaders.ContentType to listOf("application/json"))
+        val gifHeaders = headersOf(HttpHeaders.ContentType to listOf("image/gif"))
+        var resolveCalls = 0
+
+        val client = KeyboardApiClient(
+            MockEngine { request ->
+                when {
+                    request.url.encodedPath == "/api/keyboard/v1/stickers/resolve" -> {
+                        resolveCalls++
+                        if (resolveCalls == 1) {
+                            respond(
+                                """{"data":null,"error":{"code":"ZALO_PACK_UNAVAILABLE","message":"Không đọc được bộ sticker từ Zalo Store."}}""",
+                                HttpStatusCode.BadGateway,
+                                jsonHeaders,
+                            )
+                        } else {
+                            respond(
+                                """
+                                {
+                                  "data": {
+                                    "provider": "telegram",
+                                    "sourceId": "yabo66",
+                                    "slug": "tg-yabo66",
+                                    "canonicalUrl": "https://t.me/addstickers/yabo66",
+                                    "title": "Yabo 66 Cute",
+                                    "totalCount": 2,
+                                    "supportedCount": 2,
+                                    "truncated": false,
+                                    "counts": { "staticWebp": 0, "videoWebm": 2, "tgsThumb": 0, "skippedTgs": 0, "zaloWebp": 0, "zaloSprite": 0 },
+                                    "warnings": [],
+                                    "items": [
+                                      { "id": "y1", "assetUrl": "/api/keyboard/v1/stickers/asset?token=k1.sig", "format": "webm", "kind": "gif", "animated": true, "emoji": "😺", "label": "Yabo 1", "width": 512, "height": 512 },
+                                      { "id": "y2", "assetUrl": "/api/keyboard/v1/stickers/asset?token=k2.sig", "format": "webm", "kind": "gif", "animated": true, "emoji": "🔥", "label": "Yabo 2", "width": 512, "height": 512 }
+                                    ]
+                                  },
+                                  "error": null
+                                }
+                                """.trimIndent(),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        }
+                    }
+                    request.url.parameters["token"] == "k1.sig" -> respond(gif1, HttpStatusCode.OK, gifHeaders)
+                    request.url.parameters["token"] == "k2.sig" -> respond(gif2, HttpStatusCode.OK, gifHeaders)
+                    else -> respond(ByteArray(0), HttpStatusCode.NotFound)
+                }
+            },
+        )
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    StickerScreen(
+                        userData = userData,
+                        importer = importer,
+                        settings = KeyboardSettings(),
+                        previewCache = OnlinePreviewCache(context, client),
+                        downloadScheduler = DownloadScheduler(context),
+                        onOpenStorage = {},
+                        onBack = {},
+                        apiClient = client,
+                    )
+                }
+            }
+
+            compose.onNodeWithText("Nhập link / ZIP").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Nhập bộ sticker").fetchSemanticsNodes().isNotEmpty() }
+
+            // 1. Tab Zalo Store hiện thông báo lỗi rõ ràng khi server trả 502.
+            compose.onNodeWithText("Zalo Store").performClick()
+            compose.onNodeWithText("Link Zalo Store hoặc mã cid").performTextInput("10523")
+            compose.onNodeWithText("Kiểm tra bộ").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Không đọc được bộ sticker từ Zalo Store.").fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // 2. Chuyển tab Telegram, nhập link https://t.me/addstickers/yabo66 và tải cả 2 mục vào bộ mới.
+            compose.onNodeWithText("Telegram").performClick()
+            compose.onNodeWithText("Link Telegram hoặc tên bộ").performTextClearance()
+            compose.onNodeWithText("Link Telegram hoặc tên bộ").performTextInput("https://t.me/addstickers/yabo66")
+            compose.onNodeWithText("Kiểm tra bộ").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Nhập (2)").fetchSemanticsNodes().isNotEmpty() }
+
+            compose.onNodeWithText("Nhập (2)").performClick()
+            waitUntilReady {
+                compose.onAllNodesWithText("Nhập bộ sticker").fetchSemanticsNodes().isEmpty() &&
+                    runBlocking { userData.packs.findByServerSlug("tg:yabo66") != null }
+            }
+
+            val importedPack = assertNotNull(runBlocking { userData.packs.findByServerSlug("tg:yabo66") })
+            assertEquals("Yabo 66 Cute", importedPack.name)
+            val importedItems = runBlocking { userData.packs.listPackItems(importedPack.id) }
+            assertEquals(2, importedItems.size)
+            assertEquals(setOf("Yabo 1", "Yabo 2"), importedItems.map { it.name }.toSet())
+            val firstTags = runBlocking { userData.tags.observeTagsForItem(importedItems.first().id).first().map { it.name } }
+            assertEquals(listOf("telegram"), firstTags)
+        } finally {
+            client.close()
+        }
     }
 }

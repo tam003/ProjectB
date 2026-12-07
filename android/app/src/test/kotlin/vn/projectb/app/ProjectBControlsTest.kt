@@ -125,6 +125,9 @@ class ProjectBControlsTest {
                         AppIcons.users,
                         AppIcons.verified,
                         AppIcons.ranking,
+                        AppIcons.link,
+                        AppIcons.sort,
+                        AppIcons.grid,
                     )
                     all.forEachIndexed { idx, painter ->
                         Icon(painter = painter, contentDescription = "icon-$idx")
@@ -133,7 +136,7 @@ class ProjectBControlsTest {
             }
         }
         compose.onNodeWithContentDescription("icon-0").assertExists()
-        compose.onNodeWithContentDescription("icon-35").assertExists()
+        compose.onNodeWithContentDescription("icon-38").assertExists()
     }
 
     @Test

@@ -33,6 +33,20 @@ class PackRepository(
 
     suspend fun deletePack(packId: Long) = dao.deletePack(packId)
 
+    /** Danh sách `itemId` chỉ nằm trong bộ [packId] (không thuộc bộ nào khác). */
+    suspend fun listExclusiveItemIds(packId: Long): List<Long> = dao.listExclusiveItemIds(packId)
+
+    suspend fun upsertImportedPack(
+        slug: String,
+        name: String,
+        coverItemId: Long? = null,
+    ): Long {
+        val cleanSlug = slug.trim()
+        require(cleanSlug.isNotEmpty()) { "Mã bộ nhập không được để trống" }
+        val cleanName = name.trim().ifEmpty { cleanSlug }
+        return dao.upsertImportedPackTx(cleanSlug, cleanName, coverItemId, clock())
+    }
+
     suspend fun reorderPacks(orderedIds: List<Long>) {
         if (orderedIds.isEmpty()) return
         dao.reorderPacksTx(orderedIds)

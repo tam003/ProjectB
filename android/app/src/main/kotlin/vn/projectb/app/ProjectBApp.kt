@@ -248,6 +248,7 @@ fun ProjectBApp(
                         downloadScheduler = downloadScheduler,
                         onOpenStorage = { open(Routes.STORAGE) },
                         onBack = back,
+                        apiClient = client,
                     )
                 }
             }

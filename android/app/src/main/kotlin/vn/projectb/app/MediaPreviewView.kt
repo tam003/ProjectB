@@ -146,6 +146,7 @@ internal fun LocalOrOnlineMediaPreview(
     previewCache: OnlinePreviewCache,
     sizeDp: Dp,
     modifier: Modifier = Modifier,
+    animate: Boolean = true,
 ) {
     val context = LocalContext.current
     val sizePx = with(LocalDensity.current) { sizeDp.roundToPx() }
@@ -178,7 +179,7 @@ internal fun LocalOrOnlineMediaPreview(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(24.dp),
             )
-            is PreviewLoadState.Ready -> MediaDrawableImage(current.drawable, Modifier.fillMaxSize())
+            is PreviewLoadState.Ready -> MediaDrawableImage(current.drawable, Modifier.fillMaxSize(), animate = animate)
         }
     }
 }

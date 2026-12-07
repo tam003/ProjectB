@@ -155,6 +155,49 @@ data class DownloadCountResponse(
     val counted: Boolean = false,
 )
 
+@Serializable
+data class ExternalStickerResolveRequest(
+    val url: String,
+)
+
+@Serializable
+data class RemoteExternalStickerCounts(
+    val staticWebp: Int = 0,
+    val videoWebm: Int = 0,
+    val tgsThumb: Int = 0,
+    val skippedTgs: Int = 0,
+    val zaloWebp: Int = 0,
+    val zaloSprite: Int = 0,
+)
+
+@Serializable
+data class RemoteExternalStickerItem(
+    val id: String,
+    val assetUrl: String,
+    val format: String = "webp",
+    val kind: String = "sticker",
+    val animated: Boolean = false,
+    val emoji: String = "",
+    val label: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+@Serializable
+data class RemoteExternalStickerPack(
+    val provider: String,
+    val sourceId: String,
+    val slug: String,
+    val canonicalUrl: String = "",
+    val title: String,
+    val totalCount: Int = 0,
+    val supportedCount: Int = 0,
+    val truncated: Boolean = false,
+    val counts: RemoteExternalStickerCounts = RemoteExternalStickerCounts(),
+    val warnings: List<String> = emptyList(),
+    val items: List<RemoteExternalStickerItem> = emptyList(),
+)
+
 sealed interface CatalogResult<out T> {
     data class Fresh<T>(val data: T) : CatalogResult<T>
 

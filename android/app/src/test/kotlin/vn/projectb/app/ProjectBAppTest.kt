@@ -244,6 +244,7 @@ class ProjectBAppTest {
             override suspend fun insert(item: MediaItem) = -1L
             override suspend fun markUsed(id: Long, now: Long) = Unit
             override suspend fun setFavorite(id: Long, favorite: Boolean) = Unit
+            override suspend fun setFavoriteMany(ids: List<Long>, favorite: Boolean) = Unit
             override suspend fun rename(id: Long, name: String) = Unit
             override suspend fun markDownloaded(id: Long, localPath: String, sha256: String, sizeBytes: Long, mime: String) = 0
             override suspend fun clearLocalPath(id: Long) = Unit

@@ -40,15 +40,26 @@ class MediaRepository(
     suspend fun findByRemoteId(source: MediaSource, remoteId: String): MediaItem? = dao.findByRemoteId(source, remoteId)
 
     /** false: đã có ảnh cùng sha256 hoặc cùng (source, remoteId) (hai đợt nhập chạy cùng lúc). */
-    suspend fun add(item: MediaItem): Boolean {
+    suspend fun add(item: MediaItem): Boolean = addReturningId(item) != -1L
+
+    /** Trả id vừa chèn hoặc `-1L` nếu trùng khoá duy nhất / tên tệp không an toàn. */
+    suspend fun addReturningId(item: MediaItem): Long {
         val localPath = item.localPath
-        if (localPath != null && !isSafeSingleSegmentName(localPath)) return false
-        return dao.insert(item) != -1L
+        if (localPath != null && !isSafeSingleSegmentName(localPath)) return -1L
+        return dao.insert(item)
     }
 
     suspend fun markUsed(id: Long) = dao.markUsed(id, clock())
 
     suspend fun setFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite)
+
+    suspend fun setFavoriteMany(ids: List<Long>, favorite: Boolean) {
+        val uniqueIds = ids.distinct()
+        if (uniqueIds.isEmpty()) return
+        for (chunk in uniqueIds.chunked(SQLITE_BIND_CHUNK)) {
+            dao.setFavoriteMany(chunk, favorite)
+        }
+    }
 
     suspend fun rename(id: Long, name: String) = dao.rename(id, name.trim())
 

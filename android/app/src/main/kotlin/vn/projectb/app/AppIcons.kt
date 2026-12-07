@@ -46,4 +46,7 @@ object AppIcons {
     val users: Painter @Composable get() = painterResource(R.drawable.ic_users)
     val verified: Painter @Composable get() = painterResource(R.drawable.ic_verified)
     val ranking: Painter @Composable get() = painterResource(R.drawable.ic_ranking)
+    val link: Painter @Composable get() = painterResource(R.drawable.ic_link)
+    val sort: Painter @Composable get() = painterResource(R.drawable.ic_sort)
+    val grid: Painter @Composable get() = painterResource(R.drawable.ic_grid)
 }

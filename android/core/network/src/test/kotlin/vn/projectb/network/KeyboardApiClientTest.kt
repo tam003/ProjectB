@@ -445,4 +445,72 @@ class KeyboardApiClientTest {
         assertTrue(temp.root.listFiles().orEmpty().isEmpty())
         client.close()
     }
+
+    @Test
+    fun resolveExternalStickerPackPostsUrlAndParsesPreviewAndErrors() = runTest {
+        var seenMethod: HttpMethod? = null
+        var seenPath = ""
+        var returnError = false
+        val jsonHeaders = headersOf(HttpHeaders.ContentType to listOf("application/json"))
+        val engine = MockEngine { request ->
+            seenMethod = request.method
+            seenPath = request.url.encodedPath
+            if (returnError) {
+                respond(
+                    """{"data":null,"error":{"code":"ZALO_PACK_UNAVAILABLE","message":"Không đọc được bộ sticker từ Zalo Store."}}""",
+                    HttpStatusCode.BadGateway,
+                    jsonHeaders,
+                )
+            } else {
+                respond(
+                    """
+                    {
+                      "data": {
+                        "provider": "telegram",
+                        "sourceId": "yabo66",
+                        "slug": "tg-yabo66",
+                        "canonicalUrl": "https://t.me/addstickers/yabo66",
+                        "title": "Yabo 66",
+                        "totalCount": 2,
+                        "supportedCount": 2,
+                        "truncated": false,
+                        "counts": { "staticWebp": 1, "videoWebm": 1, "tgsThumb": 0, "skippedTgs": 0, "zaloWebp": 0, "zaloSprite": 0 },
+                        "warnings": [],
+                        "items": [
+                          { "id": "s1", "assetUrl": "/api/keyboard/v1/stickers/asset?token=t1.sig", "format": "webp", "kind": "sticker", "animated": false, "emoji": "😺", "label": "Yabo 66 😺", "width": 512, "height": 512 },
+                          { "id": "s2", "assetUrl": "/api/keyboard/v1/stickers/asset?token=t2.sig", "format": "webm", "kind": "gif", "animated": true, "emoji": "🔥", "label": "Yabo 66 🔥", "width": 512, "height": 512 }
+                        ]
+                      },
+                      "error": null
+                    }
+                    """.trimIndent(),
+                    HttpStatusCode.OK,
+                    jsonHeaders,
+                )
+            }
+        }
+        val client = KeyboardApiClient(engine)
+        try {
+            val fresh = assertIs<CatalogResult.Fresh<RemoteExternalStickerPack>>(
+                client.resolveExternalStickerPack("https://keyboard.tam003.cloud", "https://t.me/addstickers/yabo66"),
+            )
+            assertEquals(HttpMethod.Post, seenMethod)
+            assertEquals("/api/keyboard/v1/stickers/resolve", seenPath)
+            assertEquals("telegram", fresh.data.provider)
+            assertEquals("yabo66", fresh.data.sourceId)
+            assertEquals(2, fresh.data.items.size)
+            assertEquals(1, fresh.data.counts.videoWebm)
+            assertTrue(fresh.data.items[1].animated)
+
+            returnError = true
+            val err = assertIs<CatalogResult.Error>(
+                client.resolveExternalStickerPack("https://keyboard.tam003.cloud", "https://stickers.zaloapp.com/oa/detail?cid=10523"),
+            )
+            assertEquals(502, err.statusCode)
+            assertEquals("ZALO_PACK_UNAVAILABLE", err.code)
+            assertTrue(err.message.contains("Zalo Store"))
+        } finally {
+            client.close()
+        }
+    }
 }

@@ -50,6 +50,9 @@ interface MediaDao {
     @Query("UPDATE media_item SET isFavorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 
+    @Query("UPDATE media_item SET isFavorite = :favorite WHERE id IN (:ids)")
+    suspend fun setFavoriteMany(ids: List<Long>, favorite: Boolean)
+
     @Query("UPDATE media_item SET name = :name WHERE id = :id")
     suspend fun rename(id: Long, name: String)
 

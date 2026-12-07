@@ -15,6 +15,8 @@ import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -252,5 +254,48 @@ class MediaImporterTest {
         assertEquals(1, repository.count.first())
         val names = repository.dir.listFiles().orEmpty().map { it.name }
         assertTrue(names.all { it.endsWith(".gif") || it.endsWith(".webp") }, names.toString())
+    }
+
+    @Test
+    fun importFileAndZipArchiveImportValidImagesDedupAndRejectZipSlip() = runTest {
+        // importFile lưu tên gợi ý và chống trùng theo sha256.
+        val singleGif = File(sources, "one.gif").apply { writeBytes(gifBytes(3)) }
+        val first = importer.importFile(singleGif, suggestedName = "Yabo 66 😺")
+        assertTrue(first is MediaImporter.SingleImportResult.Added)
+        val firstId = (first as MediaImporter.SingleImportResult.Added).id
+        assertEquals("Yabo 66 😺", repository.findById(firstId)?.name)
+
+        val dup = importer.importFile(singleGif, suggestedName = "Tên khác")
+        assertTrue(dup is MediaImporter.SingleImportResult.Duplicate)
+        assertEquals(firstId, (dup as MediaImporter.SingleImportResult.Duplicate).existingId)
+
+        // Tạo gói ZIP gồm: 1 PNG hợp lệ, 1 GIF trùng, 1 mục traversal ../evil.png, 1 __MACOSX và 1 title.txt.
+        val pngFile = File(sources, "cat.png").also { f ->
+            val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        val zipFile = File(sources, "Bo_Yabo_Test.wastickers")
+        ZipOutputStream(zipFile.outputStream()).use { zos ->
+            fun add(name: String, bytes: ByteArray) {
+                zos.putNextEntry(ZipEntry(name))
+                zos.write(bytes)
+                zos.closeEntry()
+            }
+            add("cat_smile.png", pngFile.readBytes())
+            add("nested/dup.gif", singleGif.readBytes())
+            add("../evil.png", pngFile.readBytes())
+            add("__MACOSX/._cat_smile.png", byteArrayOf(1, 2, 3))
+            add("title.txt", "Yabo".toByteArray())
+        }
+
+        val zipResult = importer.importZipArchive(Uri.fromFile(zipFile))
+        assertEquals("Bo Yabo Test", zipResult.packName)
+        assertEquals(1, zipResult.added)
+        assertEquals(1, zipResult.duplicates)
+        assertEquals(1, zipResult.skipped) // ../evil.png bị chặn và tính vào skipped
+        assertEquals(2, zipResult.itemIds.size)
+        assertEquals(false, zipResult.truncated)
+        assertTrue(repository.listAll().any { it.name == "cat smile" })
     }
 }

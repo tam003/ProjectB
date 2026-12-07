@@ -9,11 +9,14 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.prepareGet
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentLength
+import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import java.io.Closeable
@@ -154,6 +157,44 @@ class KeyboardApiClient(
     suspend fun recordPackDownload(baseUrl: String, slug: String): DownloadCountResponse? {
         val safeSlug = safeSlugSegment(slug) ?: return null
         return postDownload(baseUrl, "/api/keyboard/v1/packs/$safeSlug/download")
+    }
+
+    /** Phân giải link bộ sticker Telegram (`t.me/addstickers/...`) hoặc Zalo Store qua API máy chủ `tam003`. */
+    suspend fun resolveExternalStickerPack(
+        baseUrl: String,
+        rawUrl: String,
+    ): CatalogResult<RemoteExternalStickerPack> = withContext(io) {
+        val clean = rawUrl.trim()
+        if (clean.isEmpty()) return@withContext CatalogResult.Error("Hãy nhập link bộ sticker Telegram hoặc Zalo")
+        val url = apiUrl(baseUrl, "/api/keyboard/v1/stickers/resolve")
+            ?: return@withContext CatalogResult.Error("Địa chỉ máy chủ không hợp lệ")
+        try {
+            val response = client.post(url) {
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(ExternalStickerResolveRequest.serializer(), ExternalStickerResolveRequest(clean)))
+            }
+            val body = response.bodyAsText()
+            if (!response.status.isSuccess()) {
+                return@withContext parseError(body, response.status.value)
+            }
+            val envelope = json.decodeFromString(ApiEnvelope.serializer(RemoteExternalStickerPack.serializer()), body)
+            val data = envelope.data
+            if (data != null) {
+                CatalogResult.Fresh(data)
+            } else {
+                CatalogResult.Error(
+                    envelope.error?.message ?: "Phản hồi từ máy chủ trống",
+                    statusCode = response.status.value,
+                    code = envelope.error?.code,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: SerializationException) {
+            CatalogResult.Error("Dữ liệu máy chủ trả về không hợp lệ")
+        } catch (_: Exception) {
+            CatalogResult.Error("Không thể kết nối tới máy chủ. Kiểm tra lại mạng.")
+        }
     }
 
     suspend fun downloadVerifiedFile(

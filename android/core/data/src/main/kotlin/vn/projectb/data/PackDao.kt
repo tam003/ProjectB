@@ -53,6 +53,15 @@ abstract class PackDao {
     @Query("SELECT itemId FROM pack_item WHERE packId = :packId ORDER BY sortOrder ASC, itemId ASC")
     abstract suspend fun listPackItemIds(packId: Long): List<Long>
 
+    @Query(
+        """
+        SELECT itemId FROM pack_item
+        WHERE packId = :packId
+          AND itemId NOT IN (SELECT itemId FROM pack_item WHERE packId != :packId)
+        """,
+    )
+    abstract suspend fun listExclusiveItemIds(packId: Long): List<Long>
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun insertPack(pack: PackEntity): Long
 
@@ -162,6 +171,38 @@ abstract class PackDao {
                 source = PackSource.SERVER,
                 serverSlug = slug,
                 serverVersion = version,
+                sortOrder = nextOrder,
+                createdAt = createdAt,
+            ),
+        )
+        if (inserted != -1L) return inserted
+        return findByServerSlug(slug)?.id ?: -1L
+    }
+
+    /** Tạo mới hoặc cập nhật bộ người dùng nhập từ nguồn ngoài (`tg:...`, `zalo:...`) để nhập lại không bị nhân đôi bộ. */
+    @Transaction
+    open suspend fun upsertImportedPackTx(
+        slug: String,
+        name: String,
+        coverItemId: Long?,
+        createdAt: Long,
+    ): Long {
+        val existing = findByServerSlug(slug)
+        if (existing != null) {
+            renamePack(existing.id, name)
+            if (coverItemId != null && existing.coverItemId == null) {
+                setCoverItem(existing.id, coverItemId)
+            }
+            return existing.id
+        }
+        val nextOrder = (maxPackSortOrder() ?: -1) + 1
+        val inserted = insertPack(
+            PackEntity(
+                name = name,
+                coverItemId = coverItemId,
+                source = PackSource.USER,
+                serverSlug = slug,
+                serverVersion = 1,
                 sortOrder = nextOrder,
                 createdAt = createdAt,
             ),
