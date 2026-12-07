@@ -513,4 +513,57 @@ class KeyboardApiClientTest {
             client.close()
         }
     }
+
+    @Test
+    fun searchZaloStickerCatalogQueriesEndpointAndParsesItems() = runTest {
+        var seenPath = ""
+        var seenQuery: String? = null
+        var seenSection: String? = null
+        val jsonHeaders = headersOf(HttpHeaders.ContentType to listOf("application/json"))
+        val engine = MockEngine { request ->
+            seenPath = request.url.encodedPath
+            seenQuery = request.url.parameters["q"]
+            seenSection = request.url.parameters["section"]
+            respond(
+                """
+                {
+                  "data": {
+                    "section": "all",
+                    "query": "gau",
+                    "total": 1,
+                    "items": [
+                      {
+                        "id": "gau_01",
+                        "name": "Gấu Đụt & Cánh Cụt",
+                        "author": "Artist VN",
+                        "price": "Miễn phí",
+                        "totalLabel": "20 sticker",
+                        "totalCount": 20,
+                        "thumbUrl": "/api/keyboard/v1/stickers/asset?token=th.sig&preview=1",
+                        "canonicalUrl": "https://stickers.zaloapp.com/oa/detail?cid=gau_01"
+                      }
+                    ]
+                  },
+                  "error": null
+                }
+                """.trimIndent(),
+                HttpStatusCode.OK,
+                jsonHeaders,
+            )
+        }
+        val client = KeyboardApiClient(engine)
+        try {
+            val res = assertIs<CatalogResult.Fresh<RemoteZaloCatalogResponse>>(
+                client.searchZaloStickerCatalog("https://keyboard.tam003.cloud", query = "gau", section = "all", limit = 20),
+            )
+            assertEquals("/api/keyboard/v1/stickers/zalo/search", seenPath)
+            assertEquals("gau", seenQuery)
+            assertEquals("all", seenSection)
+            assertEquals(1, res.data.total)
+            assertEquals("Gấu Đụt & Cánh Cụt", res.data.items.single().name)
+            assertEquals("https://stickers.zaloapp.com/oa/detail?cid=gau_01", res.data.items.single().canonicalUrl)
+        } finally {
+            client.close()
+        }
+    }
 }

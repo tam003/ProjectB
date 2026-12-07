@@ -198,6 +198,26 @@ data class RemoteExternalStickerPack(
     val items: List<RemoteExternalStickerItem> = emptyList(),
 )
 
+@Serializable
+data class RemoteZaloCatalogPack(
+    val id: String,
+    val name: String,
+    val author: String = "",
+    val price: String = "",
+    val totalLabel: String = "",
+    val totalCount: Int = 0,
+    val thumbUrl: String = "",
+    val canonicalUrl: String = "",
+)
+
+@Serializable
+data class RemoteZaloCatalogResponse(
+    val section: String = "hot",
+    val query: String = "",
+    val total: Int = 0,
+    val items: List<RemoteZaloCatalogPack> = emptyList(),
+)
+
 sealed interface CatalogResult<out T> {
     data class Fresh<T>(val data: T) : CatalogResult<T>
 

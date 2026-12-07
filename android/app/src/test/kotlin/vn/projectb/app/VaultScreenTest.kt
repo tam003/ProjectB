@@ -961,7 +961,7 @@ class VaultScreenTest {
 
             // 1. Tab Zalo Store hiện thông báo lỗi rõ ràng khi server trả 502.
             compose.onNodeWithText("Zalo Store").performClick()
-            compose.onNodeWithText("Link Zalo Store hoặc mã cid").performTextInput("10523")
+            compose.onNodeWithText("Tìm tên, link Zalo hoặc mã cid").performTextInput("10523")
             compose.onNodeWithText("Kiểm tra bộ").performClick()
             waitUntilReady {
                 compose.onAllNodesWithText("Không đọc được bộ sticker từ Zalo Store.").fetchSemanticsNodes().isNotEmpty()
@@ -1083,6 +1083,120 @@ class VaultScreenTest {
             )
             closeNode.performClick()
             assertTrue(dismissed)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun zaloStoreTabSearchesByTextAndDownloadsFullAnimatedAssetWithoutPreviewFlag() {
+        assertFalse(isDirectZaloPackInput("gau dut"))
+        assertFalse(isDirectZaloPackInput("zapy"))
+        assertTrue(isDirectZaloPackInput("10523"))
+        assertTrue(isDirectZaloPackInput("451a23c11f84f6daaf95"))
+        assertTrue(isDirectZaloPackInput("https://stickers.zaloapp.com/oa/detail?cid=451a23c11f84f6daaf95"))
+        assertEquals(
+            "/api/keyboard/v1/stickers/asset?token=k1.sig&preview=1",
+            previewAssetUrl("/api/keyboard/v1/stickers/asset?token=k1.sig"),
+        )
+        assertEquals(
+            "/api/keyboard/v1/stickers/asset?token=k1.sig&preview=1",
+            previewAssetUrl("/api/keyboard/v1/stickers/asset?token=k1.sig&preview=1"),
+        )
+
+        val userData = UserData.get(context)
+        val gifBytes = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(32, 0, 32, 0) + ByteArray(24) { 7 }
+        val jsonHeaders = headersOf(HttpHeaders.ContentType to listOf("application/json"))
+        val gifHeaders = headersOf(HttpHeaders.ContentType to listOf("image/gif"))
+        val requestedAssets = mutableListOf<String>()
+        var importedPackSlug: String? = null
+
+        val client = KeyboardApiClient(
+            MockEngine { request ->
+                when (request.url.encodedPath) {
+                    "/api/keyboard/v1/stickers/zalo/search" -> {
+                        val q = request.url.parameters["q"].orEmpty()
+                        val items = if (q.equals("gau", ignoreCase = true)) {
+                            """[{"id":"gau_01","name":"Gấu Đụt & Cánh Cụt","author":"Artist VN","price":"Miễn phí","totalLabel":"12 sticker","totalCount":12,"thumbUrl":"","canonicalUrl":"https://stickers.zaloapp.com/oa/detail?cid=gau_01"}]"""
+                        } else {
+                            """[{"id":"hot_01","name":"Shama Hí Hí","author":"","price":"Miễn phí","totalLabel":"20 sticker","totalCount":20,"thumbUrl":"","canonicalUrl":"https://stickers.zaloapp.com/oa/detail?cid=hot_01"}]"""
+                        }
+                        respond(
+                            """{"data":{"section":"all","query":"$q","total":1,"items":$items},"error":null}""",
+                            HttpStatusCode.OK,
+                            jsonHeaders,
+                        )
+                    }
+                    "/api/keyboard/v1/stickers/resolve" -> respond(
+                        """
+                        {
+                          "data": {
+                            "provider": "zalo",
+                            "sourceId": "gau_01",
+                            "slug": "zalo-gau-01",
+                            "canonicalUrl": "https://stickers.zaloapp.com/oa/detail?cid=gau_01",
+                            "title": "Gấu Đụt & Cánh Cụt",
+                            "totalCount": 1,
+                            "supportedCount": 1,
+                            "truncated": false,
+                            "counts": { "staticWebp": 0, "videoWebm": 0, "tgsThumb": 0, "skippedTgs": 0, "zaloWebp": 0, "zaloSprite": 1 },
+                            "warnings": [],
+                            "items": [
+                              { "id": "g1", "assetUrl": "/api/keyboard/v1/stickers/asset?token=zg1.sig", "format": "zalo_webp", "kind": "gif", "animated": true, "emoji": "", "label": "Sticker 1", "width": 256, "height": 256 }
+                            ]
+                          },
+                          "error": null
+                        }
+                        """.trimIndent(),
+                        HttpStatusCode.OK,
+                        jsonHeaders,
+                    )
+                    "/api/keyboard/v1/stickers/asset" -> {
+                        requestedAssets.add(request.url.toString())
+                        respond(gifBytes, HttpStatusCode.OK, gifHeaders)
+                    }
+                    else -> respond(ByteArray(0), HttpStatusCode.NotFound)
+                }
+            },
+        )
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    ExternalStickerImportDialog(
+                        baseUrl = "https://example.test",
+                        apiClient = client,
+                        previewCache = OnlinePreviewCache(context, client),
+                        importer = importer,
+                        userData = userData,
+                        onPickZip = {},
+                        onImported = { id, _ ->
+                            importedPackSlug = runBlocking { userData.packs.listPacks().firstOrNull { it.id == id }?.serverSlug }
+                        },
+                        onDismiss = {},
+                    )
+                }
+            }
+
+            compose.onNodeWithText("Zalo Store").performClick()
+            // Mở tab Zalo Store tự tải danh sách Nổi bật.
+            waitUntilReady { compose.onAllNodesWithText("Shama Hí Hí").fetchSemanticsNodes().isNotEmpty() }
+
+            // Gõ từ khoá tiếng Việt không dấu -> nút đổi sang "Tìm bộ" và hiện kết quả khớp.
+            compose.onNodeWithText("Tìm tên, link Zalo hoặc mã cid").performTextInput("gau")
+            compose.onNodeWithText("Tìm bộ").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Gấu Đụt & Cánh Cụt").fetchSemanticsNodes().isNotEmpty() }
+
+            // Nhấn chọn bộ -> tự phân giải và hiện nhãn 1 WebP động + nút Nhập (1).
+            compose.onNodeWithText("Gấu Đụt & Cánh Cụt").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Nhập (1)").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("1 WebP động").assertIsDisplayed()
+
+            compose.onNodeWithText("Nhập (1)").performClick()
+            waitUntilReady { importedPackSlug == "zalo:gau_01" }
+
+            // Lượt tải về kho phải gọi asset gốc KHÔNG gắn preview=1.
+            assertTrue(requestedAssets.any { it.contains("token=zg1.sig") && !it.contains("preview=1") })
         } finally {
             client.close()
         }

@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,12 +57,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import vn.projectb.data.MediaImporter
 import vn.projectb.data.PackEntity
@@ -70,6 +75,7 @@ import vn.projectb.network.CatalogResult
 import vn.projectb.network.DownloadResult
 import vn.projectb.network.KeyboardApiClient
 import vn.projectb.network.RemoteExternalStickerPack
+import vn.projectb.network.RemoteZaloCatalogPack
 
 private const val IMPORT_DIALOG_TAG = "StickerImportDialog"
 private const val IMPORT_TAB_TELEGRAM = 0
@@ -93,6 +99,39 @@ private val EMBEDDED_HOST_URL_REGEX = Regex(
     RegexOption.IGNORE_CASE,
 )
 private val TRAILING_URL_PUNCTUATION = charArrayOf('.', ',', ';', '!', '?', ')', '>', ']')
+private val ZALO_NUMERIC_CID_REGEX = Regex("""^\d{1,16}$""")
+private val ZALO_HEX_CID_REGEX = Regex("""^[0-9a-fA-F]{16,40}$""")
+
+/** Phân biệt ô nhập tab Zalo là link/mã `cid` trực tiếp hay từ khoá tìm kiếm bằng văn bản. */
+internal fun isDirectZaloPackInput(raw: String): Boolean {
+    val clean = raw.trim().trim('<', '>', '"', '\'').trim()
+    if (clean.isEmpty()) return false
+    if (
+        clean.contains("://") ||
+        clean.startsWith("zalo:", ignoreCase = true) ||
+        clean.startsWith("telegram:", ignoreCase = true) ||
+        clean.startsWith("tg:", ignoreCase = true) ||
+        clean.contains("zaloapp.com/", ignoreCase = true) ||
+        clean.contains("t.me/", ignoreCase = true) ||
+        clean.contains("telegram.me/", ignoreCase = true) ||
+        clean.contains("telegram.dog/", ignoreCase = true)
+    ) {
+        return true
+    }
+    if (clean.any { it.isWhitespace() }) {
+        return EMBEDDED_SCHEME_URL_REGEX.containsMatchIn(clean) ||
+            EMBEDDED_HOST_URL_REGEX.containsMatchIn(clean)
+    }
+    return ZALO_NUMERIC_CID_REGEX.matches(clean) || ZALO_HEX_CID_REGEX.matches(clean)
+}
+
+/** Gắn `&preview=1` cho ảnh xem trước trong lưới để tải bản tĩnh nhẹ, còn khi bấm Nhập vẫn tải bản WebP động gốc. */
+internal fun previewAssetUrl(rawUrl: String): String {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty() || !trimmed.contains("/api/keyboard/v1/stickers/asset")) return trimmed
+    if (trimmed.contains("preview=1") || trimmed.contains("preview=true")) return trimmed
+    return if (trimmed.contains('?')) "$trimmed&preview=1" else "$trimmed?preview=1"
+}
 
 internal fun normalizeExternalStickerInput(raw: String, tab: Int): String {
     val trimmed = raw.trim().trim('<', '>', '"', '\'').trim()
@@ -158,12 +197,80 @@ internal fun ExternalStickerImportDialog(
     var downloadDone by remember { mutableIntStateOf(0) }
     var downloadTotal by remember { mutableIntStateOf(0) }
 
+    var zaloSection by remember { mutableStateOf("hot") }
+    var zaloCatalogItems by remember { mutableStateOf<List<RemoteZaloCatalogPack>>(emptyList()) }
+    var zaloCatalogTotal by remember { mutableIntStateOf(0) }
+    var zaloCatalogLoaded by remember { mutableStateOf(false) }
+    var zaloCatalogLoading by remember { mutableStateOf(false) }
+    var zaloSearchSeq by remember { mutableIntStateOf(0) }
+
     val busy = resolving || downloading
+    val isZaloTextQuery = activeTab == IMPORT_TAB_ZALO && urlInput.isNotBlank() && !isDirectZaloPackInput(urlInput)
 
     fun resetPreview() {
         preview = null
         selectedItemIds = emptySet()
         errorMessage = null
+    }
+
+    suspend fun runZaloCatalogQuery(query: String, section: String, showErrors: Boolean) {
+        val client = apiClient
+        if (client == null) {
+            if (showErrors) {
+                errorMessage = "Chưa có kết nối máy chủ để tìm Zalo Store. Hãy dùng tab ZIP để nhập offline."
+            }
+            return
+        }
+        val reqId = ++zaloSearchSeq
+        zaloCatalogLoading = true
+        if (showErrors) errorMessage = null
+        try {
+            val res = client.searchZaloStickerCatalog(
+                baseUrl = baseUrl,
+                query = query,
+                section = if (query.isNotEmpty()) "all" else section,
+                limit = if (query.isNotEmpty()) 30 else 24,
+            )
+            if (reqId != zaloSearchSeq) return
+            when (res) {
+                is CatalogResult.Fresh -> {
+                    zaloCatalogItems = res.data.items
+                    zaloCatalogTotal = res.data.total
+                    zaloCatalogLoaded = true
+                }
+                is CatalogResult.CachedOffline -> {
+                    zaloCatalogItems = res.data.items
+                    zaloCatalogTotal = res.data.total
+                    zaloCatalogLoaded = true
+                }
+                is CatalogResult.Error -> {
+                    if (showErrors) {
+                        errorMessage = res.message
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (reqId == zaloSearchSeq && showErrors) {
+                Log.w(IMPORT_DIALOG_TAG, "Lỗi tìm danh mục Zalo Store", e)
+                errorMessage = "Không tìm được bộ sticker trên Zalo Store. Kiểm tra lại mạng."
+            }
+        } finally {
+            if (reqId == zaloSearchSeq) {
+                zaloCatalogLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(activeTab, urlInput, zaloSection, preview) {
+        if (activeTab != IMPORT_TAB_ZALO || preview != null || apiClient == null) return@LaunchedEffect
+        val trimmed = urlInput.trim()
+        if (trimmed.isNotEmpty() && isDirectZaloPackInput(trimmed)) return@LaunchedEffect
+        if (trimmed.isNotEmpty()) {
+            delay(280)
+        }
+        runZaloCatalogQuery(query = trimmed, section = zaloSection, showErrors = false)
     }
 
     fun pasteFromClipboard() {
@@ -177,13 +284,13 @@ internal fun ExternalStickerImportDialog(
         }
     }
 
-    fun resolvePack() {
+    fun resolvePack(explicitInput: String = urlInput) {
         val client = apiClient
         if (client == null) {
             errorMessage = "Chưa có kết nối máy chủ để phân giải link. Hãy dùng tab ZIP để nhập offline."
             return
         }
-        val normalized = normalizeExternalStickerInput(urlInput, activeTab)
+        val normalized = normalizeExternalStickerInput(explicitInput, activeTab)
         if (normalized.isEmpty()) {
             errorMessage = "Hãy nhập đường dẫn hoặc mã bộ sticker."
             return
@@ -220,6 +327,16 @@ internal fun ExternalStickerImportDialog(
             } finally {
                 resolving = false
             }
+        }
+    }
+
+    fun submitInputAction() {
+        if (busy || urlInput.isBlank()) return
+        if (isZaloTextQuery) {
+            val q = urlInput.trim()
+            scope.launch { runZaloCatalogQuery(query = q, section = "all", showErrors = true) }
+        } else {
+            resolvePack()
         }
     }
 
@@ -438,7 +555,7 @@ internal fun ExternalStickerImportDialog(
                                 val hint = if (activeTab == IMPORT_TAB_TELEGRAM) {
                                     "Dán link như https://t.me/addstickers/yabo66, tg://addstickers?set=yabo66 hoặc tên ngắn (yabo66). Video .webm tự đổi sang WebP động; .tgs lấy ảnh tĩnh thu nhỏ."
                                 } else {
-                                    "Dán link chi tiết Zalo Store (stickers.zaloapp.com/oa/detail?cid=..., /detail?cid=...) hoặc mã cid. Nếu bộ bị chặn, chuyển sang tab Gói ZIP."
+                                    "Gõ tên bộ (hỗ trợ không dấu) để tìm như web store, hoặc dán link Zalo Store (?cid=...). Bộ động tự động giữ animation WebP khi nhập."
                                 }
                                 Text(
                                     hint,
@@ -455,16 +572,23 @@ internal fun ExternalStickerImportDialog(
                                 },
                                 enabled = !busy,
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = if (isZaloTextQuery) ImeAction.Search else ImeAction.Go,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = { submitInputAction() },
+                                    onGo = { submitInputAction() },
+                                ),
                                 label = {
                                     Text(
                                         if (activeTab == IMPORT_TAB_TELEGRAM) "Link Telegram hoặc tên bộ"
-                                        else "Link Zalo Store hoặc mã cid",
+                                        else "Tìm tên, link Zalo hoặc mã cid",
                                     )
                                 },
                                 placeholder = {
                                     Text(
                                         if (activeTab == IMPORT_TAB_TELEGRAM) "https://t.me/addstickers/yabo66"
-                                        else "https://stickers.zaloapp.com/oa/detail?cid=...",
+                                        else "VD: zapy, mèo, hoặc dán link cid…",
                                     )
                                 },
                                 modifier = Modifier.fillMaxWidth(),
@@ -480,7 +604,7 @@ internal fun ExternalStickerImportDialog(
                                     shape = ProjectBCornerShape,
                                 ) { Text("Dán link") }
                                 Button(
-                                    onClick = ::resolvePack,
+                                    onClick = ::submitInputAction,
                                     enabled = !busy && urlInput.isNotBlank(),
                                     shape = ProjectBCornerShape,
                                     modifier = Modifier.weight(1f),
@@ -493,8 +617,16 @@ internal fun ExternalStickerImportDialog(
                                         )
                                         Spacer(Modifier.size(8.dp))
                                         Text("Đang kiểm tra…")
+                                    } else if (isZaloTextQuery && zaloCatalogLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                        Spacer(Modifier.size(8.dp))
+                                        Text("Đang tìm…")
                                     } else {
-                                        Text("Kiểm tra bộ")
+                                        Text(if (isZaloTextQuery) "Tìm bộ" else "Kiểm tra bộ")
                                     }
                                 }
                             }
@@ -525,6 +657,122 @@ internal fun ExternalStickerImportDialog(
                                 }
                             }
 
+                            // Danh mục duyệt & kết quả tìm kiếm trực tiếp Zalo Store (ẩn khi đã chọn 1 bộ để xem chi tiết).
+                            if (activeTab == IMPORT_TAB_ZALO && preview == null && !isDirectZaloPackInput(urlInput)) {
+                                if (urlInput.isBlank()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        listOf(
+                                            "hot" to "Nổi bật",
+                                            "popular" to "Phổ biến",
+                                            "promote" to "Đề xuất",
+                                            "all" to "Tất cả",
+                                        ).forEach { (key, label) ->
+                                            CleanChip(
+                                                label = label,
+                                                selected = zaloSection == key,
+                                                enabled = !busy,
+                                                onClick = { zaloSection = key },
+                                            )
+                                        }
+                                    }
+                                } else if (zaloCatalogLoaded && !zaloCatalogLoading) {
+                                    Text(
+                                        if (zaloCatalogItems.isEmpty()) "Không tìm thấy bộ Zalo khớp «${urlInput.trim()}»."
+                                        else "Tìm thấy $zaloCatalogTotal bộ (hiện ${zaloCatalogItems.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                if (zaloCatalogLoading && zaloCatalogItems.isEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Spacer(Modifier.size(8.dp))
+                                        Text(
+                                            "Đang tải kho Zalo…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                } else if (zaloCatalogItems.isNotEmpty()) {
+                                    val catalogRows = remember(zaloCatalogItems) { zaloCatalogItems.chunked(2) }
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        catalogRows.forEach { pair ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                pair.forEach { item ->
+                                                    Surface(
+                                                        color = LocalProjectBColors.current.groupSurface,
+                                                        shape = ProjectBCornerShape,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(ProjectBCornerShape)
+                                                            .clickable(enabled = !busy) {
+                                                                val target = item.canonicalUrl.ifBlank { "zalo:${item.id}" }
+                                                                urlInput = target
+                                                                resolvePack(target)
+                                                            },
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(8.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            if (item.thumbUrl.isNotBlank()) {
+                                                                RemotePreviewImage(
+                                                                    baseUrl = baseUrl,
+                                                                    rawUrl = previewAssetUrl(item.thumbUrl),
+                                                                    previewCache = previewCache,
+                                                                    sizeDp = 42.dp,
+                                                                    animate = false,
+                                                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)),
+                                                                )
+                                                            }
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                            ) {
+                                                                Text(
+                                                                    item.name,
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                                val subtitle = item.totalLabel.ifBlank {
+                                                                    if (item.totalCount > 0) "${item.totalCount} sticker" else item.author
+                                                                }
+                                                                if (subtitle.isNotBlank()) {
+                                                                    Text(
+                                                                        subtitle,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (pair.size == 1) {
+                                                    Spacer(Modifier.weight(1f))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             preview?.let { pack ->
                                 Surface(
                                     color = LocalProjectBColors.current.groupSurface,
@@ -535,13 +783,31 @@ internal fun ExternalStickerImportDialog(
                                         modifier = Modifier.padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                     ) {
-                                        Text(
-                                            pack.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                pack.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (activeTab == IMPORT_TAB_ZALO && zaloCatalogItems.isNotEmpty()) {
+                                                TextButton(
+                                                    enabled = !downloading,
+                                                    onClick = {
+                                                        preview = null
+                                                        selectedItemIds = emptySet()
+                                                        urlInput = ""
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                                ) { Text("← Danh sách") }
+                                            }
+                                        }
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -550,7 +816,7 @@ internal fun ExternalStickerImportDialog(
                                             val staticCount = pack.counts.staticWebp + pack.counts.zaloWebp
                                             if (staticCount > 0) FormatPill("$staticCount WebP tĩnh")
                                             if (pack.counts.videoWebm > 0) FormatPill("${pack.counts.videoWebm} WebM động")
-                                            if (pack.counts.zaloSprite > 0) FormatPill("${pack.counts.zaloSprite} Sprite động")
+                                            if (pack.counts.zaloSprite > 0) FormatPill("${pack.counts.zaloSprite} WebP động")
                                             if (pack.counts.tgsThumb > 0) FormatPill("${pack.counts.tgsThumb} TGS ảnh tĩnh")
                                         }
                                         pack.warnings.forEach { warn ->
@@ -630,7 +896,7 @@ internal fun ExternalStickerImportDialog(
                                                 ) {
                                                     RemotePreviewImage(
                                                         baseUrl = baseUrl,
-                                                        rawUrl = st.assetUrl,
+                                                        rawUrl = previewAssetUrl(st.assetUrl),
                                                         previewCache = previewCache,
                                                         sizeDp = 64.dp,
                                                         animate = false,

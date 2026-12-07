@@ -159,6 +159,24 @@ class KeyboardApiClient(
         return postDownload(baseUrl, "/api/keyboard/v1/packs/$safeSlug/download")
     }
 
+    /** Tìm kiếm hoặc duyệt danh mục bộ sticker Zalo Store bằng văn bản (hỗ trợ tiếng Việt không dấu). */
+    suspend fun searchZaloStickerCatalog(
+        baseUrl: String,
+        query: String = "",
+        section: String = "hot",
+        limit: Int = 24,
+    ): CatalogResult<RemoteZaloCatalogResponse> {
+        val url = apiUrl(baseUrl, "/api/keyboard/v1/stickers/zalo/search")
+            ?: return CatalogResult.Error("Địa chỉ máy chủ không hợp lệ")
+        val cleanQuery = query.trim()
+        val params = buildMap {
+            if (cleanQuery.isNotEmpty()) put("q", cleanQuery)
+            put("section", section.ifBlank { "hot" })
+            put("limit", limit.coerceIn(1, 60).toString())
+        }
+        return fetchDirect(url, params, ApiEnvelope.serializer(RemoteZaloCatalogResponse.serializer()))
+    }
+
     /** Phân giải link bộ sticker Telegram (`t.me/addstickers/...`) hoặc Zalo Store qua API máy chủ `tam003`. */
     suspend fun resolveExternalStickerPack(
         baseUrl: String,
