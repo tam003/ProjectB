@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.Animatable
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -89,6 +90,9 @@ class StickerPanelView(
         fun onSendRemoteGif(gif: RemoteGifItem) {}
 
         fun onBookmarkRemoteGif(gif: RemoteGifItem, provider: String) {}
+
+        /** Thông báo khi người dùng cuộn xuống/lên đầu hoặc bấm nút để mở rộng/thu gọn chiều cao bảng sticker. */
+        fun onExpandedChanged(expanded: Boolean) {}
     }
 
     var listener: Listener? = null
@@ -105,6 +109,30 @@ class StickerPanelView(
     @VisibleForTesting
     internal var currentTab: StickerTab = StickerTab.Recent
         private set
+
+    @VisibleForTesting
+    internal var expanded: Boolean = false
+        private set
+
+    private var downScrollAccum = 0
+    private var upScrollAccum = 0
+    private var ignoreScrollUntilMs = 0L
+
+    @VisibleForTesting
+    internal val expandButton = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER
+        isClickable = true
+        isFocusable = true
+        setOnClickListener {
+            ignoreScrollUntilMs = SystemClock.uptimeMillis() + TOGGLE_COOLDOWN_MS
+            setExpanded(!expanded, notify = true)
+        }
+    }
+
+    private val headerRow = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
 
     @VisibleForTesting
     internal val tabStrip = LinearLayout(context).apply {
@@ -204,8 +232,27 @@ class StickerPanelView(
 
     init {
         orientation = VERTICAL
-        addView(tabScroll, LayoutParams(LayoutParams.MATCH_PARENT, (HEADER_DP * density).toInt()))
+        headerRow.addView(tabScroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        headerRow.addView(expandButton, LayoutParams((HEADER_DP * density).toInt(), LayoutParams.MATCH_PARENT))
+        addView(headerRow, LayoutParams(LayoutParams.MATCH_PARENT, (HEADER_DP * density).toInt()))
         addView(attributionView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
+                    downScrollAccum = 0
+                    upScrollAccum = 0
+                }
+            }
+
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                handleGridScroll(
+                    dy = dy,
+                    canScrollUp = recyclerView.canScrollVertically(-1),
+                    canScrollDown = recyclerView.canScrollVertically(1),
+                    scrollOffset = recyclerView.computeVerticalScrollOffset(),
+                )
+            }
+        })
         val middle = FrameLayout(context).apply {
             addView(grid, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(emptyBox, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -241,7 +288,9 @@ class StickerPanelView(
     // Tách khỏi setTheme để init tô màu ban đầu còn setTheme có thể bỏ qua khi chủ đề không đổi, tránh nạp lại GIF đang chạy.
     private fun applyThemeVisuals(t: ResolvedKeyboardTheme) {
         setBackgroundColor(t.panelScrim)
-        tabScroll.setBackgroundColor(t.topBarBg)
+        headerRow.setBackgroundColor(t.topBarBg)
+        tabScroll.setBackgroundColor(Color.TRANSPARENT)
+        updateExpandButtonVisual()
         attributionView.setTextColor(t.hint)
         message.setTextColor(t.text)
         val r = VectorIcons.CORNER_DP * density
@@ -265,6 +314,62 @@ class StickerPanelView(
         )
         styleTabs()
         styleContextMenuRows()
+    }
+
+    /** Đặt trạng thái mở rộng chiều cao bảng sticker (dùng khi service thu gọn lại hoặc người dùng bấm nút). */
+    fun setExpanded(value: Boolean, notify: Boolean = false) {
+        if (expanded == value) {
+            updateExpandButtonVisual()
+            return
+        }
+        expanded = value
+        downScrollAccum = 0
+        upScrollAccum = 0
+        updateExpandButtonVisual()
+        if (notify) listener?.onExpandedChanged(value)
+    }
+
+    private fun updateExpandButtonVisual() {
+        val iconRes = if (expanded) R.drawable.ic_kb_arrow_down else R.drawable.ic_kb_arrow_up
+        expandButton.contentDescription = if (expanded) "Thu gọn bảng sticker" else "Mở rộng bảng sticker"
+        VectorIcons.applyTo(expandButton, iconRes, theme.hint)
+    }
+
+    /**
+     * Xử lý sự kiện cuộn lưới sticker có ngưỡng trễ (hysteresis) và cooldown ngắn để tránh rung giật:
+     * - Cuộn xuống quá ngưỡng khi còn nội dung -> tự mở rộng bảng.
+     * - Cuộn ngược về chạm đỉnh đầu lưới -> tự thu gọn về chiều cao bàn phím chuẩn.
+     */
+    @VisibleForTesting
+    internal fun handleGridScroll(
+        dy: Int,
+        canScrollUp: Boolean,
+        canScrollDown: Boolean,
+        scrollOffset: Int,
+        nowMs: Long = SystemClock.uptimeMillis(),
+    ) {
+        if (dy == 0 || nowMs < ignoreScrollUntilMs) return
+        val expandThreshold = (EXPAND_SCROLL_SLOP_DP * density).toInt().coerceAtLeast(1)
+        val collapseThreshold = (COLLAPSE_SCROLL_SLOP_DP * density).toInt().coerceAtLeast(1)
+        if (dy > 0) {
+            upScrollAccum = 0
+            if (!expanded && (canScrollDown || scrollOffset > 0)) {
+                downScrollAccum += dy
+                if (downScrollAccum >= expandThreshold) {
+                    ignoreScrollUntilMs = nowMs + TOGGLE_COOLDOWN_MS
+                    setExpanded(true, notify = true)
+                }
+            }
+        } else {
+            downScrollAccum = 0
+            if (expanded) {
+                upScrollAccum += -dy
+                if (!canScrollUp && scrollOffset <= 0 && upScrollAccum >= collapseThreshold) {
+                    ignoreScrollUntilMs = nowMs + TOGGLE_COOLDOWN_MS
+                    setExpanded(false, notify = true)
+                }
+            }
+        }
     }
 
     /** Cập nhật danh sách bộ trên thanh tab mà vẫn giữ tab đang chọn nếu còn tồn tại. */
@@ -769,6 +874,9 @@ class StickerPanelView(
         private const val MENU_ROW_DP = 42f
         private const val MENU_MAX_WIDTH_DP = 280f
         private const val MAX_INLINE_PACKS = 4
+        private const val EXPAND_SCROLL_SLOP_DP = 20f
+        private const val COLLAPSE_SCROLL_SLOP_DP = 16f
+        private const val TOGGLE_COOLDOWN_MS = 260L
         private const val MENU_SCRIM_COLOR = 0x99000000.toInt()
 
         /** 4 cột khi dọc; ngang thì thêm cột để ô vẫn xấp xỉ [CELL_DP]. */

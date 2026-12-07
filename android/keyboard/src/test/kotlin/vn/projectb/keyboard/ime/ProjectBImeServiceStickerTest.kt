@@ -652,4 +652,54 @@ class ProjectBImeServiceStickerTest {
         assertNull(apiField.get(service))
         assertNull(sendJobField.get(service))
     }
+
+    @Test
+    fun expandingStickerPanelIncreasesMeasuredHeightAndResetsOnClose() {
+        start(InputType.TYPE_CLASS_TEXT)
+        val rootField = ProjectBImeService::class.java.getDeclaredField("body").apply { isAccessible = true }
+        val body = assertNotNull(rootField.get(service) as? View)
+
+        fun measureBody(): Int {
+            body.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.AT_MOST),
+            )
+            return body.measuredHeight
+        }
+
+        // Đặt chiều cao màn hình giả lập dạng điện thoại dọc (800dp) để kiểm tra phần nở thêm.
+        val dm = service.resources.displayMetrics
+        val origHeight = dm.heightPixels
+        dm.heightPixels = (800 * dm.density).toInt()
+        try {
+            service.onToolbarButton(ToolbarButton.STICKER)
+            idle()
+            val panel = assertNotNull(find(StickerPanelView::class.java))
+            val baseHeight = measureBody()
+            val expectedExtra = service.computeStickerExtraHeightPx(baseHeight)
+            assertTrue(expectedExtra > 0, "Cần có khoảng nở thêm cho bảng sticker ở màn hình dọc")
+
+            service.setStickerPanelExpanded(true, animate = false)
+            assertTrue(panel.expanded)
+            val expandedHeight = measureBody()
+            assertEquals(baseHeight + expectedExtra, expandedHeight)
+            assertEquals(expandedHeight, panel.measuredHeight)
+
+            // Quay về bàn phím chữ -> tự thu gọn về chiều cao gốc.
+            stickerListener().onAlphabet()
+            idle()
+            assertFalse(panel.expanded)
+            assertEquals(baseHeight, measureBody())
+
+            // Mở lại bảng sticker, mở rộng, rồi ẩn cửa sổ IME -> cũng tự thu gọn.
+            service.onToolbarButton(ToolbarButton.STICKER)
+            service.setStickerPanelExpanded(true, animate = false)
+            assertEquals(baseHeight + expectedExtra, measureBody())
+            service.onWindowHidden()
+            assertFalse(panel.expanded)
+            assertEquals(baseHeight, measureBody())
+        } finally {
+            dm.heightPixels = origHeight
+        }
+    }
 }

@@ -1,5 +1,6 @@
 package vn.projectb.keyboard.ime
 
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
@@ -16,6 +17,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -29,6 +31,7 @@ import androidx.core.view.inputmethod.EditorInfoCompat
 import java.io.IOException
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -174,6 +177,8 @@ class ProjectBImeService :
     private var emojiPanel: EmojiPanelView? = null
     private var clipboardPanel: ClipboardPanelView? = null
     private var stickerPanel: StickerPanelView? = null
+    private var stickerExtraHeightPx = 0
+    private var stickerHeightAnimator: ValueAnimator? = null
     private var themePanel: ThemePanelView? = null
     private data class ThemePanelSnapshot(
         val dark: Boolean,
@@ -290,6 +295,9 @@ class ProjectBImeService :
         apiClient = null
         onlinePreviewCache = null
         downloadScheduler = null
+        stickerHeightAnimator?.cancel()
+        stickerHeightAnimator = null
+        stickerExtraHeightPx = 0
         thumbnails?.clear()
         backgroundCache?.clear()
         super.onDestroy()
@@ -370,19 +378,29 @@ class ProjectBImeService :
         }
         val bodyFrame = object : FrameLayout(this) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                // Đo bàn phím trước rồi ép bảng emoji/bộ nhớ tạm đúng chiều cao đó, tránh RecyclerView nở theo AT_MOST.
+                // Đo bàn phím trước rồi ép bảng emoji/bộ nhớ tạm đúng chiều cao đó; riêng bảng sticker cho phép nở thêm khi cuộn.
                 measureChildWithMargins(keyboard, widthMeasureSpec, 0, heightMeasureSpec, 0)
+                val baseHeight = keyboard.measuredHeight
+                val desiredHeight = if (panel == Panel.STICKER) baseHeight + stickerExtraHeightPx else baseHeight
+                val targetHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.AT_MOST) {
+                    minOf(desiredHeight, MeasureSpec.getSize(heightMeasureSpec)).coerceAtLeast(baseHeight)
+                } else {
+                    desiredHeight
+                }
                 val wSpec = MeasureSpec.makeMeasureSpec(keyboard.measuredWidth, MeasureSpec.EXACTLY)
-                val hSpec = MeasureSpec.makeMeasureSpec(keyboard.measuredHeight, MeasureSpec.EXACTLY)
+                val hSpec = MeasureSpec.makeMeasureSpec(targetHeight, MeasureSpec.EXACTLY)
                 for (i in 0 until childCount) {
                     val child = getChildAt(i)
                     if (child !== keyboard && child.visibility != GONE) child.measure(wSpec, hSpec)
                 }
-                setMeasuredDimension(keyboard.measuredWidth, keyboard.measuredHeight)
+                setMeasuredDimension(keyboard.measuredWidth, targetHeight)
             }
         }.apply { addView(keyboard, FrameLayout.LayoutParams(match, wrap)) }
         body = bodyFrame
         // View cũ (trước khi đổi cấu hình) đã bỏ: bảng tạo lại khi mở.
+        stickerHeightAnimator?.cancel()
+        stickerHeightAnimator = null
+        stickerExtraHeightPx = 0
         emojiPanel = null
         clipboardPanel = null
         stickerPanel = null
@@ -470,6 +488,7 @@ class ProjectBImeService :
     }
 
     override fun onWindowHidden() {
+        setStickerPanelExpanded(false, animate = false)
         themeBackground?.setAnimatedRunning(false)
         effectOverlay?.setPaused(true)
         super.onWindowHidden()
@@ -488,6 +507,7 @@ class ProjectBImeService :
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        setStickerPanelExpanded(false, animate = false)
         themeBackground?.setAnimatedRunning(false)
         effectOverlay?.setPaused(true)
         overlay?.hide()
@@ -1021,6 +1041,9 @@ class ProjectBImeService :
             view.resetSlot(if (dark) ThemeSlot.DARK else ThemeSlot.LIGHT)
             refreshThemePanel(force = true)
         }
+        if (target != Panel.STICKER) {
+            setStickerPanelExpanded(false, animate = false)
+        }
         // INVISIBLE chứ không GONE: bàn phím giữ chiều cao cho thân, bảng MATCH_PARENT cao đúng bằng nó.
         keyboard.visibility = if (target == Panel.KEYBOARD) View.VISIBLE else View.INVISIBLE
         emojiPanel?.visibility = visibleIf(target == Panel.EMOJI)
@@ -1030,6 +1053,53 @@ class ProjectBImeService :
         watchClipboard()
         watchStickers()
         updateTopBar()
+    }
+
+    override fun onExpandedChanged(expanded: Boolean) {
+        setStickerPanelExpanded(expanded, animate = ValueAnimator.areAnimatorsEnabled())
+    }
+
+    @VisibleForTesting
+    internal fun computeStickerExtraHeightPx(baseHeight: Int): Int {
+        if (baseHeight <= 0) return 0
+        val dm = resources.displayMetrics
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val extraDp = if (isLandscape) STICKER_EXPAND_EXTRA_LANDSCAPE_DP else STICKER_EXPAND_EXTRA_PORTRAIT_DP
+        val desiredExtra = (extraDp * dm.density).roundToInt()
+        val maxBodyHeight = (dm.heightPixels * STICKER_EXPAND_MAX_SCREEN_RATIO).roundToInt()
+        val allowedExtra = (maxBodyHeight - baseHeight).coerceAtLeast(0)
+        return minOf(desiredExtra, allowedExtra)
+    }
+
+    @VisibleForTesting
+    internal fun setStickerPanelExpanded(expanded: Boolean, animate: Boolean = true) {
+        val baseHeight = keyboardView?.measuredHeight ?: 0
+        val targetExtra = if (expanded && panel == Panel.STICKER) {
+            computeStickerExtraHeightPx(baseHeight)
+        } else {
+            0
+        }
+        stickerHeightAnimator?.cancel()
+        stickerHeightAnimator = null
+        stickerPanel?.setExpanded(expanded && targetExtra > 0, notify = false)
+        if (stickerExtraHeightPx == targetExtra) return
+        if (!animate) {
+            stickerExtraHeightPx = targetExtra
+            body?.requestLayout()
+            return
+        }
+        stickerHeightAnimator = ValueAnimator.ofInt(stickerExtraHeightPx, targetExtra).apply {
+            duration = STICKER_EXPAND_ANIM_MS
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val value = anim.animatedValue as Int
+                if (value != stickerExtraHeightPx) {
+                    stickerExtraHeightPx = value
+                    body?.requestLayout()
+                }
+            }
+            start()
+        }
     }
 
     private fun syncPanelInsets() {
@@ -1252,6 +1322,7 @@ class ProjectBImeService :
     override fun onOpenSearch(gifMode: Boolean) {
         // Máy chưa mở khoá thì chưa có kho dữ liệu cục bộ và không được mở tìm kiếm.
         if (userData == null) return
+        setStickerPanelExpanded(false, animate = false)
         searching = false
         mediaSearching = true
         val mode = if (gifMode) MediaSearchMode.GIF else MediaSearchMode.VAULT
@@ -1965,6 +2036,10 @@ class ProjectBImeService :
         const val EN_DICT = "dict/en.dict"
         const val EMOJI_DATA = "emoji/emoji.tsv"
         const val LEARNING_RETRY_MS = 30_000L
+        const val STICKER_EXPAND_EXTRA_PORTRAIT_DP = 180f
+        const val STICKER_EXPAND_EXTRA_LANDSCAPE_DP = 72f
+        const val STICKER_EXPAND_MAX_SCREEN_RATIO = 0.56f
+        const val STICKER_EXPAND_ANIM_MS = 180L
 
         const val CAP_FLAGS = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
             InputType.TYPE_TEXT_FLAG_CAP_WORDS or

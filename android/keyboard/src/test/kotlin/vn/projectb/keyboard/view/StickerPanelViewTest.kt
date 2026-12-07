@@ -70,6 +70,7 @@ class StickerPanelViewTest {
             override fun onEditTagsInApp(item: MediaItem) { events += "tags ${item.id}" }
             override fun onSendRemoteGif(gif: RemoteGifItem) { events += "sendGif ${gif.remoteId}" }
             override fun onBookmarkRemoteGif(gif: RemoteGifItem, provider: String) { events += "bookmarkGif $provider:${gif.remoteId}" }
+            override fun onExpandedChanged(expanded: Boolean) { events += "expanded $expanded" }
         }
     }
 
@@ -534,5 +535,45 @@ class StickerPanelViewTest {
         panel.showItems(emptyList())
         assertTrue(panel.searchButton.isEnabled)
         assertEquals(View.VISIBLE, panel.searchButton.visibility)
+    }
+
+    @Test
+    fun scrollDownExpandsStickerPanelAndScrollBackToTopOrButtonCollapses() {
+        assertFalse(panel.expanded)
+        assertEquals("Mở rộng bảng sticker", panel.expandButton.contentDescription)
+
+        // Cuộn nhẹ dưới ngưỡng chưa mở rộng (tránh nhảy chiều cao khi chạm nhầm).
+        panel.handleGridScroll(dy = 8, canScrollUp = false, canScrollDown = true, scrollOffset = 8, nowMs = 1_000L)
+        assertFalse(panel.expanded)
+
+        // Không còn nội dung để cuộn thì không tự mở rộng.
+        panel.handleGridScroll(dy = 60, canScrollUp = false, canScrollDown = false, scrollOffset = 0, nowMs = 1_100L)
+        assertFalse(panel.expanded)
+
+        // Cuộn xuống vượt ngưỡng khi lưới có thể cuộn -> mở rộng bảng.
+        panel.handleGridScroll(dy = 40, canScrollUp = true, canScrollDown = true, scrollOffset = 48, nowMs = 1_200L)
+        assertTrue(panel.expanded)
+        assertEquals("Thu gọn bảng sticker", panel.expandButton.contentDescription)
+        assertEquals(listOf("expanded true"), events)
+
+        // Trong thời gian cooldown ngắn (260ms) không được giật thu gọn lại.
+        panel.handleGridScroll(dy = -80, canScrollUp = false, canScrollDown = true, scrollOffset = 0, nowMs = 1_300L)
+        assertTrue(panel.expanded)
+
+        // Cuộn lên nhưng vẫn đang ở giữa lưới -> giữ nguyên trạng thái mở rộng.
+        panel.handleGridScroll(dy = -80, canScrollUp = true, canScrollDown = true, scrollOffset = 120, nowMs = 1_600L)
+        assertTrue(panel.expanded)
+
+        // Cuộn lên chạm đỉnh đầu (offset == 0, !canScrollUp) -> thu gọn về chiều cao chuẩn.
+        panel.handleGridScroll(dy = -40, canScrollUp = false, canScrollDown = true, scrollOffset = 0, nowMs = 1_700L)
+        assertFalse(panel.expanded)
+        assertEquals(listOf("expanded true", "expanded false"), events)
+
+        // Nút mũi tên trên thanh tab cho phép mở rộng / thu gọn thủ công bất kỳ lúc nào.
+        panel.expandButton.performClick()
+        assertTrue(panel.expanded)
+        panel.expandButton.performClick()
+        assertFalse(panel.expanded)
+        assertEquals(listOf("expanded true", "expanded false", "expanded true", "expanded false"), events)
     }
 }
