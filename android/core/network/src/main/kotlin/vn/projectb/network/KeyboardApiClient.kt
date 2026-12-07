@@ -177,19 +177,26 @@ class KeyboardApiClient(
         return fetchDirect(url, params, ApiEnvelope.serializer(RemoteZaloCatalogResponse.serializer()))
     }
 
-    /** Phân giải link bộ sticker Telegram (`t.me/addstickers/...`) hoặc Zalo Store qua API máy chủ `tam003`. */
+    /** Phân giải link bộ sticker Telegram (`t.me/addstickers/...`) hoặc Zalo Store theo từng đợt (`offset`/`limit`). */
     suspend fun resolveExternalStickerPack(
         baseUrl: String,
         rawUrl: String,
+        offset: Int = 0,
+        limit: Int? = null,
     ): CatalogResult<RemoteExternalStickerPack> = withContext(io) {
         val clean = rawUrl.trim()
         if (clean.isEmpty()) return@withContext CatalogResult.Error("Hãy nhập link bộ sticker Telegram hoặc Zalo")
         val url = apiUrl(baseUrl, "/api/keyboard/v1/stickers/resolve")
             ?: return@withContext CatalogResult.Error("Địa chỉ máy chủ không hợp lệ")
+        val reqPayload = ExternalStickerResolveRequest(
+            url = clean,
+            offset = offset.coerceAtLeast(0),
+            limit = limit?.coerceIn(1, 120),
+        )
         try {
             val response = client.post(url) {
                 contentType(ContentType.Application.Json)
-                setBody(json.encodeToString(ExternalStickerResolveRequest.serializer(), ExternalStickerResolveRequest(clean)))
+                setBody(json.encodeToString(ExternalStickerResolveRequest.serializer(), reqPayload))
             }
             val body = response.bodyAsText()
             if (!response.status.isSuccess()) {

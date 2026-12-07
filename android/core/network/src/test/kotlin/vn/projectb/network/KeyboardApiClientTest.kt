@@ -471,9 +471,13 @@ class KeyboardApiClientTest {
                         "slug": "tg-yabo66",
                         "canonicalUrl": "https://t.me/addstickers/yabo66",
                         "title": "Yabo 66",
-                        "totalCount": 2,
-                        "supportedCount": 2,
-                        "truncated": false,
+                        "totalCount": 90,
+                        "supportedCount": 90,
+                        "offset": 60,
+                        "limit": 30,
+                        "hasMore": false,
+                        "nextOffset": null,
+                        "truncated": true,
                         "counts": { "staticWebp": 1, "videoWebm": 1, "tgsThumb": 0, "skippedTgs": 0, "zaloWebp": 0, "zaloSprite": 0 },
                         "warnings": [],
                         "items": [
@@ -492,12 +496,21 @@ class KeyboardApiClientTest {
         val client = KeyboardApiClient(engine)
         try {
             val fresh = assertIs<CatalogResult.Fresh<RemoteExternalStickerPack>>(
-                client.resolveExternalStickerPack("https://keyboard.tam003.cloud", "https://t.me/addstickers/yabo66"),
+                client.resolveExternalStickerPack(
+                    "https://keyboard.tam003.cloud",
+                    "https://t.me/addstickers/yabo66",
+                    offset = 60,
+                    limit = 30,
+                ),
             )
             assertEquals(HttpMethod.Post, seenMethod)
             assertEquals("/api/keyboard/v1/stickers/resolve", seenPath)
             assertEquals("telegram", fresh.data.provider)
             assertEquals("yabo66", fresh.data.sourceId)
+            assertEquals(60, fresh.data.offset)
+            assertEquals(30, fresh.data.limit)
+            assertFalse(fresh.data.hasMore)
+            assertTrue(fresh.data.truncated)
             assertEquals(2, fresh.data.items.size)
             assertEquals(1, fresh.data.counts.videoWebm)
             assertTrue(fresh.data.items[1].animated)

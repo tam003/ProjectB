@@ -158,6 +158,8 @@ data class DownloadCountResponse(
 @Serializable
 data class ExternalStickerResolveRequest(
     val url: String,
+    val offset: Int = 0,
+    val limit: Int? = null,
 )
 
 @Serializable
@@ -192,6 +194,10 @@ data class RemoteExternalStickerPack(
     val title: String,
     val totalCount: Int = 0,
     val supportedCount: Int = 0,
+    val offset: Int = 0,
+    val limit: Int = 0,
+    val hasMore: Boolean = false,
+    val nextOffset: Int? = null,
     val truncated: Boolean = false,
     val counts: RemoteExternalStickerCounts = RemoteExternalStickerCounts(),
     val warnings: List<String> = emptyList(),

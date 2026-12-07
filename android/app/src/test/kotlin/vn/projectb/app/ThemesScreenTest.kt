@@ -287,7 +287,12 @@ class ThemesScreenTest {
             compose.waitUntil(10_000) {
                 shadowOf(Looper.getMainLooper()).idle()
                 compose.mainClock.advanceTimeByFrame()
-                condition()
+                if (condition()) {
+                    true
+                } else {
+                    Thread.sleep(10)
+                    false
+                }
             }
         }
 

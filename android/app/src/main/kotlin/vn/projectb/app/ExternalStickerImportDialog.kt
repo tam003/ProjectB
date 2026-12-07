@@ -197,6 +197,13 @@ internal fun ExternalStickerImportDialog(
     var downloadDone by remember { mutableIntStateOf(0) }
     var downloadTotal by remember { mutableIntStateOf(0) }
 
+    var batchNotice by remember { mutableStateOf<String?>(null) }
+    var lastImportedPackId by remember { mutableStateOf<Long?>(null) }
+    var lastImportedPackName by remember { mutableStateOf("") }
+    var totalBatchAdded by remember { mutableIntStateOf(0) }
+    var totalBatchDup by remember { mutableIntStateOf(0) }
+    var totalBatchFailed by remember { mutableIntStateOf(0) }
+
     var zaloSection by remember { mutableStateOf("hot") }
     var zaloCatalogItems by remember { mutableStateOf<List<RemoteZaloCatalogPack>>(emptyList()) }
     var zaloCatalogTotal by remember { mutableIntStateOf(0) }
@@ -207,10 +214,37 @@ internal fun ExternalStickerImportDialog(
     val busy = resolving || downloading
     val isZaloTextQuery = activeTab == IMPORT_TAB_ZALO && urlInput.isNotBlank() && !isDirectZaloPackInput(urlInput)
 
+    fun formatBatchSummary(packName: String, added: Int, duplicates: Int, failed: Int): String {
+        val parts = buildList {
+            if (added > 0) add("thêm mới $added")
+            if (duplicates > 0) add("trùng $duplicates")
+            if (failed > 0) add("lỗi $failed")
+        }
+        return "Đã nhập bộ «$packName» (${parts.joinToString(", ")})"
+    }
+
+    fun finishOrDismiss() {
+        val importedId = lastImportedPackId
+        if (importedId != null) {
+            onImported(
+                importedId,
+                formatBatchSummary(lastImportedPackName, totalBatchAdded, totalBatchDup, totalBatchFailed),
+            )
+        } else {
+            onDismiss()
+        }
+    }
+
     fun resetPreview() {
         preview = null
         selectedItemIds = emptySet()
         errorMessage = null
+        batchNotice = null
+        lastImportedPackId = null
+        lastImportedPackName = ""
+        totalBatchAdded = 0
+        totalBatchDup = 0
+        totalBatchFailed = 0
     }
 
     suspend fun runZaloCatalogQuery(query: String, section: String, showErrors: Boolean) {
@@ -284,7 +318,66 @@ internal fun ExternalStickerImportDialog(
         }
     }
 
-    fun resolvePack(explicitInput: String = urlInput) {
+    suspend fun fetchPackPage(
+        client: KeyboardApiClient,
+        normalized: String,
+        offset: Int,
+        preserveMeta: Boolean,
+    ) {
+        resolving = true
+        errorMessage = null
+        if (!preserveMeta) {
+            preview = null
+            batchNotice = null
+            lastImportedPackId = null
+            lastImportedPackName = ""
+            totalBatchAdded = 0
+            totalBatchDup = 0
+            totalBatchFailed = 0
+        }
+        try {
+            when (val res = client.resolveExternalStickerPack(baseUrl, normalized, offset = offset)) {
+                is CatalogResult.Fresh -> {
+                    val pack = res.data
+                    preview = pack
+                    selectedItemIds = pack.items.mapTo(LinkedHashSet()) { it.id }
+                    if (!preserveMeta || packNameDraft.isBlank()) {
+                        packNameDraft = pack.title
+                    }
+                    if (!preserveMeta) {
+                        tagsDraft = if (pack.provider == "telegram") "telegram" else "zalo"
+                    }
+                }
+                is CatalogResult.CachedOffline -> {
+                    val pack = res.data
+                    preview = pack
+                    selectedItemIds = pack.items.mapTo(LinkedHashSet()) { it.id }
+                    if (!preserveMeta || packNameDraft.isBlank()) {
+                        packNameDraft = pack.title
+                    }
+                    if (!preserveMeta) {
+                        tagsDraft = if (pack.provider == "telegram") "telegram" else "zalo"
+                    }
+                }
+                is CatalogResult.Error -> {
+                    errorMessage = res.message
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(IMPORT_DIALOG_TAG, "Lỗi phân giải link sticker", e)
+            errorMessage = "Không thể phân giải bộ sticker. Hãy kiểm tra kết nối mạng."
+        } finally {
+            resolving = false
+        }
+    }
+
+    fun resolvePack(
+        explicitInput: String = urlInput,
+        offset: Int = 0,
+        preserveMeta: Boolean = false,
+    ) {
         val client = apiClient
         if (client == null) {
             errorMessage = "Chưa có kết nối máy chủ để phân giải link. Hãy dùng tab ZIP để nhập offline."
@@ -295,38 +388,8 @@ internal fun ExternalStickerImportDialog(
             errorMessage = "Hãy nhập đường dẫn hoặc mã bộ sticker."
             return
         }
-        resolving = true
-        errorMessage = null
-        preview = null
         scope.launch {
-            try {
-                when (val res = client.resolveExternalStickerPack(baseUrl, normalized)) {
-                    is CatalogResult.Fresh -> {
-                        val pack = res.data
-                        preview = pack
-                        selectedItemIds = pack.items.mapTo(LinkedHashSet()) { it.id }
-                        packNameDraft = pack.title
-                        tagsDraft = if (pack.provider == "telegram") "telegram" else "zalo"
-                    }
-                    is CatalogResult.CachedOffline -> {
-                        val pack = res.data
-                        preview = pack
-                        selectedItemIds = pack.items.mapTo(LinkedHashSet()) { it.id }
-                        packNameDraft = pack.title
-                        tagsDraft = if (pack.provider == "telegram") "telegram" else "zalo"
-                    }
-                    is CatalogResult.Error -> {
-                        errorMessage = res.message
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(IMPORT_DIALOG_TAG, "Lỗi phân giải link sticker", e)
-                errorMessage = "Không thể phân giải bộ sticker. Hãy kiểm tra kết nối mạng."
-            } finally {
-                resolving = false
-            }
+            fetchPackPage(client, normalized, offset = offset, preserveMeta = preserveMeta)
         }
     }
 
@@ -414,13 +477,35 @@ internal fun ExternalStickerImportDialog(
                     userData.tags.addTagsToItems(importedIds, parsedTags)
                 }
 
-                val parts = buildList {
+                val batchParts = buildList {
                     if (added > 0) add("thêm mới $added")
                     if (duplicates > 0) add("trùng $duplicates")
                     if (failed > 0) add("lỗi $failed")
                 }
-                val summary = "Đã nhập bộ «$targetName» (${parts.joinToString(", ")})"
-                onImported(packId, summary)
+                lastImportedPackId = packId
+                lastImportedPackName = targetName
+                totalBatchAdded += added
+                totalBatchDup += duplicates
+                totalBatchFailed += failed
+
+                val nextOff = currentPreview.nextOffset
+                    ?: if (currentPreview.hasMore) currentPreview.offset + currentPreview.items.size else null
+                if (currentPreview.hasMore && nextOff != null) {
+                    val rangeStart = currentPreview.offset + 1
+                    val rangeEnd = currentPreview.offset + currentPreview.items.size
+                    batchNotice = "Đã nhập mục $rangeStart–$rangeEnd (${batchParts.joinToString(", ")}). Đang mở đợt tiếp theo…"
+                    downloading = false
+                    val nextTarget = normalizeExternalStickerInput(
+                        currentPreview.canonicalUrl.ifBlank { urlInput },
+                        activeTab,
+                    )
+                    if (nextTarget.isNotEmpty()) {
+                        fetchPackPage(client, nextTarget, offset = nextOff, preserveMeta = true)
+                    }
+                } else {
+                    val summary = formatBatchSummary(targetName, totalBatchAdded, totalBatchDup, totalBatchFailed)
+                    onImported(packId, summary)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -434,7 +519,7 @@ internal fun ExternalStickerImportDialog(
 
     // Dùng Dialog tuỳ biến có header & footer ghim cố định để nút Nhập (N)/Đóng không bao giờ bị cắt khi bộ có nhiều sticker.
     Dialog(
-        onDismissRequest = { if (!downloading) onDismiss() },
+        onDismissRequest = { if (!downloading) finishOrDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         BoxWithConstraints(
@@ -773,6 +858,21 @@ internal fun ExternalStickerImportDialog(
                                 }
                             }
 
+                            batchNotice?.let { note ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                    shape = ProjectBCornerShape,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            }
+
                             preview?.let { pack ->
                                 Surface(
                                     color = LocalProjectBColors.current.groupSurface,
@@ -813,11 +913,52 @@ internal fun ExternalStickerImportDialog(
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
                                             FormatPill("${pack.items.size}/${pack.totalCount} mục")
+                                            val totalSupported = pack.supportedCount.coerceAtLeast(pack.offset + pack.items.size)
+                                            val isPaged = pack.offset > 0 || pack.hasMore || pack.truncated
+                                            if (isPaged && pack.items.isNotEmpty()) {
+                                                FormatPill("Mục ${pack.offset + 1}–${pack.offset + pack.items.size} / $totalSupported")
+                                            }
                                             val staticCount = pack.counts.staticWebp + pack.counts.zaloWebp
                                             if (staticCount > 0) FormatPill("$staticCount WebP tĩnh")
                                             if (pack.counts.videoWebm > 0) FormatPill("${pack.counts.videoWebm} WebM động")
                                             if (pack.counts.zaloSprite > 0) FormatPill("${pack.counts.zaloSprite} WebP động")
                                             if (pack.counts.tgsThumb > 0) FormatPill("${pack.counts.tgsThumb} TGS ảnh tĩnh")
+                                        }
+                                        val nextOff = pack.nextOffset
+                                            ?: if (pack.hasMore) pack.offset + pack.items.size else null
+                                        if (pack.offset > 0 || (pack.hasMore && nextOff != null)) {
+                                            val pageStep = pack.limit.takeIf { it > 0 } ?: pack.items.size.coerceAtLeast(1)
+                                            val pageSource = pack.canonicalUrl.ifBlank { urlInput }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                TextButton(
+                                                    enabled = !busy && pack.offset > 0,
+                                                    onClick = {
+                                                        resolvePack(
+                                                            explicitInput = pageSource,
+                                                            offset = (pack.offset - pageStep).coerceAtLeast(0),
+                                                            preserveMeta = true,
+                                                        )
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                ) { Text("← Đợt trước") }
+                                                TextButton(
+                                                    enabled = !busy && pack.hasMore && nextOff != null,
+                                                    onClick = {
+                                                        if (nextOff != null) {
+                                                            resolvePack(
+                                                                explicitInput = pageSource,
+                                                                offset = nextOff,
+                                                                preserveMeta = true,
+                                                            )
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                ) { Text("Đợt tiếp →") }
+                                            }
                                         }
                                         pack.warnings.forEach { warn ->
                                             Text(
@@ -974,10 +1115,12 @@ internal fun ExternalStickerImportDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            TextButton(enabled = !downloading, onClick = onDismiss) { Text("Đóng") }
+                            TextButton(enabled = !downloading, onClick = ::finishOrDismiss) {
+                                Text(if (lastImportedPackId != null) "Xong" else "Đóng")
+                            }
                             if (activeTab != IMPORT_TAB_ZIP && preview != null) {
                                 Button(
-                                    enabled = !downloading && selectedItemIds.isNotEmpty(),
+                                    enabled = !busy && selectedItemIds.isNotEmpty(),
                                     onClick = ::downloadSelectedPack,
                                 ) {
                                     Text("Nhập (${selectedItemIds.size})")

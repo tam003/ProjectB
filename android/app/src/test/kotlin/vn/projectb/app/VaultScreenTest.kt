@@ -1266,4 +1266,143 @@ class VaultScreenTest {
             client.close()
         }
     }
+
+    @Test
+    fun externalImportDialogAutoAdvancesAndMergesMultiBatchPack() {
+        val userData = UserData.get(context)
+        val gif1 = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(32, 0, 32, 0) + ByteArray(24) { 11 }
+        val gif2 = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(32, 0, 32, 0) + ByteArray(24) { 22 }
+        val gif3 = "GIF89a".toByteArray(Charsets.US_ASCII) + byteArrayOf(32, 0, 32, 0) + ByteArray(24) { 33 }
+        val jsonHeaders = headersOf(HttpHeaders.ContentType to listOf("application/json"))
+        val gifHeaders = headersOf(HttpHeaders.ContentType to listOf("image/gif"))
+        var resolveCount = 0
+        var finalPackId: Long? = null
+        var finalSummary = ""
+
+        val client = KeyboardApiClient(
+            MockEngine { request ->
+                when (request.url.encodedPath) {
+                    "/api/keyboard/v1/stickers/resolve" -> {
+                        resolveCount++
+                        if (resolveCount == 1) {
+                            respond(
+                                """
+                                {
+                                  "data": {
+                                    "provider": "telegram",
+                                    "sourceId": "big_paged",
+                                    "slug": "tg-big-paged",
+                                    "canonicalUrl": "https://t.me/addstickers/big_paged",
+                                    "title": "Big Paged Set",
+                                    "totalCount": 3,
+                                    "supportedCount": 3,
+                                    "offset": 0,
+                                    "limit": 2,
+                                    "hasMore": true,
+                                    "nextOffset": 2,
+                                    "truncated": true,
+                                    "counts": { "staticWebp": 0, "videoWebm": 3, "tgsThumb": 0, "skippedTgs": 0, "zaloWebp": 0, "zaloSprite": 0 },
+                                    "warnings": [],
+                                    "items": [
+                                      { "id": "b1", "assetUrl": "/api/keyboard/v1/stickers/asset?token=b1.sig", "format": "webm", "kind": "gif", "animated": true, "emoji": "", "label": "Big 1", "width": 256, "height": 256 },
+                                      { "id": "b2", "assetUrl": "/api/keyboard/v1/stickers/asset?token=b2.sig", "format": "webm", "kind": "gif", "animated": true, "emoji": "", "label": "Big 2", "width": 256, "height": 256 }
+                                    ]
+                                  },
+                                  "error": null
+                                }
+                                """.trimIndent(),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        } else {
+                            respond(
+                                """
+                                {
+                                  "data": {
+                                    "provider": "telegram",
+                                    "sourceId": "big_paged",
+                                    "slug": "tg-big-paged",
+                                    "canonicalUrl": "https://t.me/addstickers/big_paged",
+                                    "title": "Big Paged Set",
+                                    "totalCount": 3,
+                                    "supportedCount": 3,
+                                    "offset": 2,
+                                    "limit": 2,
+                                    "hasMore": false,
+                                    "nextOffset": null,
+                                    "truncated": true,
+                                    "counts": { "staticWebp": 0, "videoWebm": 3, "tgsThumb": 0, "skippedTgs": 0, "zaloWebp": 0, "zaloSprite": 0 },
+                                    "warnings": [],
+                                    "items": [
+                                      { "id": "b3", "assetUrl": "/api/keyboard/v1/stickers/asset?token=b3.sig", "format": "webm", "kind": "gif", "animated": true, "emoji": "", "label": "Big 3", "width": 256, "height": 256 }
+                                    ]
+                                  },
+                                  "error": null
+                                }
+                                """.trimIndent(),
+                                HttpStatusCode.OK,
+                                jsonHeaders,
+                            )
+                        }
+                    }
+                    "/api/keyboard/v1/stickers/asset" -> when (request.url.parameters["token"]) {
+                        "b1.sig" -> respond(gif1, HttpStatusCode.OK, gifHeaders)
+                        "b2.sig" -> respond(gif2, HttpStatusCode.OK, gifHeaders)
+                        "b3.sig" -> respond(gif3, HttpStatusCode.OK, gifHeaders)
+                        else -> respond(ByteArray(0), HttpStatusCode.NotFound)
+                    }
+                    else -> respond(ByteArray(0), HttpStatusCode.NotFound)
+                }
+            },
+        )
+        val importer = MediaImporter(context.contentResolver, userData.media)
+        try {
+            compose.setContent {
+                MaterialTheme {
+                    ExternalStickerImportDialog(
+                        baseUrl = "https://example.test",
+                        apiClient = client,
+                        previewCache = OnlinePreviewCache(context, client),
+                        importer = importer,
+                        userData = userData,
+                        onPickZip = {},
+                        onImported = { id, summary ->
+                            finalPackId = id
+                            finalSummary = summary
+                        },
+                        onDismiss = {},
+                    )
+                }
+            }
+
+            compose.onNodeWithText("Link Telegram hoặc tên bộ").performTextInput("https://t.me/addstickers/big_paged")
+            compose.onNodeWithText("Kiểm tra bộ").performClick()
+            waitUntilReady { compose.onAllNodesWithText("Mục 1–2 / 3").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Đợt tiếp →").assertExists()
+
+            // Đổi tên bộ trước khi nhập đợt 1; đợt 2 phải giữ nguyên tên đã đặt và gộp chung 1 bộ.
+            compose.onNodeWithText("Tên bộ khi lưu").performTextClearance()
+            compose.onNodeWithText("Tên bộ khi lưu").performTextInput("Bộ Dài")
+            compose.onNodeWithText("Nhập (2)").performClick()
+
+            // Hộp thoại giữ mở và tự nạp đợt 2 (mục 3–3 / 3) kèm nút Xong.
+            waitUntilReady {
+                compose.onAllNodesWithText("Mục 3–3 / 3").fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithText("Nhập (1)").fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(null, finalPackId)
+            compose.onNodeWithText("Xong").assertIsDisplayed()
+
+            compose.onNodeWithText("Nhập (1)").performClick()
+            waitUntilReady { finalPackId != null }
+
+            val mergedPack = assertNotNull(runBlocking { userData.packs.findByServerSlug("tg:big_paged") })
+            assertEquals("Bộ Dài", mergedPack.name)
+            val mergedItems = runBlocking { userData.packs.listPackItems(mergedPack.id) }
+            assertEquals(3, mergedItems.size)
+            assertTrue(finalSummary.contains("thêm mới 3"), "Tóm tắt phải cộng dồn cả 2 đợt: $finalSummary")
+        } finally {
+            client.close()
+        }
+    }
 }
